@@ -8,6 +8,7 @@ In `WALLA_DATA_DIR`:
 | :--- | :--- |
 | `session.json` | The session |
 | `last_run.json` | The last pass |
+| `panel.json` | The menu's message id |
 
 ## Accounts
 

@@ -201,6 +201,7 @@ func cmdServe(cfg config.Config, accounts []*account.Account, log *slog.Logger, 
 			Log:     log,
 		}
 		listener.Commands = b.commands(listener)
+		listener.OnButton = b.onButton
 		if cfg.TelegramPush {
 			pushUpdates(ctx, mux, listener, log)
 		} else {

@@ -36,6 +36,7 @@ type Result struct {
 	DryRun      bool          `json:"dry_run,omitempty"`
 	Catalogue   int           `json:"catalogue"`
 	Expired     int           `json:"expired"`
+	Reserved    int           `json:"reserved,omitempty"`
 	Skipped     int           `json:"skipped,omitempty"`
 	Reactivated []string      `json:"reactivated,omitempty"`
 	Failures    []Failure     `json:"failures,omitempty"`
@@ -87,6 +88,9 @@ func Run(ctx context.Context, client *wallapop.Client, opt Options, log *slog.Lo
 	for _, item := range items {
 		if item.NeedsReactivation() {
 			pending = append(pending, item)
+		}
+		if item.IsReserved() {
+			res.Reserved++
 		}
 	}
 	res.Expired = len(pending)

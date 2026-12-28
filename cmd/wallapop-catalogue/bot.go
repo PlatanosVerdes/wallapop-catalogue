@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
@@ -22,7 +23,7 @@ import (
 // The services bot is shared, so every command carries the service's prefix.
 const prefix = "wallapop_"
 
-var errPassRunning = errors.New("ya hay una pasada en marcha")
+var errPassRunning = errors.New("Hay una pasada en marcha, prueba en un momento")
 
 type botState struct {
 	cfg      config.Config
@@ -30,134 +31,69 @@ type botState struct {
 	log      *slog.Logger
 	bot      *telegram.Bot
 	nextRun  func(account string) time.Time
+
+	mu sync.Mutex
+	// items is what each account listed last, so moving around the panel does not ask again.
+	items map[int][]wallapop.Item
 }
 
 func (b *botState) commands(listener *commands.Listener) []commands.Command {
 	b.bot = listener.Bot
+	open := func(view func() panel) func(context.Context, commands.Request) (commands.Reply, error) {
+		return func(ctx context.Context, req commands.Request) (commands.Reply, error) {
+			_, err := b.fresh(ctx, req.ChatID(), req.MessageID, view())
+			return commands.Reply{}, err
+		}
+	}
 	return []commands.Command{
-		{
-			Name: prefix + "estado",
-			Help: "Catálogo de Wallapop y sesión",
-			Run: func(context.Context, commands.Request) (commands.Reply, error) {
-				now := time.Now()
-				blocks := []string{"<b>Catálogo de Wallapop</b>"}
-				for _, a := range b.accounts {
-					last, ok := reactivate.LoadResult(a.Dir)
-					blocks = append(blocks, titled(a.Name, status(last, ok, b.nextRun(a.Name), a.Store.Current(), now)))
-				}
-				return commands.Say(strings.Join(blocks, "\n\n")), nil
-			},
-		},
-		{
-			Name: prefix + "anuncios",
-			Help: "Mis anuncios y su estado",
-			Run:  b.listings,
-		},
+		{Name: prefix + "menu", Help: "Mis anuncios de Wallapop", Run: open(b.homePanel)},
+		{Name: prefix + "estado", Help: "Sesiones y última pasada", Run: open(func() panel { return b.statePanel(time.Now()) })},
 		{
 			Name: prefix + "reactivar",
 			Help: "Reactivar lo caducado ahora",
-			Run:  b.passNow,
+			Run: func(ctx context.Context, req commands.Request) (commands.Reply, error) {
+				if !passing.TryLock() {
+					return commands.Reply{}, errPassRunning
+				}
+				message, err := b.fresh(ctx, req.ChatID(), req.MessageID, passPanel)
+				if err != nil {
+					passing.Unlock()
+					return commands.Reply{}, err
+				}
+				go b.pass(ctx, req.ChatID(), message)
+				return commands.Reply{}, nil
+			},
 		},
 	}
 }
 
-// passNow answers at once: with the pauses between listings a pass can take half an hour.
-func (b *botState) passNow(ctx context.Context, req commands.Request) (commands.Reply, error) {
-	if !passing.TryLock() {
-		return commands.Reply{}, errPassRunning
-	}
-	go func() {
-		defer passing.Unlock()
-		for _, a := range b.accounts {
-			res := onePass(ctx, b.cfg, b.accounts, a, b.log, false)
-			if err := b.bot.To(req.ChatID()).Text(ctx, telegram.Escape(res.Summary()), nil); err != nil {
-				b.log.Error("could not send the pass", "err", err)
-			}
-		}
-	}()
-	return commands.Say("Empiezo la pasada, te aviso al acabar."), nil
-}
-
-// listings shares the lock with the passes: two renewals at once would each roll the cookie.
-func (b *botState) listings(ctx context.Context, _ commands.Request) (commands.Reply, error) {
-	if !passing.TryLock() {
-		return commands.Reply{}, errPassRunning
-	}
+// pass runs with the passing lock held and releases it. It can take half an hour, because of the
+// pauses between listings.
+func (b *botState) pass(ctx context.Context, chat string, message int64) {
 	defer passing.Unlock()
-
 	var blocks []string
 	for _, a := range b.accounts {
-		client, err := openClient(ctx, b.cfg, a, b.log)
-		var items []wallapop.Item
-		if err == nil {
-			items, err = client.MyItems(ctx)
-		}
-		if err != nil {
-			blocks = append(blocks, titled(a.Name, "⚠️ "+telegram.Escape(err.Error())))
-			continue
-		}
-		blocks = append(blocks, titled(a.Name, listingLines(items)))
+		blocks = append(blocks, titled(a.Name, outcome(onePass(ctx, b.cfg, b.accounts, a, b.log, false))))
 	}
-	return commands.Say(strings.Join(blocks, "\n\n")), nil
-}
-
-// Telegram cuts a message at 4096 characters.
-const listingsShown = 25
-
-func listingLines(items []wallapop.Item) string {
-	if len(items) == 0 {
-		return "Sin anuncios"
+	b.mu.Lock()
+	b.items = nil
+	b.mu.Unlock()
+	p := panel{text: "♻️ <b>Reactivar</b>\n\n" + strings.Join(blocks, "\n\n"), keys: keyboard(menuRow())}
+	if err := b.show(ctx, chat, message, p); err != nil {
+		b.log.Error("could not send the pass", "err", err)
 	}
-	var lines []string
-	for i, item := range items {
-		if i == listingsShown {
-			lines = append(lines, fmt.Sprintf("y %d más", len(items)-listingsShown))
-			break
-		}
-		line := fmt.Sprintf(`<a href="https://es.wallapop.com/item/%s">%s</a>, %.0f €`,
-			telegram.Escape(item.Slug), telegram.Escape(item.Title), item.Price.Amount)
-		switch {
-		case item.NeedsReactivation():
-			line += " (caducado)"
-		case item.IsReserved():
-			line += " (reservado)"
-		}
-		lines = append(lines, line)
-	}
-	return strings.Join(lines, "\n")
-}
-
-func titled(name, body string) string {
-	if name == "" {
-		return body
-	}
-	return "<b>" + telegram.Escape(name) + "</b>\n" + body
-}
-
-func status(last reactivate.Result, ok bool, next time.Time, sess *session.Session, now time.Time) string {
-	var b strings.Builder
-	switch {
-	case !ok:
-		b.WriteString("Última pasada: ninguna todavía\n")
-	case last.Error != "":
-		fmt.Fprintf(&b, "Última pasada: %s - ⚠️ %s\n", when(last.StartedAt, now), telegram.Escape(last.Error))
-	default:
-		fmt.Fprintf(&b, "Última pasada: %s - %s\n", when(last.StartedAt, now), outcome(last))
-	}
-	if !next.IsZero() && next.After(now) {
-		fmt.Fprintf(&b, "Próxima: %s\n", when(next, now))
-	}
-	b.WriteString("Sesión: " + sessionLine(sess, now))
-	return b.String()
 }
 
 func outcome(res reactivate.Result) string {
-	if res.Expired == 0 {
-		return fmt.Sprintf("%d anuncios, ninguno caducado", res.Catalogue)
+	switch {
+	case res.Error != "":
+		return "⚠️ " + telegram.Escape(res.Error)
+	case res.Expired == 0:
+		return count(res.Catalogue, "anuncio", "anuncios") + ", ninguno caducado"
 	}
-	line := fmt.Sprintf("%d de %d caducados reactivados", len(res.Reactivated), res.Expired)
+	line := fmt.Sprintf("%d de %s", len(res.Reactivated), count(res.Expired, "caducado reactivado", "caducados reactivados"))
 	if len(res.Failures) > 0 {
-		line += fmt.Sprintf(", ⚠️ %d fallidos", len(res.Failures))
+		line += fmt.Sprintf(", ⚠️ %s", count(len(res.Failures), "fallido", "fallidos"))
 	}
 	return line
 }
@@ -177,13 +113,12 @@ func sessionLine(sess *session.Session, now time.Time) string {
 	if days < 1 {
 		return "⚠️ caduca hoy"
 	}
-	return fmt.Sprintf("renovable %d días más", days)
+	return "se renueva sola, le quedan " + count(days, "día", "días")
 }
 
 func when(t, now time.Time) string {
 	t, now = t.Local(), now.Local()
-	day := t.Format("2006-01-02")
-	switch day {
+	switch t.Format("2006-01-02") {
 	case now.Format("2006-01-02"):
 		return "hoy " + t.Format("15:04")
 	case now.AddDate(0, 0, 1).Format("2006-01-02"):
@@ -192,6 +127,20 @@ func when(t, now time.Time) string {
 		return "ayer " + t.Format("15:04")
 	}
 	return t.Format("2/1 15:04")
+}
+
+func titled(name, body string) string {
+	if name == "" {
+		return body
+	}
+	return "<b>" + telegram.Escape(name) + "</b>\n" + body
+}
+
+func count(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
 
 // pushUpdates takes the bot's updates from switchboard instead of polling Telegram.

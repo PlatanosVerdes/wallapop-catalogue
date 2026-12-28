@@ -27,7 +27,7 @@ wallapop-catalogue serve                               # the daily pass, the bot
 ```
 
 In production it is the image `ghcr.io/platanosverdes/wallapop-catalogue`; the compose entry is in
-[deploy/docker.md](deploy/docker.md). Commands: `/wallapop_estado`, `/wallapop_anuncios` and
+[deploy/docker.md](deploy/docker.md). Commands: `/wallapop_menu`, `/wallapop_estado` and
 `/wallapop_reactivar`.
 
 | Variable | Default | |
