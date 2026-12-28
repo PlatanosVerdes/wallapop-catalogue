@@ -578,7 +578,10 @@ func (b *botState) talksPage(ctx context.Context, page int) panel {
 
 // talksPanel has the conversations of every account, first those that wait for an answer.
 func (b *botState) talksPanel(ctx context.Context, page int) panel {
-	accounts := b.accounts.List()
+	accounts := b.visible()
+	if len(accounts) == 0 {
+		return b.hiddenPanel()
+	}
 	read, failed := make([][]talkRow, len(accounts)), make([]string, len(accounts))
 	var wg sync.WaitGroup
 	for i, a := range accounts {

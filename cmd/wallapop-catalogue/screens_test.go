@@ -18,6 +18,7 @@ import (
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/reactivate"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/settings"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
@@ -492,6 +493,26 @@ func filmSingle(t *testing.T, f *film) {
 	f.shot("One account, settings", d.tap(t, id, "Cuenta"))
 }
 
+func filmHidden(t *testing.T, f *film) {
+	d := stocked(t)
+	id, _ := d.menu(t)
+	d.through(t, id, "Cuentas", "south")
+	f.shot("Account, hidden", d.tap(t, id, "Ocultar"))
+	f.toast(d)
+	f.shot("Accounts, one hidden", d.tap(t, id, "Volver"))
+	f.shot("Holidays, one account hidden", d.tap(t, id, "Vacaciones"))
+	f.shot("Menu, one account hidden", d.through(t, id, "Volver", "Menú"))
+	d.through(t, id, "Cuentas", "north", "Ocultar", "Volver")
+	f.shot("Menu, every account hidden", d.tap(t, id, "Menú"))
+	d.through(t, id, "Cuentas", "north", "Mostrar")
+	f.toast(d)
+	d.turn(t, 0, settings.Shown, false)
+	d.accounts = only(t, d.botState)
+	_, m := d.menu(t)
+	f.shot("One account, menu while hidden", m)
+	f.shot("One account, hidden", d.tap(t, m.id, "Cuenta"))
+}
+
 // through presses one button after another.
 func (d *desk) through(t *testing.T, id int64, labels ...string) shown {
 	t.Helper()
@@ -513,6 +534,7 @@ func TestTheScreens(t *testing.T) {
 	filmLoose(t, f)
 	filmWarnings(t, f)
 	filmSingle(t, f)
+	filmHidden(t, f)
 	path := filepath.Join("testdata", "screens.txt")
 	if *update {
 		if err := os.WriteFile(path, []byte(f.Builder.String()), 0o644); err != nil {

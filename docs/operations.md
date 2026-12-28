@@ -12,7 +12,7 @@ In `WALLA_DATA_DIR`:
 | `panel.json` | The menu's message id |
 | `inbox.json` | What was already told: up to 300 conversations, 60 messages each |
 | `let_expire.json` | The listings left to expire (500) |
-| `settings.json` | What is off in the account; not there until something is turned off |
+| `settings.json` | What is off in the account, and whether it is hidden; not there until something is changed |
 | `chat.json` | Which conversation each message of the bot is about (500), what the last 100 cards say, the replies written (200), the offers and how answering them went, any deletion not yet reported, and whose damaged settings were told |
 | `*.unreadable` | One of the last three files that could not be read |
 
@@ -29,6 +29,9 @@ A `settings.json` that cannot be read stays where it is, is logged and told once
 everything is told and nothing is renewed (`settings_lost` in `last_run`), until a switch is pressed in
 Cuentas or the file is mended or deleted. Nothing from before a switch was turned on again is told, by
 the clock of the machine less a minute.
+
+Going back to v2026.12.28.6 or older: a hidden account shows and rings again, and is hidden once more with a
+newer version.
 
 Going back to v2026.12.28.3 or older: those versions ignore `settings.json`, so they tell and renew
 everything.

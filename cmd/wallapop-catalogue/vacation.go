@@ -183,7 +183,7 @@ func (b *botState) onVacation(ctx context.Context, press commands.Press, args []
 func (b *botState) vacationHome(reads []vacationRead) panel {
 	var each []telegram.Button
 	accounts := b.accounts.List()
-	for _, a := range accounts {
+	for _, a := range b.visible() {
 		each = append(each, nav(b.label(a), vacationView(refOf(a.Name))))
 	}
 	rows := append(inPairs(each), []telegram.Button{nav("Todas", vacationView(allOf(accounts)))}, accountsRow())

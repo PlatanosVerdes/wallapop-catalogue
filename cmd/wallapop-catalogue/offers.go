@@ -132,7 +132,7 @@ func (b *botState) tellOffer(ctx context.Context, a *account.Account, notice inb
 
 func (b *botState) offersOn(a *account.Account) bool {
 	chosen, _ := a.Settings.Load()
-	return chosen.On(settings.Offers)
+	return chosen.Rings(settings.Offers)
 }
 
 const (
