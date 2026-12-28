@@ -250,6 +250,119 @@ func TestAPassDoesNotCoverAnotherScreen(t *testing.T) {
 	}
 }
 
+func TestAScreenElsewhereDoesNotLoseWhatIsAwaited(t *testing.T) {
+	t.Parallel()
+	for name, lane := range map[string]string{"conversations": laneTalks, "pass": lanePass} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d, id := withItems(t, 1)
+			other, err := d.bot.To("42").Send(t.Context(), "older", keyboard(menuRow()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			release := make(chan struct{})
+			d.lanes.Do(lane, func() { <-release })
+			if lane == laneTalks {
+				err = d.openTalks(t.Context(), "42", 0)
+				id = d.panelID()
+			} else {
+				err = d.show(t.Context(), "42", id, loadingPanel)
+				d.showLater(t.Context(), lane, "42", id, func() panel { return panel{text: "The outcome"} })
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := d.show(t.Context(), "42", other, panel{text: "Elsewhere"}); err != nil {
+				t.Fatal(err)
+			}
+			close(release)
+			d.lanes.Wait()
+			if got := d.phone.message(id).text; got == loadingPanel.text {
+				t.Errorf("it is left at %q", got)
+			}
+			if got := d.phone.message(other).text; got != "Elsewhere" {
+				t.Errorf("the other one says %q", got)
+			}
+		})
+	}
+}
+
+func TestWhatIsAwaitedInAnOldMenuOutlivesANewOne(t *testing.T) {
+	t.Parallel()
+	d, _ := withItems(t, 1)
+	old, err := d.bot.To("42").Send(t.Context(), "older", keyboard(menuRow()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	d.lanes.Do(lanePass, func() { <-release })
+	d.showLater(t.Context(), lanePass, "42", old, func() panel { return panel{text: "The outcome"} })
+	id, _ := d.menu(t)
+	close(release)
+	d.lanes.Wait()
+	if got := d.phone.message(old).text; got != "The outcome" {
+		t.Errorf("the old menu says %q", got)
+	}
+	if got := d.phone.message(id).text; got == "The outcome" {
+		t.Error("it covers the new menu")
+	}
+}
+
+func TestASecondYesWritesNothing(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		open func(*testing.T) (*desk, int64)
+		ask  []string
+		back []string
+		did  string
+	}{
+		"activate": {func(t *testing.T) (*desk, int64) {
+			d, id := withItems(t, 1)
+			d.shops[1].items[0].LimitStatus = "listing_limit_exceeded"
+			d.shops[1].fail["activate"] = errors.New("boom")
+			d.reload(id)
+			d.tap(t, id, "Thing")
+			return d, id
+		}, []string{"Activar"}, nil, "activate item0"},
+		"holidays": {func(t *testing.T) (*desk, int64) {
+			d, id := openMenu(t)
+			d.through(t, id, "Cuentas", "Vacaciones", "south")
+			return d, id
+		}, []string{"7 días"}, []string{"Cambiar"}, "set vacation " + time.Now().AddDate(0, 0, 7).Format(dayLayout)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d, id := tc.open(t)
+			yes := d.through(t, id, tc.ask...).button(t, "Sí")
+			d.press(id, yes)
+			d.press(id, yes)
+			d.lanes.Wait()
+			d.expectDone(t, tc.did)
+			if got := d.phone.toast(); got != alreadyYes {
+				t.Errorf("the second one says %q", got)
+			}
+			d.through(t, id, append(tc.back, tc.ask...)...)
+			d.tap(t, id, "Sí")
+			d.expectDone(t, tc.did, tc.did)
+		})
+	}
+}
+
+func TestASecondTapWithTheRenewalsOffPromisesNothing(t *testing.T) {
+	t.Parallel()
+	d, id := withItems(t, 1)
+	d.turn(t, 1, settings.Renewals, false)
+	again := d.tap(t, id, "Thing").button(t, "Se renueva")
+	d.hit(id, again)
+	back := d.phone.message(id).button(t, "Se renueva")
+	for range 2 {
+		d.hit(id, back)
+		if got := d.phone.toast(); got != "Se renovará cuando enciendas Renovar" {
+			t.Errorf("it says %q", got)
+		}
+	}
+}
+
 func TestTheConversationsOfEveryAccount(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)

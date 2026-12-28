@@ -47,19 +47,20 @@ func (b *botState) fresh(ctx context.Context, chat string, theirs int64, p panel
 	b.lanes.Do(laneTidy, func() { b.sweep(ctx, time.Now()) })
 	bot := b.bot.To(chat)
 	_ = bot.Delete(ctx, theirs)
-	_ = bot.Delete(ctx, b.panelID())
+	old := b.panelID()
+	b.stopWaiting(old)
+	_ = bot.Delete(ctx, old)
 	id, err := b.post(ctx, chat, 0, p)
 	if err != nil {
 		return 0, err
 	}
 	b.setPanelID(id)
-	b.screens.Add(1)
 	return id, nil
 }
 
 func (b *botState) show(ctx context.Context, chat string, message int64, p panel) error {
 	if message != 0 {
-		b.screens.Add(1)
+		b.stopWaiting(message)
 		if err := b.edit(ctx, chat, message, p); !errors.Is(err, telegram.ErrGone) {
 			return err
 		}
@@ -68,12 +69,32 @@ func (b *botState) show(ctx context.Context, chat string, message int64, p panel
 	return err
 }
 
-// showLater shows what takes long to know, unless the owner has moved on to another screen by then.
+func (b *botState) startWaiting(message int64) uint64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.waits++
+	b.awaited[message] = b.waits
+	return b.waits
+}
+
+func (b *botState) stopWaiting(message int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.awaited, message)
+}
+
+func (b *botState) stillWaiting(message int64, wait uint64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.awaited[message] == wait
+}
+
+// showLater shows what takes long to know, unless that message shows another screen by then.
 func (b *botState) showLater(ctx context.Context, lane, chat string, message int64, know func() panel) {
-	screen := b.screens.Load()
+	wait := b.startWaiting(message)
 	b.lanes.Do(lane, func() {
 		p := know()
-		if b.screens.Load() != screen {
+		if !b.stillWaiting(message, wait) {
 			return
 		}
 		if err := b.show(context.WithoutCancel(ctx), chat, message, p); err != nil {
@@ -214,6 +235,9 @@ func (b *botState) onPanel(ctx context.Context, press commands.Press, view strin
 		case viewActivate:
 			return "", show(b.confirmActivate(a, item))
 		case viewActivateYes:
+			if !b.takeYes(press) {
+				return alreadyYes, nil
+			}
 			notice, p := b.activate(ctx, a, item)
 			return notice, show(p)
 		case viewDeleteOne:
@@ -242,7 +266,7 @@ func (b *botState) onPanel(ctx context.Context, press commands.Press, view strin
 		}
 		undone := b.letGo(a)[id]
 		if !undone && !item.NeedsReactivation() {
-			return "Se renovará", show(itemPanel(a, item, false, nil))
+			return willRenew(a), show(itemPanel(a, item, false, nil))
 		}
 		if undone {
 			// The list may be older than its expiry.

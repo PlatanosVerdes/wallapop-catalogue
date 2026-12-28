@@ -730,7 +730,7 @@ Hasta entonces no aviso ni renuevo
 **south** vuelve a funcionar
 
 == Warning, messages may be missing
-⚠️ Puede que me haya saltado algún mensaje de **south**
+⚠️ Puede que me haya saltado algún mensaje o venta de **south**
 [Wallapop]{link}
 
 == Warning, unreadable

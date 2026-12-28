@@ -172,6 +172,9 @@ func (b *botState) onVacation(ctx context.Context, press commands.Press, args []
 		return "Esa fecha ya no vale, elige otra", show(b.vacationDates(ctx, who, accounts, ""))
 	}
 	if len(args) == 3 && args[2] == pressYes {
+		if !b.takeYes(press) {
+			return alreadyYes, nil
+		}
 		return "", show(b.setVacations(ctx, who, accounts, day))
 	}
 	return "", show(b.confirmVacation(ctx, who, accounts, day))

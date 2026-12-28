@@ -234,20 +234,13 @@ func (w *Watcher) chosen() settings.Settings {
 	return chosen
 }
 
-// silent means that nothing people write is told, so neither is what may be missing from it.
-func (w *Watcher) silent() bool {
-	chosen := w.chosen()
-	return !chosen.On(settings.Messages) && !chosen.On(settings.Offers)
-}
-
+// warnLost warns whatever is off, as a sale may be missing.
 func (w *Watcher) warnLost(ctx context.Context) error {
 	if !w.memory.Lost {
 		return nil
 	}
-	if !w.silent() {
-		if err := w.warn(ctx, MemoryLost, nil); err != nil {
-			return err
-		}
+	if err := w.warn(ctx, MemoryLost, nil); err != nil {
+		return err
 	}
 	w.memory.Lost = false
 	return w.memory.save()
@@ -267,10 +260,8 @@ func (w *Watcher) warnUnreadable(ctx context.Context, seen seen) error {
 			about = &seen.chats[at]
 		}
 	}
-	if !w.silent() {
-		if err := w.warn(ctx, NotReadable, about); err != nil {
-			return err
-		}
+	if err := w.warn(ctx, NotReadable, about); err != nil {
+		return err
 	}
 	w.memory.addUnreadable(seen.unreadable)
 	return w.memory.save()

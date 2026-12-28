@@ -769,7 +769,7 @@ func TestWarnings(t *testing.T) {
 		want    []string
 	}{
 		{inbox.SessionRejected, nil, []string{"⚠️ <b>south: Hay que volver a entrar</b>\nHasta entonces no aviso ni renuevo"}},
-		{inbox.MemoryLost, nil, []string{"Puede que me haya saltado algún mensaje de <b>south</b>"}},
+		{inbox.MemoryLost, nil, []string{"Puede que me haya saltado algún mensaje o venta de <b>south</b>"}},
 		{inbox.NotReadable, nil, []string{"algo de <b>south</b> que no puedo leer"}},
 		{inbox.NotReadable, &chat, []string{"algo que no puedo leer", "Ana &lt;3, para south"}},
 	} {

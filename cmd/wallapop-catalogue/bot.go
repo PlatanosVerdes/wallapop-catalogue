@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
@@ -77,12 +76,15 @@ type botState struct {
 	// readFirst is how long a question has to be on the screen for its yes to count.
 	readFirst time.Duration
 	now       func() time.Time
-	// screens counts those drawn in the menu, so what took long does not cover the one the owner went on to.
-	screens atomic.Int64
 
 	mu sync.Mutex
 	// asked is the question each message shows.
 	asked map[int64]asked
+	// taken is the last yes each message gave to what a second one would write again.
+	taken map[int64]string
+	// awaited is the wait each message shows, until another screen is drawn there.
+	awaited map[int64]uint64
+	waits   uint64
 	// items is what each account listed last, so moving around the panel does not ask again.
 	items      map[*account.Account]listing
 	selections map[*account.Account]*selection
@@ -106,6 +108,8 @@ func newBotState(cfg config.Config, accounts *account.Set, listener *commands.Li
 		readFirst:  time.Second,
 		now:        time.Now,
 		asked:      map[int64]asked{},
+		taken:      map[int64]string{},
+		awaited:    map[int64]uint64{},
 		selections: map[*account.Account]*selection{},
 		deleting:   map[*account.Account]running{},
 		deals:      map[*account.Account]*sync.Mutex{},

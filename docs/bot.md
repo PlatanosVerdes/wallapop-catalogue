@@ -29,8 +29,9 @@ Labels, toasts and what follows a full stop or a colon begin with a capital; wha
 stays as it is.
 
 What cannot be undone, costs money or writes to somebody asks first, naming the listing, its price, the
-person and the account. A yes does not count during the first second, so that a double tap does not
-answer a question nobody read: it says "Léelo antes".
+person and the account. Only an answer written in a card goes at once, and so does its Reintentar while it is
+recent. A yes does not count during the first second, so that a double tap does not answer a question nobody
+read: it says "Léelo antes". A second yes to the same question does nothing.
 
 ## Accounts
 
@@ -52,7 +53,7 @@ what came in between, or was waiting to be told when it was turned off, never is
 minute before may still be, as the two clocks may differ. A conversation with a
 message and an offer follows both switches, each for its own part. Answering, Chat and `/mensajes`
 work as always, and how an answer went is always told. So is a session that has to be signed in again.
-The warnings that some message may be missing stop only when both messages and offers are off.
+The warnings that something may be missing are always told too, because it could be a sale.
 
 If the switches cannot be read the bot says so once. Everything is told but nothing is renewed, until one
 is pressed or Guardar así saves them all on.
@@ -141,8 +142,8 @@ to the card of its conversation, or gets a new one.
 
 - ⏳: on its way.
 - ✓: sent.
-- Not sent: ⚠️ with the reason, and Reintentar to send the same text. After 10 minutes it asks first, and says how
-  old it is.
+- Not sent: ⚠️ with the reason, and Reintentar to send the same text. It goes at once if the text is less than
+  10 minutes old. If it is older, the bot asks first and says how old it is.
 - Nobody knows, because the connection was cut halfway: ❓, and it has to be checked in Wallapop. There
   is no Reintentar, because it could send it twice.
 - Written while the service was down: sent if it is less than 10 minutes old. If it is older, or the

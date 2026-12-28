@@ -405,7 +405,7 @@ func (b *botState) warn(ctx context.Context, a *account.Account, trouble inbox.T
 		text = "⚠️ " + bold(title) + "\nHasta entonces no aviso ni renuevo"
 		keys = keyboard([]telegram.Button{keyButton(a, blue)})
 	case inbox.MemoryLost:
-		text = "⚠️ Puede que me haya saltado algún mensaje" + b.ofAccount(a)
+		text = "⚠️ Puede que me haya saltado algún mensaje o venta" + b.ofAccount(a)
 	case inbox.NotReadable:
 		if chat != nil {
 			return b.sendCard(ctx, inbox.Link{Account: a.Name, Chat: *chat, URL: chatsURL,
