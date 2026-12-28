@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/settings"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
@@ -23,7 +24,7 @@ func forSale() wallapop.Conversation {
 
 func (d *desk) sells(price float64) {
 	for _, s := range d.shops {
-		s.listing = map[string]wallapop.Item{"bici-1": {ID: "bike", Title: "Bici", Slug: "bici-1", Price: inEuros(price)}}
+		s.listing = map[string]wallapop.Listing{"bici-1": {Item: wallapop.Item{ID: "bike", Title: "Bici", Slug: "bici-1", Price: inEuros(price)}, SellerID: "gema"}}
 		s.mu.Lock()
 		s.terms = map[string]wallapop.Terms{"bike": {Price: inEuros(price), CanOffer: true}}
 		s.mu.Unlock()
@@ -461,4 +462,216 @@ func TestAPriceWrittenTwiceIsOneOffer(t *testing.T) {
 	d.reply(3, prompt, "9")
 	d.expectDone(t, "bid bike 8 €")
 	d.expectChat(t, 2, 1, 2)
+}
+
+func (d *desk) retries(t *testing.T, times int) {
+	t.Helper()
+	for range times {
+		d.tellDeals(t.Context(), d.at(1))
+		d.lanes.Wait()
+	}
+}
+
+func TestAnOfferInDoubtHoldsTheNextOne(t *testing.T) {
+	t.Parallel()
+	d, talk := withSeller(t, t.TempDir(), &phone{})
+	d.shops[1].fail["bid"] = wallapop.ErrOutcomeUnknown
+	d.tap(t, d.bids(t, talk.id, "7").id, "Sí")
+	d.shops[1].fail["offer"] = errors.New("answered 502")
+	d.retries(t, 2*unreadTries)
+	const doubt = "No sé si ha llegado la anterior"
+	d.tap(t, talk.id, makeBid)
+	wants(t, d.phone.toast(), doubt)
+
+	delete(d.shops[1].fail, "offer")
+	d.retries(t, unreadTries-1)
+	d.tap(t, talk.id, makeBid)
+	d.tap(t, talk.id, makeBid)
+	if d.phone.last(t).asks {
+		t.Error("looking counted as not finding it")
+	}
+	d.retries(t, 1)
+	d.tap(t, talk.id, makeBid)
+	if !d.phone.last(t).asks {
+		t.Errorf("it is not there and it still says %q", d.phone.toast())
+	}
+}
+
+func TestAWrongPriceIsForgottenOnceAnOfferIsMade(t *testing.T) {
+	t.Parallel()
+	d, talk := withSeller(t, t.TempDir(), &phone{})
+	d.tap(t, talk.id, makeBid)
+	prompt := d.phone.last(t).id
+	d.reply(1, prompt, "2")
+	wants(t, d.phone.message(talk.id).text, "No he enviado nada")
+	d.tap(t, talk.id, "Otro precio")
+	wants(t, d.phone.message(talk.id).text, "Hola")
+	d.reply(2, d.phone.last(t).id, "3")
+	d.reply(3, prompt, "7")
+	d.tap(t, d.phone.last(t).id, "Sí")
+	d.expectDone(t, "bid bike 7 €")
+	if m := d.phone.message(talk.id); !strings.Contains(m.text, "Hola") {
+		t.Errorf("the conversation is left with %q", m.text)
+	}
+}
+
+func TestOneOfferAtATimeForAListing(t *testing.T) {
+	t.Parallel()
+	d, talk := withSeller(t, t.TempDir(), &phone{})
+	first, second := d.bids(t, talk.id, "7"), d.bids(t, talk.id, "8")
+	d.tap(t, first.id, "Sí")
+	d.tap(t, second.id, "Sí")
+	d.expectDone(t, "bid bike 7 €")
+	wants(t, d.phone.toast(), "Ya tienes una oferta por este anuncio")
+
+	d.shops[1].fail["offer"] = errors.New("answered 502")
+	d.tap(t, talk.id, makeBid)
+	wants(t, d.phone.toast(), "Ya tienes una oferta por este anuncio")
+	delete(d.shops[1].fail, "offer")
+
+	// It ended without any notice.
+	d.shops[1].changeOffer(d.made()[0].ID, func(o *wallapop.Offer) { o.Status = "Oferta caducada" })
+	d.tap(t, second.id, "Sí")
+	d.expectDone(t, "bid bike 7 €", "bid bike 8 €")
+}
+
+func TestALatePriceLeavesTheCardInDoubt(t *testing.T) {
+	t.Parallel()
+	d := buying(t, t.TempDir(), &phone{})
+	d.write(1, 0, bikeLink, time.Now())
+	d.lanes.Wait()
+	card := d.phone.last(t).id
+	d.tap(t, card, "Con south")
+	late := d.phone.last(t).id
+	d.tap(t, card, makeBid)
+	d.reply(2, d.phone.last(t).id, "7")
+	d.shops[1].fail["bid"] = wallapop.ErrOutcomeUnknown
+	d.tap(t, card, "Sí")
+	d.reply(3, late, "8")
+	wants(t, d.phone.message(card).text, "❓ No sé si ha llegado")
+	d.tap(t, d.phone.last(t).id, "Sí")
+	wants(t, d.phone.toast(), "No sé si ha llegado la anterior")
+	d.expectDone(t, "bid bike 7 €")
+}
+
+func TestABuyersCardAfterGoingBackAVersion(t *testing.T) {
+	t.Parallel()
+	dir, p := t.TempDir(), &phone{}
+	d, talk := withSeller(t, dir, p)
+	card, id := d.made7(t, talk)
+	offers := d.shops[1].offers
+	path := filepath.Join(dir, "chat.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The older version does not know the field and drops it.
+	if err := os.WriteFile(path, []byte(strings.ReplaceAll(string(raw), `"buying":true,`, "")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d = buying(t, dir, p)
+	d.shops[1].offers = offers
+	d.redraw(t.Context(), card)
+	wants(t, p.message(card).text, "⏳ Has ofrecido 7 €")
+	d.shops[1].changeOffer(id, func(o *wallapop.Offer) { o.Price, o.Status, o.Accept = inEuros(9), "", true })
+	d.recheckOffer(t.Context(), d.at(1), card)
+	wants(t, p.message(card).text, "Gema propone 9 €")
+	wants(t, d.tap(t, card, "Aceptar").text, "Tendrás 24 h")
+}
+
+func TestVolverKeepsAnAnswerNotSent(t *testing.T) {
+	t.Parallel()
+	d, talk := withSeller(t, t.TempDir(), &phone{})
+	ask := d.bids(t, talk.id, "7")
+	back := ask.button(t, "Volver")
+	d.shops[1].fail["send"] = errors.New("answered 500")
+	d.reply(1, ask.id, "Sigue disponible?")
+	d.hit(ask.id, back)
+	found := false
+	for _, m := range d.phone.alive() {
+		found = found || (strings.Contains(m.text, "Sigue disponible?") && m.has("Reintentar"))
+	}
+	if !found {
+		t.Errorf("the answer is lost: %+v", d.phone.alive())
+	}
+}
+
+func TestSeveralListingsPastedAtOnce(t *testing.T) {
+	t.Parallel()
+	d := buying(t, t.TempDir(), &phone{})
+	d.write(1, 0, bikeLink+"\nhttps://wallapop.com/item/mesa-2", time.Now())
+	d.lanes.Wait()
+	if m := d.phone.last(t); m.text != "Solo un enlace cada vez" {
+		t.Errorf("it says %q", m.text)
+	}
+	d.write(2, 0, bikeLink+" "+bikeLink, time.Now())
+	d.lanes.Wait()
+	wants(t, d.phone.last(t).text, "<b>Bici</b>, 10 €")
+}
+
+func TestAHiddenAccountDoesNotOffer(t *testing.T) {
+	t.Parallel()
+	d := buying(t, t.TempDir(), &phone{})
+	paste := func() shown {
+		d.write(1, 0, bikeLink, time.Now())
+		d.lanes.Wait()
+		return d.phone.last(t)
+	}
+	before := paste()
+	d.turn(t, 1, settings.Shown, false)
+	d.tap(t, before.id, "Con south")
+	if m := paste(); m.has("Con south") || !m.has("Con north") {
+		t.Errorf("it offers %+v", m.keys)
+	}
+	d.turn(t, 0, settings.Shown, false)
+	wants(t, paste().text, "Tus cuentas están ocultas")
+	for _, m := range d.phone.alive() {
+		if m.asks {
+			t.Error("a hidden account was asked for a price")
+		}
+	}
+}
+
+func TestTheOffersMadeByAHiddenAccountDoNotRing(t *testing.T) {
+	t.Parallel()
+	d, talk := withSeller(t, t.TempDir(), &phone{})
+	card, id := d.made7(t, talk)
+	d.cfg.InboxEvery = time.Minute
+	w := newWatchers(d.cfg, d.botState).build(d.at(1))
+	round := func(messages ...wallapop.ChatMessage) {
+		t.Helper()
+		chat := forSale()
+		chat.Messages = messages
+		d.shops[1].talks = []wallapop.Conversation{chat}
+		if err := w.Round(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		d.lanes.Wait()
+	}
+	old := time.Now().Add(-time.Minute)
+	round(said("0", old, ""))
+	d.turn(t, 1, settings.Shown, false)
+	d.shops[1].changeOffer(id, func(o *wallapop.Offer) { o.Status = "Oferta rechazada" })
+	round(said("1", old.Add(time.Second), id), said("0", old, ""))
+	if m := d.phone.last(t); m.id != card {
+		t.Errorf("it rang: %+v", m)
+	}
+	wants(t, d.phone.message(card).text, "Rechazada")
+}
+
+func TestTheSellerIsNamedWhenKnown(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ seller, want string }{"known": {"gema", "Gema, desde south"}, "unknown": {"other", "\nDesde south"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := buying(t, t.TempDir(), &phone{})
+			d.shops[1].talks = []wallapop.Conversation{{ID: "x", With: "Gema", WithID: tc.seller, ItemID: "table", Item: "Mesa", Mine: true}}
+			d.write(1, 0, bikeLink, time.Now())
+			d.lanes.Wait()
+			card := d.phone.last(t).id
+			d.tap(t, card, "Con south")
+			d.reply(2, d.phone.last(t).id, "7")
+			wants(t, d.phone.message(card).text, "¿Ofrecer", tc.want)
+		})
+	}
 }

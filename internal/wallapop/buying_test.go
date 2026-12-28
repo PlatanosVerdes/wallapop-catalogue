@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-func TestListingIn(t *testing.T) {
+func TestListingsIn(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]string{
 		"https://es.wallapop.com/item/bici-123":                                      "bici-123",
@@ -34,11 +34,13 @@ func TestListingIn(t *testing.T) {
 		"https://evil.com@wallapop.com/item/bici-123":                                "",
 		"https://es.wallapop.com:81/item/bici-123":                                   "",
 		"ftp://es.wallapop.com/item/bici-123":                                        "",
+		"https://wallapop.com/item/a-1 https://es.wallapop.com/item/a-1/":            "a-1",
+		"https://wallapop.com/item/a-1\nhttps://wallapop.com/item/b-2":               "a-1 b-2",
 		"sí, a las cinco":                                                            "",
 		"":                                                                           "",
 	} {
-		if got, ok := ListingIn(text); got != want || ok != (want != "") {
-			t.Errorf("%q reads %q, %v", text, got, ok)
+		if got := strings.Join(ListingsIn(text), " "); got != want {
+			t.Errorf("%q reads %q", text, got)
 		}
 	}
 }
@@ -63,14 +65,14 @@ func TestListing(t *testing.T) {
 		case "/item/odd":
 			io.WriteString(w, `<html>`)
 		case "/api/v3/items/abc123":
-			io.WriteString(w, `{"id":"abc123","title":{"original":" Bici "},"price":{"cash":{"amount":10,"currency":"EUR"}}}`)
+			io.WriteString(w, `{"id":"abc123","title":{"original":" Bici "},"price":{"cash":{"amount":10,"currency":"EUR"}},"user":{"id":"seller"}}`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer srv.Close()
 	client := newTestClient(srv.URL, &fakeSession{access: "tok"})
-	want := Item{ID: "abc123", Title: "Bici", Slug: "bici-1", Price: Price{10, "EUR"}}
+	want := Listing{Item{ID: "abc123", Title: "Bici", Slug: "bici-1", Price: Price{10, "EUR"}}, "seller"}
 	if got, err := client.Listing(context.Background(), "bici-1"); err != nil || got != want {
 		t.Errorf("got %+v, %v", got, err)
 	}

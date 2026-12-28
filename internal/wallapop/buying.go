@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -33,8 +34,9 @@ var (
 	listingSlug = regexp.MustCompile(`^[\p{L}\p{N}_-]+$`)
 )
 
-// ListingIn finds the link to a listing in a text, like the one the app shares, and answers its slug.
-func ListingIn(text string) (slug string, ok bool) {
+// ListingsIn finds the links to listings in a text, like the one the app shares, and answers their slugs.
+func ListingsIn(text string) []string {
+	var slugs []string
 	for _, word := range strings.Fields(text) {
 		if at := webLink.FindStringIndex(word); at != nil {
 			word = word[at[0]:]
@@ -46,25 +48,31 @@ func ListingIn(text string) (slug string, ok bool) {
 			continue
 		}
 		slug, ok := strings.CutPrefix(strings.TrimSuffix(u.Path, "/"), pathListingPage)
-		if ok && listingSlug.MatchString(slug) {
-			return slug, true
+		if ok && listingSlug.MatchString(slug) && !slices.Contains(slugs, slug) {
+			slugs = append(slugs, slug)
 		}
 	}
-	return "", false
+	return slugs
 }
 
 // pageItemID is the only place with the id of a listing known by its link.
 var pageItemID = regexp.MustCompile(`"item":\{"id":"([a-z0-9]+)"`)
 
-// Listing answers anybody's listing, which has only its id, title, slug and price.
-func (c *Client) Listing(ctx context.Context, slug string) (Item, error) {
+// Listing is anybody's. Its item has only the id, title, slug and price.
+type Listing struct {
+	Item
+	// SellerID may be empty.
+	SellerID string
+}
+
+func (c *Client) Listing(ctx context.Context, slug string) (Listing, error) {
 	id, err := c.listingID(ctx, slug)
 	if err != nil {
-		return Item{}, err
+		return Listing{}, err
 	}
 	path, err := pathWithID(PathItem, id)
 	if err != nil {
-		return Item{}, err
+		return Listing{}, err
 	}
 	var answer struct {
 		Title struct {
@@ -73,11 +81,15 @@ func (c *Client) Listing(ctx context.Context, slug string) (Item, error) {
 		Price struct {
 			Cash Price `json:"cash"`
 		} `json:"price"`
+		User struct {
+			ID string `json:"id"`
+		} `json:"user"`
 	}
 	if _, err := c.do(ctx, http.MethodGet, path, nil, nil, &answer); err != nil {
-		return Item{}, err
+		return Listing{}, err
 	}
-	return Item{ID: id, Title: strings.TrimSpace(answer.Title.Original), Slug: slug, Price: answer.Price.Cash}, nil
+	item := Item{ID: id, Title: strings.TrimSpace(answer.Title.Original), Slug: slug, Price: answer.Price.Cash}
+	return Listing{Item: item, SellerID: answer.User.ID}, nil
 }
 
 func (c *Client) listingID(ctx context.Context, slug string) (string, error) {

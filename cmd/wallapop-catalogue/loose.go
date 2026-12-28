@@ -39,9 +39,11 @@ func (b *botState) askLooseAgain(ctx context.Context) {
 
 func (b *botState) askLoose(ctx context.Context, req commands.Request) {
 	p := panel{text: onlyText}
-	slug, listing := b.listingTo(req)
+	slugs := b.listingsIn(req)
 	switch {
-	case listing:
+	case len(slugs) > 1:
+		p = panel{text: "Solo un enlace cada vez"}
+	case len(slugs) == 1:
 		p = loadingPanel
 	case req.Args != "":
 		p = b.loosePanel()
@@ -54,8 +56,8 @@ func (b *botState) askLoose(ctx context.Context, req commands.Request) {
 		}
 		return
 	}
-	if listing {
-		b.lanes.Do(laneListing, func() { b.showListing(ctx, id, slug) })
+	if len(slugs) == 1 {
+		b.lanes.Do(laneListing, func() { b.showListing(ctx, id, slugs[0]) })
 	}
 }
 
@@ -63,7 +65,7 @@ func looseView(parts ...any) string { return viewOf(viewLoose, parts...) }
 
 func (b *botState) loosePanel() panel {
 	keys := &telegram.Keyboard{}
-	for _, link := range b.book.Conversations(looseShown, func(name string) bool { _, ok := b.accountNamed(name); return ok }) {
+	for _, link := range b.book.Conversations(looseShown, func(name string) bool { a, ok := b.accountNamed(name); return ok && !hidden(a) }) {
 		if a, ok := b.accountNamed(link.Account); ok {
 			keys.Rows = append(keys.Rows, []telegram.Button{nav(b.talkLabel(a, link.Chat), looseView(looseTo, link.Message))})
 		}

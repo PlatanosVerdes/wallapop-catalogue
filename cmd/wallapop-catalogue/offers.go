@@ -57,14 +57,16 @@ func (b *botState) readOffer(ctx context.Context, a *account.Account, chat walla
 }
 
 // dealOf is an offer as Wallapop shows it now, given what was known of it.
-func dealOf(known inbox.Deal, offer wallapop.Offer) inbox.Deal {
+func dealOf(link inbox.Link, offer wallapop.Offer) inbox.Deal {
+	known := link.Deal
 	deal := inbox.Deal{
-		Offer: offer, Said: known.Said, Rung: known.Rung, Buying: known.Buying,
+		Offer: offer, Said: known.Said, Rung: known.Rung,
 		Accepted: (known.Accepted || offer.Accepted()) && !offer.Answerable() && !offer.Closed(),
 	}
-	deal.Proposed = known.Proposed && deal.Ring() == known.Rung && offer.Awaiting()
+	link.Deal = deal
+	deal.Proposed = known.Proposed && link.Ring() == known.Rung && offer.Awaiting()
 	// One that could not be read for a while has nothing new, so an answer in doubt still is.
-	if !known.Read() && deal.Ring() == known.Rung {
+	if !known.Read() && link.Ring() == known.Rung {
 		deal.State, deal.Outcome = known.State, known.Outcome
 	}
 	return deal
@@ -87,7 +89,6 @@ func (b *botState) tellOffer(ctx context.Context, a *account.Account, notice inb
 	link.Message = card.Message
 	joined := known && b.joinTalk(card, link)
 	before := card.Deal
-	before.Buying = !notice.Chat.Mine
 	before.Said, before.Accepted = said, before.Accepted || wallapop.SaysAccepted(first.Text)
 	offer, err := b.readOffer(ctx, a, notice.Chat, id)
 	if err != nil {
@@ -101,10 +102,11 @@ func (b *botState) tellOffer(ctx context.Context, a *account.Account, notice inb
 		return false, nil
 	}
 
-	link.Deal = dealOf(before, offer)
+	link.Deal = before
+	link.Deal = dealOf(link, offer)
 	switch {
-	case !quiet && rings(link.Deal) && link.Deal.Ring() != card.Deal.Rung:
-		link.Deal.Rung = link.Deal.Ring()
+	case !quiet && rings(link) && link.Ring() != card.Deal.Rung:
+		link.Deal.Rung = link.Ring()
 		return true, b.sendCard(ctx, link)
 	case !known:
 		return false, nil
@@ -114,7 +116,7 @@ func (b *botState) tellOffer(ctx context.Context, a *account.Account, notice inb
 	}
 	// Once they are on again, the price just read may be newer than the notice and still to ring.
 	if first.Mine || (quiet && !b.offersOn(a)) {
-		link.Deal.Rung = link.Deal.Ring()
+		link.Deal.Rung = link.Ring()
 	}
 	if first.Mine && link.Deal.State == inbox.DealOpen && offer.Awaiting() {
 		link.Deal.Proposed = true
@@ -127,16 +129,17 @@ func (b *botState) tellOffer(ctx context.Context, a *account.Account, notice inb
 
 // rings is false for what the owner did or can no longer do anything about. A buyer also hears of a
 // rejection, because it lets them offer again.
-func rings(deal inbox.Deal) bool {
-	if deal.Buying {
-		return !deal.Offer.Awaiting() && !deal.Offer.Expired() && !deal.Offer.Bought()
+func rings(link inbox.Link) bool {
+	offer := link.Deal.Offer
+	if !link.Chat.Mine {
+		return !offer.Awaiting() && !offer.Expired() && !offer.Bought()
 	}
-	return !deal.Offer.Closed()
+	return !offer.Closed()
 }
 
 func (b *botState) offersOn(a *account.Account) bool {
 	chosen, _ := a.Settings.Load()
-	return chosen.On(settings.Offers)
+	return chosen.Rings(settings.Offers)
 }
 
 const (
@@ -176,7 +179,7 @@ func offered(offer wallapop.Offer) string {
 
 // dealState is what the card says last, empty while it only waits for the owner.
 func dealState(link inbox.Link) string {
-	deal := link.Deal
+	deal, buying := link.Deal, !link.Chat.Mine
 	offer, open := deal.Offer, deal.State == inbox.DealOpen
 	price := telegram.Escape(euros(offer.Price))
 	state := ""
@@ -185,15 +188,15 @@ func dealState(link inbox.Link) string {
 		state = "⏳ Enviando…"
 	case deal.State == inbox.DealDraft:
 		state = "Sin enviar"
-	case open && deal.Accepted && deal.Buying:
+	case open && deal.Accepted && buying:
 		state = "Aceptada, tienes 24 h para comprar"
 	case open && deal.Accepted:
 		state = "Aceptada, tiene 24 h para comprar"
-	case open && deal.Buying && offer.Awaiting():
+	case open && buying && offer.Awaiting():
 		state = "⏳ Has ofrecido " + price
 	case open && deal.Proposed && deal.Read():
 		state = "⏳ Has propuesto " + price
-	case open && deal.Buying && offer.Answerable():
+	case open && buying && offer.Answerable():
 		state = telegram.Escape(telegram.Cut(personOf(link.Chat), nameLimit)) + " propone " + price
 	case offer.Rejected():
 		state = stateRejected
@@ -233,11 +236,12 @@ func severalText(items int, bundle bool) string {
 	return ""
 }
 
-func dealRow(deal inbox.Deal) []telegram.Button {
+func dealRow(link inbox.Link) []telegram.Button {
+	deal := link.Deal
 	if deal.State != inbox.DealOpen {
 		return nil
 	}
-	if deal.Buying && (deal.New || deal.Offer.Rejected() || deal.Offer.Expired()) {
+	if !link.Chat.Mine && (deal.New || deal.Offer.Rejected() || deal.Offer.Expired()) {
 		return []telegram.Button{nav("Otra oferta", pressBid)}
 	}
 	var answer []telegram.Button
@@ -286,15 +290,22 @@ func (b *botState) recheckOffer(ctx context.Context, a *account.Account, message
 	if !ok || link.Deal.Offer.ID == "" || unsent(link.Deal) {
 		return
 	}
+	if _, err := b.refreshOffer(ctx, a, link); err != nil && (!link.Deal.New || errors.Is(err, wallapop.ErrNotFound)) {
+		b.countTry(link.Message)
+	}
+}
+
+// refreshOffer brings a card up to date without ringing. The lock on the offers must be held.
+func (b *botState) refreshOffer(ctx context.Context, a *account.Account, link inbox.Link) (wallapop.Offer, error) {
 	offer, err := b.readOffer(ctx, a, link.Chat, link.Deal.Offer.ID)
 	if err != nil {
 		b.log.Error("could not check an older offer", "err", err)
-		b.countTry(link.Message)
-		return
+		return offer, err
 	}
 	if offer != link.Deal.Offer {
-		b.saveDeal(ctx, link.Message, dealOf(link.Deal, offer), softly)
+		b.saveDeal(ctx, link.Message, dealOf(link, offer), softly)
 	}
+	return offer, nil
 }
 
 func (b *botState) countTry(message int64) {
@@ -464,11 +475,12 @@ func (b *botState) onDeal(ctx context.Context, a *account.Account, message int64
 		}
 	}
 	deal.Question = ""
+	link.Deal = deal
 	now, err := b.readOffer(ctx, a, link.Chat, deal.Offer.ID)
 	switch {
 	case errors.Is(err, wallapop.ErrNotFound):
 		gone := wallapop.Offer{ID: deal.Offer.ID, Price: deal.Offer.Price, Asking: deal.Offer.Asking, Items: deal.Offer.Items}
-		b.saveDeal(ctx, link.Message, inbox.Deal{Offer: gone, Buying: deal.Buying, Outcome: "Ya no está en Wallapop."}, firmly)
+		b.saveDeal(ctx, link.Message, inbox.Deal{Offer: gone, Outcome: "Ya no está en Wallapop."}, firmly)
 		return "La oferta ya no está", nil
 	case err != nil:
 		b.log.Error("could not read an offer", "err", err)
@@ -478,14 +490,14 @@ func (b *botState) onDeal(ctx context.Context, a *account.Account, message int64
 		}
 		return "No he podido leer la oferta, prueba otra vez", nil
 	case !canPress(now, verb):
-		b.saveDeal(ctx, link.Message, dealOf(deal, now), firmly)
+		b.saveDeal(ctx, link.Message, dealOf(link, now), firmly)
 		return offerSettled, nil
 	case now.Price != deal.Offer.Price || now.Items != deal.Offer.Items || now.Listings != deal.Offer.Listings:
-		b.saveDeal(ctx, link.Message, dealOf(deal, now), firmly)
+		b.saveDeal(ctx, link.Message, dealOf(link, now), firmly)
 		return offerChanged, nil
 	}
 
-	link.Deal = dealOf(deal, now)
+	link.Deal = dealOf(link, now)
 	switch verb {
 	case pressCounter:
 		// It may be showing why the last price was not good.
@@ -500,7 +512,7 @@ func (b *botState) onDeal(ctx context.Context, a *account.Account, message int64
 	// Without a price it is 0, which is never more than the offer.
 	cents, _ := strconv.ParseInt(proposed, 10, 64)
 	amount := wallapop.Price{Amount: float64(cents) / 100, Currency: now.Price.Currency}
-	if problem := counterProblem(link.Deal, amount); verb == pressCounterYes && problem != "" {
+	if problem := counterProblem(link, amount); verb == pressCounterYes && problem != "" {
 		b.saveDeal(ctx, link.Message, link.Deal, firmly)
 		return "", b.coverCard(ctx, link.Message, b.counterAgain(a, link.Chat, problem))
 	}
@@ -513,7 +525,7 @@ func (b *botState) confirmDeal(a *account.Account, link inbox.Link, verb string)
 	about := "?\n" + b.which(a, link.Chat) + severalText(offer.Items, false)
 	if verb == pressAccept {
 		buys := "Tendrá"
-		if link.Deal.Buying {
+		if !link.Chat.Mine {
 			buys = "Tendrás"
 		}
 		return question("¿Aceptar "+what+about+"\n"+buys+" 24 h para comprar", pressCard,
@@ -525,7 +537,7 @@ func (b *botState) confirmDeal(a *account.Account, link inbox.Link, verb string)
 func (b *botState) askCounter(ctx context.Context, a *account.Account, link inbox.Link) error {
 	offer := link.Deal.Offer
 	limits := "Más de " + euros(offer.Price) + " y hasta " + euros(offer.Asking)
-	if link.Deal.Buying {
+	if !link.Chat.Mine {
 		limits = "Menos de " + euros(offer.Price) + " y desde " + euros(wallapop.LowestOffer(offer.Asking))
 	}
 	text := "¿Cuánto propones? " + telegram.Escape(limits) + "\n" + b.which(a, link.Chat)
@@ -535,14 +547,14 @@ func (b *botState) askCounter(ctx context.Context, a *account.Account, link inbo
 const askingUnknown = "No sé el precio del anuncio, hazlo en Wallapop"
 
 // counterProblem is why a price cannot be proposed, empty when it can.
-func counterProblem(deal inbox.Deal, amount wallapop.Price) string {
-	offer := deal.Offer
+func counterProblem(link inbox.Link, amount wallapop.Price) string {
+	offer, buying := link.Deal.Offer, !link.Chat.Mine
 	switch {
 	case offer.Asking.Amount == 0:
 		return askingUnknown
-	case deal.Buying && amount.Cents() >= offer.Price.Cents():
+	case buying && amount.Cents() >= offer.Price.Cents():
 		return telegram.Escape(euros(amount)) + " no es menos de lo que propone"
-	case deal.Buying:
+	case buying:
 		return tooLow(offer.Asking, amount)
 	case amount.Cents() <= offer.Price.Cents():
 		return telegram.Escape(euros(amount)) + " no es más de lo que ofrece"
@@ -570,7 +582,7 @@ func (b *botState) onCounter(ctx context.Context, a *account.Account, req comman
 	offer := link.Deal.Offer
 	show := func(p panel) error { return b.coverCard(ctx, link.Message, p) }
 	amount, err := wallapop.ParsePrice(req.Args)
-	problem := counterProblem(link.Deal, amount)
+	problem := counterProblem(link, amount)
 	switch {
 	case link.Deal.State != inbox.DealOpen || !canPress(offer, pressCounter):
 		p, _, _ := b.render(link, b.book.Answers(link.Message))
@@ -592,7 +604,7 @@ func (b *botState) onCounter(ctx context.Context, a *account.Account, req comman
 
 func (b *botState) confirmCounter(a *account.Account, link inbox.Link, amount wallapop.Price) panel {
 	offer, theirs := link.Deal.Offer, "Ofrece "
-	if link.Deal.Buying {
+	if !link.Chat.Mine {
 		theirs = "Propone "
 	}
 	return question("¿Proponer <b>"+telegram.Escape(euros(amount))+"</b>? "+theirs+telegram.Escape(euros(offer.Price))+
@@ -679,15 +691,15 @@ func answered(link inbox.Link, now wallapop.Offer, verb string, amount wallapop.
 		taken = taken && !now.Closed() && now.Price.Cents() == amount.Cents()
 	}
 	if taken {
-		before := link.Deal
-		before.Accepted = verb == pressAcceptYes
-		deal = dealOf(before, now)
-		deal.Rung, deal.Outcome = deal.Ring(), cmp.Or(warning, outcome)
+		link.Deal.Accepted = verb == pressAcceptYes
+		deal = dealOf(link, now)
+		link.Deal = deal
+		deal.Rung, deal.Outcome = link.Ring(), cmp.Or(warning, outcome)
 		deal.Proposed = verb == pressCounterYes && now.Awaiting()
 		return deal, toast
 	}
 
-	deal = dealOf(link.Deal, now)
+	deal = dealOf(link, now)
 	if failed != nil && !errors.Is(failed, wallapop.ErrOutcomeUnknown) {
 		deal.Outcome = "⚠️ Wallapop no lo ha hecho: " + reason(failed)
 		return deal, "Wallapop no lo ha hecho"

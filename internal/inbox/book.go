@@ -82,8 +82,6 @@ const (
 type Deal struct {
 	Offer wallapop.Offer `json:"offer"`
 	State DealState      `json:"state,omitempty"`
-	// Buying means the owner is the buyer.
-	Buying bool `json:"buying,omitempty"`
 	// New is an offer of the owner that Wallapop has not shown yet, and may not have.
 	New bool `json:"new,omitempty"`
 	// Accepted means the buyer can now buy at that price.
@@ -96,7 +94,7 @@ type Deal struct {
 	Rung string `json:"rung,omitempty"`
 	// Question is what a yes has to carry. It works once.
 	Question string `json:"question,omitempty"`
-	// Tries counts the failed reads of one not read yet, or not shown yet by Wallapop.
+	// Tries counts the failed reads of one not read yet. Of a new one, only those that did not find it.
 	Tries int `json:"tries,omitempty"`
 	// Outcome is what became of the owner's answer, in HTML, and Untold that Telegram has not taken it.
 	Outcome string `json:"outcome,omitempty"`
@@ -107,10 +105,10 @@ type Deal struct {
 func (d Deal) Read() bool { return d.Offer.Price.Currency != "" }
 
 // Ring is what deserves a sound when it changes. To a buyer any answer does.
-func (d Deal) Ring() string {
-	ring := fmt.Sprint(d.Offer.Price.Cents(), " ", d.Accepted)
-	if d.Buying {
-		ring += " " + d.Offer.Status
+func (l Link) Ring() string {
+	ring := fmt.Sprint(l.Deal.Offer.Price.Cents(), " ", l.Deal.Accepted)
+	if !l.Chat.Mine {
+		ring += " " + l.Deal.Offer.Status
 	}
 	return ring
 }

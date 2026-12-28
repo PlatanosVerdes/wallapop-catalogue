@@ -32,7 +32,7 @@ type shop interface {
 	DeclineOffer(ctx context.Context, conv wallapop.Conversation, id string) error
 	CounterOffer(ctx context.Context, conv wallapop.Conversation, id string, price wallapop.Price) error
 	UserID(ctx context.Context) (string, error)
-	Listing(ctx context.Context, slug string) (wallapop.Item, error)
+	Listing(ctx context.Context, slug string) (wallapop.Listing, error)
 	Terms(ctx context.Context, itemID string) (wallapop.Terms, error)
 	MakeOffer(ctx context.Context, conv wallapop.Conversation, id string, price wallapop.Price) error
 	MyItems(ctx context.Context) ([]wallapop.Item, error)
@@ -181,7 +181,7 @@ func (b *botState) pass(ctx context.Context, kind passKind) panel {
 	defer passing.Unlock()
 	var lines []string
 	for _, a := range b.accounts.List() {
-		if kind == daily && !renews(a) {
+		if kind == daily && (!renews(a) || hidden(a)) {
 			continue
 		}
 		done, ok := a.Use()

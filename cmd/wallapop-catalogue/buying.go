@@ -38,7 +38,9 @@ const (
 )
 
 // unsent is an offer that Wallapop does not have, still to be made or refused.
-func unsent(deal inbox.Deal) bool { return deal.New && deal.State != inbox.DealUnsure }
+func unsent(deal inbox.Deal) bool {
+	return deal.New && (deal.State == inbox.DealOpen || deal.State == inbox.DealDraft)
+}
 
 // toRead is an offer that Wallapop may have and has not shown.
 func toRead(deal inbox.Deal) bool { return !deal.Read() || (deal.New && !unsent(deal)) }
@@ -63,12 +65,12 @@ func (b *botState) fromLine(a *account.Account, chat wallapop.Conversation) stri
 	return "\n" + telegram.Escape(telegram.Cut(line, 2*nameLimit))
 }
 
-// listingTo finds a pasted listing, unless the owner was writing to somebody.
-func (b *botState) listingTo(req commands.Request) (slug string, ok bool) {
+// listingsIn finds the pasted listings, unless the owner was writing to somebody.
+func (b *botState) listingsIn(req commands.Request) []string {
 	if prompt, open := b.book.Find(b.book.OpenPrompt()); open && prompt.Chat.ID != "" && prompt.Counter == "" {
-		return "", false
+		return nil
 	}
-	return wallapop.ListingIn(req.Args)
+	return wallapop.ListingsIn(req.Args)
 }
 
 func (b *botState) showListing(ctx context.Context, message int64, slug string) {
@@ -85,14 +87,17 @@ func (b *botState) showListing(ctx context.Context, message int64, slug string) 
 
 // listingPanel offers the accounts that can make an offer for a listing, never the one it belongs to.
 func (b *botState) listingPanel(ctx context.Context, slug string) (panel, wallapop.Conversation) {
-	var item wallapop.Item
-	err := errAccountGone
-	accounts := b.accounts.List()
+	accounts := b.visible()
+	if len(accounts) == 0 {
+		return b.hiddenPanel(), wallapop.Conversation{}
+	}
+	var item wallapop.Listing
+	var err error
 	for _, a := range accounts {
-		item, err = bounded(ctx, b, a, readLimit, func(ctx context.Context) (wallapop.Item, error) {
+		item, err = bounded(ctx, b, a, readLimit, func(ctx context.Context) (wallapop.Listing, error) {
 			shop, err := b.shop(ctx, a)
 			if err != nil {
-				return wallapop.Item{}, err
+				return wallapop.Listing{}, err
 			}
 			return shop.Listing(ctx, slug)
 		})
@@ -137,7 +142,7 @@ func (b *botState) listingPanel(ctx context.Context, slug string) (panel, wallap
 			from = append(from, nav(label, viewOf(viewBuy, refOf(a.Name))))
 		}
 	}
-	chat := wallapop.Conversation{ItemID: item.ID, Item: item.Title, ItemSlug: slug, Price: item.Price}
+	chat := wallapop.Conversation{ItemID: item.ID, Item: item.Title, ItemSlug: slug, Price: item.Price, WithID: item.SellerID}
 	text := listingTitle(chat) + trouble
 	if len(from) == 0 && trouble == "" {
 		text += "\n" + noOffers
@@ -162,7 +167,7 @@ func (b *botState) onBuy(ctx context.Context, press commands.Press, args []strin
 		return oldButton, nil
 	}
 	a, ok := b.accountAt(args[0])
-	if !ok {
+	if !ok || hidden(a) {
 		return accountGone, nil
 	}
 	done, ok := a.Use()
@@ -175,6 +180,7 @@ func (b *botState) onBuy(ctx context.Context, press commands.Press, args []strin
 		b.log.Error("could not prepare an offer", "err", err)
 		return unreadTerms, nil
 	}
+	defer b.lockDeals(a)()
 	return b.startBid(ctx, a, inbox.Link{Message: link.Message, Account: a.Name, Chat: chat, Buy: true})
 }
 
@@ -188,6 +194,11 @@ func (b *botState) buyerChat(ctx context.Context, a *account.Account, listing wa
 	if at >= 0 {
 		return talks[at], nil
 	}
+	// Only another conversation with the seller has their name.
+	at = slices.IndexFunc(talks, func(c wallapop.Conversation) bool { return c.WithID != "" && c.WithID == listing.WithID })
+	if at >= 0 {
+		listing.With = talks[at].With
+	}
 	listing.SelfID, err = bounded(ctx, b, a, readLimit, func(ctx context.Context) (string, error) {
 		shop, err := b.shop(ctx, a)
 		if err != nil {
@@ -198,14 +209,29 @@ func (b *botState) buyerChat(ctx context.Context, a *account.Account, listing wa
 	return listing, err
 }
 
-// checkBid reads whether the account may offer, and says why not.
-func (b *botState) checkBid(ctx context.Context, a *account.Account, chat wallapop.Conversation) (terms wallapop.Terms, problem string) {
-	doubt := func(l inbox.Link) bool {
-		return l.Account == a.Name && l.Chat.ItemID == chat.ItemID && l.Deal.New &&
-			(l.Deal.State == inbox.DealAnswering || (l.Deal.State == inbox.DealUnsure && l.Deal.Tries < unreadTries))
+// standingBid says that there is another offer for a listing, or that there may be one.
+func (b *botState) standingBid(ctx context.Context, a *account.Account, item string) string {
+	for _, link := range b.book.Cards() {
+		deal := link.Deal
+		if link.Account != a.Name || link.Chat.Mine || link.Chat.ItemID != item || deal.Offer.ID == "" || unsent(deal) || deal.Offer.Closed() {
+			continue
+		}
+		offer, err := b.refreshOffer(ctx, a, link)
+		switch {
+		case errors.Is(err, wallapop.ErrNotFound) && (!deal.New || deal.Tries >= unreadTries):
+		case err != nil && deal.New:
+			return "No sé si ha llegado la anterior, compruébalo en Wallapop"
+		case err != nil || !offer.Closed():
+			return "Ya tienes una oferta por este anuncio"
+		}
 	}
-	if slices.ContainsFunc(b.book.Cards(), doubt) {
-		return terms, "No sé si ha llegado la anterior, compruébalo en Wallapop"
+	return ""
+}
+
+// checkBid reads whether the account may offer, and says why not. The lock on the offers must be held.
+func (b *botState) checkBid(ctx context.Context, a *account.Account, chat wallapop.Conversation) (terms wallapop.Terms, problem string) {
+	if problem := b.standingBid(ctx, a, chat.ItemID); problem != "" {
+		return terms, problem
 	}
 	terms, err := b.readTerms(ctx, a, chat.ItemID)
 	switch {
@@ -220,8 +246,11 @@ func (b *botState) checkBid(ctx context.Context, a *account.Account, chat wallap
 	return terms, ""
 }
 
-// startBid asks how much to offer. A listing gets a card, where its prompt can be cancelled.
+// startBid asks how much to offer. A listing gets a card, where its prompt can be cancelled. The lock on
+// the offers must be held.
 func (b *botState) startBid(ctx context.Context, a *account.Account, link inbox.Link) (string, error) {
+	// It may be showing why the last price was not good.
+	b.redraw(ctx, link.Message)
 	terms, problem := b.checkBid(ctx, a, link.Chat)
 	if problem != "" {
 		return problem, nil
@@ -284,11 +313,14 @@ func (b *botState) onBidPrice(ctx context.Context, a *account.Account, req comma
 		err = b.coverCard(ctx, card.Message, b.bidAgain(a, prompt.Chat, problem))
 	} else {
 		draft := inbox.Link{Account: a.Name, Chat: prompt.Chat}
-		if card.Deal.New || (card.Buy && card.Deal.Offer.ID == "") {
+		if unsent(card.Deal) || (card.Buy && card.Deal.Offer.ID == "") {
 			draft.Message, draft.Buy = card.Message, card.Buy
 		}
-		draft.Deal = inbox.Deal{State: inbox.DealDraft, Buying: true, New: true,
+		draft.Deal = inbox.Deal{State: inbox.DealDraft, New: true,
 			Offer: wallapop.Offer{ID: prompt.Counter, Price: amount, Asking: prompt.Chat.Price, Items: 1}}
+		if draft.Message == 0 {
+			b.redraw(ctx, card.Message)
+		}
 		err = b.askBid(ctx, a, draft)
 	}
 	if err != nil {
@@ -326,6 +358,9 @@ func (b *botState) onBid(ctx context.Context, a *account.Account, message int64,
 	case verb == pressBidBack && link.Buy:
 		link.Deal = inbox.Deal{}
 		b.tie(link.Message, link)
+		b.redraw(ctx, link.Message)
+		return "", nil
+	case verb == pressBidBack && b.owes(link.Message):
 		b.redraw(ctx, link.Message)
 		return "", nil
 	case verb == pressBidBack:
@@ -369,19 +404,20 @@ func (b *botState) makeOffer(ctx context.Context, a *account.Account, link inbox
 	if unread != nil {
 		b.log.Error("could not check how an offer went", "err", unread)
 	}
-	deal, toast := offerMade(link.Deal, now, failed, unread)
+	deal, toast := offerMade(link, now, failed, unread)
 	b.saveDeal(ctx, link.Message, deal, firmly)
 	return toast, nil
 }
 
 // offerMade goes by what Wallapop shows, whatever the call answered.
-func offerMade(draft inbox.Deal, now wallapop.Offer, failed, unread error) (deal inbox.Deal, toast string) {
+func offerMade(link inbox.Link, now wallapop.Offer, failed, unread error) (deal inbox.Deal, toast string) {
 	if unread == nil {
-		deal = dealOf(draft, now)
-		deal.Rung = deal.Ring()
+		link.Deal = dealOf(link, now)
+		deal = link.Deal
+		deal.Rung = link.Ring()
 		return deal, "Oferta enviada"
 	}
-	deal = draft
+	deal = link.Deal
 	deal.State, deal.Question = inbox.DealOpen, ""
 	if failed != nil && !errors.Is(failed, wallapop.ErrOutcomeUnknown) {
 		deal.Outcome = "⚠️ Wallapop no la ha enviado: " + reason(failed)
@@ -401,7 +437,7 @@ func offerRow(link inbox.Link) []telegram.Button {
 	if fresh || link.Deal.State == inbox.DealDraft {
 		return []telegram.Button{nav(makeBid, pressBid)}
 	}
-	return dealRow(link.Deal)
+	return dealRow(link)
 }
 
 // joinTalk gives an offer made from the bot its conversation, known once the chat talks about it.

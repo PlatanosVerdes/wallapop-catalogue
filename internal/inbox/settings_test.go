@@ -49,19 +49,27 @@ func later(m wallapop.ChatMessage, minutes int) wallapop.ChatMessage {
 
 func TestWhatCameWhileOffIsNeverTold(t *testing.T) {
 	t.Parallel()
-	for name, restart := range map[string]bool{"same run": false, "after a restart": true} {
+	for name, tc := range map[string]struct {
+		which   settings.Switch
+		restart bool
+	}{
+		"same run":                {settings.Messages, false},
+		"after a restart":         {settings.Messages, true},
+		"hidden":                  {settings.Shown, false},
+		"hidden, after a restart": {settings.Shown, true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s, dir := newSite(), t.TempDir()
 			s.add("a", text("0", 0))
 			w, e := muted(dir, s)
 			again := func() {
-				if restart {
+				if tc.restart {
 					w, e = muted(dir, s)
 				}
 			}
 			round(t, w)
-			turn(t, w, settings.Messages, false)
+			turn(t, w, tc.which, false)
 			s.add("a", text("1", 10))
 			round(t, w)
 			if w.memory.Done != at(10).UnixMilli() {
@@ -70,7 +78,7 @@ func TestWhatCameWhileOffIsNeverTold(t *testing.T) {
 			// This one arrives between the last round while off and turning them on.
 			s.add("b", text("2", 20))
 			again()
-			turn(t, w, settings.Messages, true)
+			turn(t, w, tc.which, true)
 			round(t, w)
 			e.expect(t)
 			e.quiet.expect(t)
@@ -134,6 +142,7 @@ func TestEachSwitchLeavesTheOtherAlone(t *testing.T) {
 	}{
 		"messages off": {settings.Messages, []string{"a offer 2", "b sale 3", "c shipping 4"}, nil},
 		"offers off":   {settings.Offers, []string{"a message 1", "b sale 3", "c shipping 4"}, []string{"a offer 2"}},
+		"hidden":       {settings.Shown, []string{"b sale 3", "c shipping 4"}, []string{"a offer 2"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -172,7 +181,9 @@ func TestAMessageFromBeforeGoesAsContext(t *testing.T) {
 
 func TestWhatMayBeMissingIsToldWhateverIsOff(t *testing.T) {
 	t.Parallel()
-	for name, both := range map[string]bool{"both off": true, "only messages": false} {
+	for name, off := range map[string][]settings.Switch{
+		"both off": {settings.Messages, settings.Offers}, "only messages": {settings.Messages}, "hidden": {settings.Shown},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s, dir := newSite(), t.TempDir()
@@ -180,9 +191,8 @@ func TestWhatMayBeMissingIsToldWhateverIsOff(t *testing.T) {
 				t.Fatal(err)
 			}
 			w, e := muted(dir, s)
-			turn(t, w, settings.Messages, false)
-			if both {
-				turn(t, w, settings.Offers, false)
+			for _, which := range off {
+				turn(t, w, which, false)
 			}
 			round(t, w)
 			s.unreadable = []wallapop.Unreadable{{ConversationID: "x"}}

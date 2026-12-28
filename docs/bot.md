@@ -18,9 +18,9 @@ An unknown command and its answer go away with the next command or button, or af
 What you write is never deleted unless it is in a card. Telegram only lets a bot delete for 48 hours:
 what it can no longer delete stays, without its buttons if it was a card.
 
-The menu has a line per account with its listings, those expired and those inactive, and what needs the owner: a
+The menu has a line per account not hidden with its listings, those expired and those inactive, and what needs the owner: a
 session to sign in again, a pass that failed, or the holidays. "Renovar N caducados" shows only when there
-is something to renew. It counts neither what is left to expire nor the accounts with their renewals off,
+is something to renew. It counts neither what is left to expire nor the accounts hidden or with their renewals off,
 and a pass started from it leaves those accounts alone. A pass does not cover the screen if you moved on.
 
 Texts are short and say nothing twice: the text says what there is, and the buttons what can be done. With
@@ -57,6 +57,13 @@ The warnings that something may be missing are always told too, because it could
 
 If the switches cannot be read the bot says so once. Everything is told but nothing is renewed, until one
 is pressed or Guardar así saves them all on.
+
+Ocultar takes an account out of the menu, Mensajes, the buttons of Vacaciones and the people offered for a
+text to nobody, and its messages and offers are not told, as if their switches were off. Mostrar brings it
+back with its switches as they were, and what came in between is not told. A hidden account stays in Cuentas,
+marked "oculta". Its session is kept, Renovar goes on as it says there, and `/reactivar` also goes over it.
+Sales, a rejected session and the warnings that something may be missing are still told, and the cards in the
+chat keep working. Todas, in Vacaciones, includes it. The only account cannot be hidden.
 
 ➕ Añadir asks for a session, the value of the cookie `__Secure-next-auth.session-token` of
 es.wallapop.com (see [the session](pass.md)). It only counts as the answer to that question. Your message
@@ -99,7 +106,7 @@ is over, unless it has an answer not sent, refused or in doubt.
 Under a card there are Responder, Chat and Wallapop, which opens the offer when there is one, and the
 listing otherwise. A sale has Elegir envío instead. Where the owner is the buyer there is also Hacer oferta.
 
-Mensajes lists the conversations of all the accounts together, 10 to a page: first 💬 those where the
+Mensajes lists the conversations of all the accounts not hidden together, 10 to a page: first 💬 those where the
 other person wrote last, and then the rest, each from the newest. If an account cannot be read it says
 so, and shows those of the others.
 
@@ -211,15 +218,19 @@ are two ways to make one:
 - The link of a listing written to the bot, also inside the text the app shares. The bot shows its title and
   price, with a button for each account that can make an offer. The one that sells it never can, nor one whose
   listings cannot be read to know. The bot only opens es.wallapop.com, with the name of the listing in the
-  link, and follows no redirect to another site. The seller's name shows up with their first message.
+  link, and follows no redirect to another site. The seller's name shows if that account has any conversation
+  with them, and otherwise with their first message. A text with two listings is not taken, and a hidden
+  account is not offered.
 
 Then it asks how much, less than the price and from 70 % of it, and for a yes. The price and whether an offer
 is allowed are read again right before sending; if the price changed, it asks again. Wallapop takes about 10
 a day.
 
 The id of an offer is chosen by the bot and saved before sending it, so neither a second yes nor a restart
-makes another. When nobody knows if it arrived, its state is read with that id, up to 10 times, and the card
-says ❓ until it is found. It is never sent again, and until then there is no new offer for that listing.
+makes another. When nobody knows if it arrived, its state is read with that id on each round, and the card says
+❓ until it is found. It is never sent again. Each account has one offer at a time for a listing: while one waits,
+is accepted or is in doubt there is no other. The doubt only ends when Wallapop has answered 10 times that it
+does not have it, so a failure to read keeps it.
 
 Its card is like any other offer's, with `(vende)` next to the person. It rings when the seller accepts,
 rejects or proposes another price, with Aceptar, Proponer and Rechazar only if Wallapop allows them. Comprar

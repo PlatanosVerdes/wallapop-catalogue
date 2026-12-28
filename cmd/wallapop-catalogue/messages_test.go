@@ -50,7 +50,7 @@ type fakeShop struct {
 	overLimit bool
 	vacation  wallapop.Vacation
 	// listing is somebody else's, by its slug, and terms what may be offered for it.
-	listing map[string]wallapop.Item
+	listing map[string]wallapop.Listing
 	terms   map[string]wallapop.Terms
 	// undated is a site that turns the holidays on without saying until when.
 	undated bool
@@ -105,11 +105,14 @@ func (s *fakeShop) Purchases(context.Context, string, string) ([]wallapop.Purcha
 func (s *fakeShop) Offer(_ context.Context, id string) (wallapop.Offer, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.fail["offer"]; err != nil {
+		return wallapop.Offer{}, err
+	}
 	offer, ok := s.offers[id]
 	if !ok {
-		return wallapop.Offer{}, errors.Join(wallapop.ErrNotFound, s.fail["offer"])
+		return wallapop.Offer{}, wallapop.ErrNotFound
 	}
-	return offer, s.fail["offer"]
+	return offer, nil
 }
 
 func (s *fakeShop) changeOffer(id string, change func(*wallapop.Offer)) {
@@ -154,7 +157,7 @@ func (s *fakeShop) CounterOffer(_ context.Context, _ wallapop.Conversation, id s
 
 func (s *fakeShop) UserID(context.Context) (string, error) { return "me", s.fail["user"] }
 
-func (s *fakeShop) Listing(_ context.Context, slug string) (wallapop.Item, error) {
+func (s *fakeShop) Listing(_ context.Context, slug string) (wallapop.Listing, error) {
 	item, ok := s.listing[slug]
 	if !ok {
 		return item, errors.Join(wallapop.ErrNotFound, s.fail["listing"])
