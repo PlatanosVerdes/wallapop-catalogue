@@ -253,7 +253,7 @@ func onePass(ctx context.Context, cfg config.Config, accounts []*account.Account
 		log = log.With("account", a.Name)
 	}
 	report := func(res reactivate.Result) reactivate.Result {
-		res.Account = a.Name
+		res.Account = a.Label()
 		if dryRun {
 			return res
 		}
@@ -293,23 +293,42 @@ func openClient(ctx context.Context, cfg config.Config, a *account.Account, log 
 			return nil, err
 		}
 		log.Info("session renewed")
+		learnNickname(ctx, client, a.Store, log)
 	}
 	return client, nil
+}
+
+// learnNickname only affects how the account is called, so failing is no reason to stop.
+func learnNickname(ctx context.Context, client *wallapop.Client, store *session.Store, log *slog.Logger) {
+	name, err := client.Nickname(ctx)
+	if err == nil {
+		err = store.SetNickname(name)
+	}
+	if err != nil {
+		log.Warn("could not read the profile name", "err", err)
+	}
 }
 
 // push replaces the whole group, so it carries every account's last pass.
 func push(ctx context.Context, cfg config.Config, accounts []*account.Account) error {
 	var gauges []metrics.Gauge
+	used := map[string]bool{}
 	for _, a := range accounts {
+		// Profile names can repeat, and the gateway refuses a push with the same series twice.
+		label := a.Label()
+		if used[label] {
+			label = a.Name
+		}
+		used[label] = true
 		if res, ok := reactivate.LoadResult(a.Dir); ok {
-			gauges = append(gauges, gaugesOf(a, res)...)
+			gauges = append(gauges, gaugesOf(a, label, res)...)
 		}
 	}
 	return metrics.New(cfg.Pushgateway, "wallapop-catalogue").Push(ctx, gauges)
 }
 
 // Status: 0 fine, 1 a retry may fix it, 2 needs a human.
-func gaugesOf(a *account.Account, res reactivate.Result) []metrics.Gauge {
+func gaugesOf(a *account.Account, label string, res reactivate.Result) []metrics.Gauge {
 	status := 0.0
 	switch {
 	case res.NeedsHuman:
@@ -326,11 +345,11 @@ func gaugesOf(a *account.Account, res reactivate.Result) []metrics.Gauge {
 	}
 
 	return []metrics.Gauge{
-		{Name: "wallapop_last_run_status", Help: "0 fine, 1 failed, 2 needs a human", Account: a.Name, Value: status},
-		{Name: "wallapop_last_run_timestamp", Help: "Unix time of the last pass", Account: a.Name, Value: float64(res.StartedAt.Add(res.Duration).Unix())},
-		{Name: "wallapop_expired_listings", Help: "Listings found expired in the last pass", Account: a.Name, Value: float64(res.Expired)},
-		{Name: "wallapop_reactivated_listings", Help: "Listings reactivated in the last pass", Account: a.Name, Value: float64(len(res.Reactivated))},
-		{Name: "wallapop_session_days_remaining", Help: "Days before the session has to be imported again by hand", Account: a.Name, Value: days},
+		{Name: "wallapop_last_run_status", Help: "0 fine, 1 failed, 2 needs a human", Account: label, Value: status},
+		{Name: "wallapop_last_run_timestamp", Help: "Unix time of the last pass", Account: label, Value: float64(res.StartedAt.Add(res.Duration).Unix())},
+		{Name: "wallapop_expired_listings", Help: "Listings found expired in the last pass", Account: label, Value: float64(res.Expired)},
+		{Name: "wallapop_reactivated_listings", Help: "Listings reactivated in the last pass", Account: label, Value: float64(len(res.Reactivated))},
+		{Name: "wallapop_session_days_remaining", Help: "Days before the session has to be imported again by hand", Account: label, Value: days},
 	}
 }
 
@@ -367,7 +386,13 @@ func cmdSession(cfg config.Config, accounts []*account.Account, args []string) e
 			return err
 		}
 		renew := func(ctx context.Context, store *session.Store) error {
-			return newClient(cfg, store).RenewSession(ctx)
+			client := newClient(cfg, store)
+			if err := client.RenewSession(ctx); err != nil {
+				return err
+			}
+			client.DeviceID = store.Current().Device()
+			learnNickname(ctx, client, store, slog.Default())
+			return nil
 		}
 		if err := account.Import(context.Background(), accounts, a, sess, *replace, renew); err != nil {
 			return err
@@ -416,7 +441,7 @@ func cmdSession(cfg config.Config, accounts []*account.Account, args []string) e
 func printSession(a *account.Account) {
 	sess := a.Store.Current()
 	if a.Name != "" {
-		fmt.Printf("account:   %s\n", a.Name)
+		fmt.Printf("account:   %s (%s)\n", a.Name, a.Label())
 	}
 	fmt.Printf("cookie:    %s\n", sess.CookieName)
 	if claims, ok := sess.Claims(); ok {

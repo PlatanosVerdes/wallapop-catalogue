@@ -63,6 +63,8 @@ func newBot(t *testing.T) (*botState, *commands.Listener, *chat) {
 			fmt.Fprint(w, `{"user":{},"expires":"1970-01-01T00:00:00.000Z"}`)
 		case r.URL.Path == "/api/auth/session":
 			fmt.Fprintf(w, `{"token":"minted","expires":%q}`, time.Now().Add(720*time.Hour).Format(time.RFC3339))
+		case r.URL.Path == "/api/v3/users/me":
+			fmt.Fprint(w, `{"micro_name":"N O."}`)
 		case r.URL.Path == "/api/v3/user/items":
 			c.calls = append(c.calls, "items")
 			fmt.Fprintf(w, `{"data":[
@@ -136,7 +138,7 @@ func TestBrowsingTheListings(t *testing.T) {
 	_, l, c := newBot(t)
 	press(l, "wallapop_a:0")
 	text, keys := c.last()
-	wants(t, text, "north", "2 anuncios")
+	wants(t, text, "N O.", "2 anuncios")
 	wants(t, keys, "🔖 Tent", "⏰ Boots, 110 €", "wallapop_i:0:boots2")
 
 	press(l, "wallapop_i:0:tent1")
@@ -172,7 +174,7 @@ func TestADeadSessionAndUnknownTargets(t *testing.T) {
 	}
 	press(l, "wallapop_i:0:nope")
 	text, _ = c.last()
-	wants(t, text, "north", "2 anuncios")
+	wants(t, text, "N O.", "2 anuncios")
 }
 
 func TestThePassReportsInThePanel(t *testing.T) {

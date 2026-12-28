@@ -13,6 +13,7 @@ import (
 // Taken from a captured browser request; variables so a change on their side is a redeploy.
 var (
 	PathItems        = "/api/v3/user/items"
+	PathMe           = "/api/v3/users/me"
 	PathReactivate   = "/api/v3/items/%s/reactivate"
 	ReactivateMethod = "PUT"
 	ItemsPageSize    = 100
@@ -58,6 +59,15 @@ func (i Item) IsReserved() bool { return i.Reserved != nil && i.Reserved.Flag }
 
 func (i Item) String() string {
 	return fmt.Sprintf("%s (%.0f %s)", i.Title, i.Price.Amount, i.Price.Currency)
+}
+
+// Nickname is the name the profile shows, like "J G.".
+func (c *Client) Nickname(ctx context.Context) (string, error) {
+	var me struct {
+		MicroName string `json:"micro_name"`
+	}
+	_, err := c.do(ctx, "GET", PathMe, nil, nil, &me)
+	return me.MicroName, err
 }
 
 func (c *Client) MyItems(ctx context.Context) ([]Item, error) {

@@ -25,6 +25,8 @@ func TestOnePassPerAccount(t *testing.T) {
 			fmt.Fprint(w, `{"user":{},"expires":"1970-01-01T00:00:00.000Z"}`)
 		case r.URL.Path == "/api/auth/session":
 			fmt.Fprintf(w, `{"token":"minted","expires":%q}`, time.Now().Add(720*time.Hour).Format(time.RFC3339))
+		case r.URL.Path == "/api/v3/users/me":
+			fmt.Fprint(w, `{"micro_name":"N O."}`)
 		case r.URL.Path == "/api/v3/user/items":
 			fmt.Fprint(w, `{"data":[{"id":"1"},{"id":"2"}]}`)
 		case strings.HasPrefix(r.URL.Path, "/metrics/job/"):
@@ -62,9 +64,41 @@ func TestOnePassPerAccount(t *testing.T) {
 		t.Errorf("south came back as %+v", res)
 	}
 	for _, want := range []string{
-		`wallapop_last_run_status{account="north"} 0`,
+		`wallapop_last_run_status{account="N O."} 0`,
 		`wallapop_last_run_status{account="south"} 2`,
 	} {
+		if !strings.Contains(pushed, want) {
+			t.Errorf("the push lacks %s:\n%s", want, pushed)
+		}
+	}
+}
+
+func TestAccountsWithTheSameNameKeepTheirOwnSeries(t *testing.T) {
+	var pushed string
+	gateway := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		pushed = string(raw)
+	}))
+	defer gateway.Close()
+
+	accounts, err := account.Open(t.TempDir(), []string{"north", "south"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range accounts {
+		sess := session.New("a.b.c.d.e")
+		sess.Nickname = "N O."
+		if err := a.Store.Save(sess); err != nil {
+			t.Fatal(err)
+		}
+		if err := reactivate.SaveResult(a.Dir, reactivate.Result{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := push(context.Background(), config.Config{Pushgateway: gateway.URL}, accounts); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`status{account="N O."}`, `status{account="south"}`} {
 		if !strings.Contains(pushed, want) {
 			t.Errorf("the push lacks %s:\n%s", want, pushed)
 		}

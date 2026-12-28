@@ -73,7 +73,7 @@ func (b *botState) pass(ctx context.Context, chat string, message int64) {
 	defer passing.Unlock()
 	var blocks []string
 	for _, a := range b.accounts {
-		blocks = append(blocks, titled(a.Name, outcome(onePass(ctx, b.cfg, b.accounts, a, b.log, false))))
+		blocks = append(blocks, outcomeOf(a, onePass(ctx, b.cfg, b.accounts, a, b.log, false)))
 	}
 	b.mu.Lock()
 	b.items = nil
@@ -82,6 +82,11 @@ func (b *botState) pass(ctx context.Context, chat string, message int64) {
 	if err := b.show(ctx, chat, message, p); err != nil {
 		b.log.Error("could not send the pass", "err", err)
 	}
+}
+
+// The label is read after the pass, which may have just learned it.
+func outcomeOf(a *account.Account, res reactivate.Result) string {
+	return titled(a.Label(), outcome(res))
 }
 
 func outcome(res reactivate.Result) string {

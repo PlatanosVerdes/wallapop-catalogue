@@ -57,7 +57,7 @@ func (h *Health) Handler() http.Handler {
 }
 
 func (h *Health) check(a *account.Account) state {
-	st := state{Account: a.Name, Status: "ok", Session: "ok"}
+	st := state{Account: a.Label(), Status: "ok", Session: "ok"}
 	down := func(why string) {
 		st.Session = why
 		st.Status = "down"

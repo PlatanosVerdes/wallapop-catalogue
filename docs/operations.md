@@ -15,7 +15,8 @@ In `WALLA_DATA_DIR`:
 `WALLA_ACCOUNTS=home,work` runs two Wallapop accounts, each with its own session, schedule and
 retries. The first keeps its files at the root of the data folder, where a single account has them,
 and every other one has a folder with its name. Changing which one is first therefore swaps their
-sessions: move the files too.
+sessions: move the files too. These names are only for the folders and the CLI: the bot, the alerts
+and the metrics show the name on the Wallapop profile, read at each renewal.
 
 ## CLI
 
@@ -57,4 +58,4 @@ top one is the worst of them.
 
 Metrics go to the Pushgateway under the job `wallapop-catalogue`: `wallapop_last_run_status`,
 `wallapop_last_run_timestamp`, `wallapop_expired_listings`, `wallapop_reactivated_listings` and
-`wallapop_session_days_remaining`, with an `account` label when the accounts are named.
+`wallapop_session_days_remaining`, with an `account` label when the accounts are named (the profile name).

@@ -16,9 +16,21 @@ import (
 var validName = regexp.MustCompile(`^[\p{L}\p{N}_-]+$`)
 
 type Account struct {
+	// Name is the one in the settings, which names the folder.
 	Name  string
 	Dir   string
 	Store *session.Store
+}
+
+// Label is what people read: the profile's name once known. A single unnamed account needs none.
+func (a *Account) Label() string {
+	if a.Name == "" {
+		return ""
+	}
+	if sess := a.Store.Current(); sess != nil && sess.Nickname != "" {
+		return sess.Nickname
+	}
+	return a.Name
 }
 
 // Open keeps the first account at the root of the data folder, where a single account has always been.
@@ -100,7 +112,7 @@ func Import(ctx context.Context, accounts []*Account, target *Account, sess *ses
 			return err
 		}
 		if a != target && stored.UserID != "" && stored.UserID == fresh.UserID {
-			return fmt.Errorf("not stored: %w, the one of %s", ErrOtherUser, a.Name)
+			return fmt.Errorf("not stored: %w, the one of %s", ErrOtherUser, a.Label())
 		}
 		if a == target && !replace && stored.UserID != "" && stored.UserID != fresh.UserID {
 			return fmt.Errorf("not stored: %w (%s, this account is %s); --replace accepts it", ErrOtherUser, fresh.UserID, stored.UserID)

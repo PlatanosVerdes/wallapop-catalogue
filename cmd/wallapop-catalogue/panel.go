@@ -208,7 +208,7 @@ func find(items []wallapop.Item, id string) (wallapop.Item, bool) {
 }
 
 func (b *botState) accountName(n int) string {
-	if name := b.accounts[n].Name; name != "" {
+	if name := b.accounts[n].Label(); name != "" {
 		return name
 	}
 	return "Mis anuncios"
@@ -222,7 +222,7 @@ func (b *botState) homePanel() panel {
 		if last, ok := reactivate.LoadResult(a.Dir); ok {
 			line = totals(last)
 		}
-		blocks = append(blocks, titled(a.Name, line))
+		blocks = append(blocks, titled(a.Label(), line))
 		keys.Rows = append(keys.Rows, []telegram.Button{nav("📦 "+b.accountName(n), fmt.Sprint(viewAccount, n))})
 	}
 	keys.Rows = append(keys.Rows, []telegram.Button{nav("♻️ Reactivar caducados", viewPass), nav("🔑 Sesiones", viewState)})
@@ -260,7 +260,7 @@ func (b *botState) statePanel(now time.Time) panel {
 		if next := b.nextRun(a.Name); next.After(now) {
 			lines = append(lines, "Próxima: "+when(next, now))
 		}
-		blocks = append(blocks, titled(a.Name, strings.Join(lines, "\n")))
+		blocks = append(blocks, titled(a.Label(), strings.Join(lines, "\n")))
 	}
 	return panel{text: strings.Join(blocks, "\n\n"), keys: keyboard(menuRow())}
 }
