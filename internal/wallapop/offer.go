@@ -158,16 +158,20 @@ func (c *Client) CounterOffer(ctx context.Context, conv Conversation, offerID st
 	}{price.Amount, price.Currency})
 }
 
-// changeOffer answers ErrOutcomeUnknown unless the site took it or clearly refused it.
 func (c *Client) changeOffer(ctx context.Context, conv Conversation, format, offerID string, body any) error {
 	path, err := pathWithID(format, offerID)
 	if err != nil {
 		return err
 	}
+	return c.writeOffer(ctx, conv, http.MethodPatch, path, body)
+}
+
+// writeOffer answers ErrOutcomeUnknown unless the site took it or clearly refused it.
+func (c *Client) writeOffer(ctx context.Context, conv Conversation, method, path string, body any) error {
 	if err := c.checkUser(ctx, conv); err != nil {
 		return err
 	}
-	_, err = c.do(ctx, http.MethodPatch, path, nil, body, nil)
+	_, err := c.do(ctx, method, path, nil, body, nil)
 	var answer *apiError
 	switch {
 	case err == nil, errors.Is(err, ErrUnauthorized), neverLeft(err):

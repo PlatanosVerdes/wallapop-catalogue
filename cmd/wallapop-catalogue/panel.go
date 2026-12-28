@@ -15,6 +15,7 @@ import (
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/commands"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/reactivate"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
@@ -142,6 +143,8 @@ func (b *botState) onPanel(ctx context.Context, press commands.Press, view strin
 			return b.onVacation(ctx, press, fields[1:])
 		case viewSettings:
 			return b.onSettings(ctx, press, fields[1:])
+		case viewBuy:
+			return b.onBuy(ctx, press, fields[1:])
 		case viewLoose:
 			return b.onLoose(ctx, press, fields[1:])
 		case viewTalks:
@@ -175,7 +178,7 @@ func (b *botState) onPanel(ctx context.Context, press commands.Press, view strin
 		return b.onSelection(ctx, press, verb, a, id)
 	case viewList:
 		return "", show(b.talksPanel(ctx, 0))
-	case viewTalk, viewWrite:
+	case viewTalk, viewWrite, viewBid:
 		talks, err := b.talks(ctx, a)
 		if err != nil {
 			return "", show(b.errorPanel(a, err, view))
@@ -185,8 +188,12 @@ func (b *botState) onPanel(ctx context.Context, press commands.Press, view strin
 		if !ok {
 			return "Esa conversación ya no está entre las últimas", show(b.talksPanel(ctx, 0))
 		}
-		if verb == viewWrite {
+		switch verb {
+		case viewWrite:
 			return "", b.ask(ctx, a, chat, 0)
+		case viewBid:
+			defer b.lockDeals(a)()
+			return b.startBid(ctx, a, inbox.Link{Account: a.Name, Chat: chat, Buy: true})
 		}
 		return "", show(b.talkPanel(a, chat, page, time.Now()))
 	case viewHome:

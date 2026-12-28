@@ -31,6 +31,10 @@ type shop interface {
 	AcceptOffer(ctx context.Context, conv wallapop.Conversation, id string) error
 	DeclineOffer(ctx context.Context, conv wallapop.Conversation, id string) error
 	CounterOffer(ctx context.Context, conv wallapop.Conversation, id string, price wallapop.Price) error
+	UserID(ctx context.Context) (string, error)
+	Listing(ctx context.Context, slug string) (wallapop.Listing, error)
+	Terms(ctx context.Context, itemID string) (wallapop.Terms, error)
+	MakeOffer(ctx context.Context, conv wallapop.Conversation, id string, price wallapop.Price) error
 	MyItems(ctx context.Context) ([]wallapop.Item, error)
 	Reactivate(ctx context.Context, itemID string) error
 	Reserve(ctx context.Context, itemID string, reserved bool) error

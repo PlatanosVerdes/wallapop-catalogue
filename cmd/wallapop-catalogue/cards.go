@@ -61,6 +61,8 @@ func (b *botState) contentOf(link inbox.Link) string {
 		return "💬 " + bold(personOf(link.Chat))
 	case link.Deal.Read() && ok:
 		return b.dealText(a, link)
+	case link.Buy && ok:
+		return listingTitle(link.Chat) + b.fromLine(a, link.Chat)
 	case link.Text == "" && cmp.Or(link.Deal.Said, link.Notice) != "" && ok:
 		return b.unreadOfferText(a, link)
 	}
@@ -162,11 +164,17 @@ func (b *botState) cardKeys(link inbox.Link, unsent []inbox.Reply) *telegram.Key
 		talk = nav("Cancelar", pressStop)
 	}
 	last := []telegram.Button{talk, nav("Chat", pressTalk)}
+	if link.Chat.ID == "" {
+		last = nil
+		if talk.Data == pressStop {
+			last = []telegram.Button{talk}
+		}
+	}
 	url := link.URL
 	if url == "" && link.Chat.ItemSlug != "" {
 		url = itemURL(link.Chat.ItemSlug)
 	}
-	rows := [][]telegram.Button{dealRow(link.Deal)}
+	rows := [][]telegram.Button{offerRow(link)}
 	next := blue
 	for i, r := range unsent {
 		number := ""
@@ -184,6 +192,8 @@ func (b *botState) cardKeys(link inbox.Link, unsent []inbox.Reply) *telegram.Key
 	case url == "":
 	case sold:
 		rows = append(rows, []telegram.Button{{Text: "Elegir envío", URL: url, Style: next}})
+	case !link.Chat.Mine && link.Deal.Accepted && link.Deal.State == inbox.DealOpen:
+		rows = append(rows, []telegram.Button{{Text: "Comprar", URL: url, Style: next}})
 	default:
 		last = append(last, openWallapop(url))
 	}
@@ -237,11 +247,16 @@ func (b *botState) dropClosed(ctx context.Context, a *account.Account, chat, tol
 		switch {
 		case link.Account != a.Name, link.Chat.ID != chat, deal.Offer.ID == told, prompt.Card == link.Message,
 			!deal.Offer.Closed(), deal.State != inbox.DealOpen, deal.Untold, outcomeOf(deal) != "",
-			slices.ContainsFunc(b.book.Answers(link.Message), func(r inbox.Reply) bool { return r.State != inbox.Sent || !r.Told }):
+			b.owes(link.Message):
 			continue
 		}
 		b.dropCard(ctx, link)
 	}
+}
+
+// owes says whether a card has an answer that is not sent for sure, or that was not told.
+func (b *botState) owes(card int64) bool {
+	return slices.ContainsFunc(b.book.Answers(card), func(r inbox.Reply) bool { return r.State != inbox.Sent || !r.Told })
 }
 
 // dropCard deletes a card. What the owner may be writing to it still goes to its conversation. It is not

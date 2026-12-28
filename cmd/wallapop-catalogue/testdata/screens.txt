@@ -510,6 +510,7 @@ Bici, 120 €
 
 Hola
 Es tuya
+[Hacer oferta]
 [Responder]{blue} [Chat] [Wallapop]{link}
 
 == Message, in doubt
@@ -524,6 +525,7 @@ Es tuya
 **Tú**
 Voy
 ❓ No sé si le ha llegado, compruébalo en Wallapop
+[Hacer oferta]
 [Descartar]
 [Responder]{blue} [Chat] [Wallapop]{link}
 
@@ -692,6 +694,136 @@ Fran, para south
 
 Ya puedes preparar el paquete
 [Responder]{blue} [Chat] [Wallapop]{link}
+
+== Message of a seller
+💬 **Gema (vende), para south**
+Bici, 10 €
+
+Hola
+[Hacer oferta]
+[Responder]{blue} [Chat] [Wallapop]{link}
+
+== Offer to make, prompt
+¿Cuánto ofreces? Pide 10 €, mínimo 7 €
+Bici
+Gema, desde south
+
+== Offer to make, a wrong price
+⚠️ 6 € es menos del mínimo, 7 €. No he enviado nada
+Bici
+Gema, desde south
+[‹ Volver] [Otro precio]
+
+== Offer to make, question
+¿Ofrecer **7 €** de 10 €?
+Bici
+Gema, desde south
+[‹ Volver] [Sí, ofrecer]{green}
+
+== Offer to make, the price changed
+¿Ofrecer **7 €** de 9 €?
+Bici
+Gema, desde south
+[‹ Volver] [Sí, ofrecer]{green}
+
+(toast) El precio ha cambiado, míralo
+
+== Offer made
+💶 **7 €** de 9 €
+Bici
+Gema (vende), para south
+⏳ Has ofrecido 7 €
+[Responder] [Chat] [Wallapop]{link}
+
+(toast) Oferta enviada
+
+== Offer made, the seller proposes
+💶 **8 €** de 9 €
+Bici
+Gema (vende), para south
+Gema propone 8 €
+[Aceptar]{green} [Proponer] [Rechazar]{red}
+[Responder] [Chat] [Wallapop]{link}
+
+== Offer made, accept the counter-offer, question
+¿Aceptar **8 €** de 9 €?
+Bici
+Gema (vende), para south
+Tendrás 24 h para comprar
+[‹ Volver] [Sí, aceptar]{green}
+
+== Offer made, counter-offer, prompt
+¿Cuánto propones? Menos de 8 € y desde 6,30 €
+Bici
+Gema (vende), para south
+
+== Offer made, counter-offer, question
+¿Proponer **7,50 €**? Propone 8 €
+Bici
+Gema (vende), para south
+[‹ Volver] [Sí, proponer]{green}
+
+== Offer made, accepted
+💶 **8 €** de 9 €
+Bici
+Gema (vende), para south
+Aceptada, tienes 24 h para comprar
+[Comprar]{blue}{link}
+[Responder] [Chat]
+
+== Offer made, rejected
+💶 **8 €** de 9 €
+Bici
+Gema (vende), para south
+Rechazada
+[Otra oferta]
+[Responder] [Chat] [Wallapop]{link}
+
+== Offer to make, refused by Wallapop
+💶 **7 €** de 10 €
+Bici
+Gema (vende), para south
+⚠️ Wallapop no la ha enviado: Answered 409
+[Otra oferta]
+[Responder] [Chat] [Wallapop]{link}
+
+== Offer to make, in doubt
+💶 **7 €** de 10 €
+Bici
+Gema (vende), para south
+❓ No sé si ha llegado. Compruébalo en Wallapop.
+[Responder] [Chat] [Wallapop]{link}
+
+== Pasted listing
+**Bici**, 10 €
+[Con north] [Con south]
+[Wallapop]{link}
+
+== Pasted listing, prompt
+¿Cuánto ofreces? Pide 10 €, mínimo 7 €
+Bici
+Desde south
+
+== Pasted listing, question
+¿Ofrecer **7 €** de 10 €?
+Bici
+Desde south
+[‹ Volver] [Sí, ofrecer]{green}
+
+== Pasted listing, offer made
+💶 **7 €** de 10 €
+Bici
+Desde south
+⏳ Has ofrecido 7 €
+[Wallapop]{link}
+
+== Pasted listing without offers
+**Bici**, 10 €
+Este anuncio no admite ofertas
+[Wallapop]{link}
+
+== Two pasted listings
+Solo un enlace cada vez
 
 == Text to nobody
 No enviado. ¿Para quién es?
