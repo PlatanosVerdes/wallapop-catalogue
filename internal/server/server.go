@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/reactivate"
 )
 
@@ -15,6 +16,8 @@ type Health struct {
 	Accounts   []*account.Account
 	WarnBefore time.Duration
 	NextRun    func(account string) time.Time
+	// Inbox is nil when the conversations are not watched.
+	Inbox func(account string) (inbox.Status, bool)
 }
 
 type payload struct {
@@ -32,7 +35,11 @@ type state struct {
 	RenewableDays *float64           `json:"renewable_days_left,omitempty"`
 	NextRun       string             `json:"next_run,omitempty"`
 	LastRun       *reactivate.Result `json:"last_run,omitempty"`
+	Inbox         *inbox.Status      `json:"inbox,omitempty"`
 }
+
+// inboxWarnAfter lets a passing failure go by without a word.
+const inboxWarnAfter = 3
 
 func (h *Health) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -93,6 +100,14 @@ func (h *Health) check(a *account.Account) state {
 			st.Status = "down"
 		case res.Error != "" && st.Status == "ok":
 			st.Status = "warn"
+		}
+	}
+	if h.Inbox != nil {
+		if status, ok := h.Inbox(a.Name); ok {
+			st.Inbox = &status
+			if status.Failures >= inboxWarnAfter && st.Status == "ok" {
+				st.Status = "warn"
+			}
 		}
 	}
 	if h.NextRun != nil {

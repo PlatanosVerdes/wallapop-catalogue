@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/reactivate"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
 )
@@ -160,5 +161,25 @@ func TestHealthCarriesTheLastRun(t *testing.T) {
 	}
 	if last["catalogue"] != 11.0 || last["expired"] != 9.0 {
 		t.Errorf("last_run came back as %v", last)
+	}
+}
+
+func TestHealthTellsAboutTheInbox(t *testing.T) {
+	dir := t.TempDir()
+	store := session.NewStore(dir)
+	if err := store.Save(session.New("a.b.c.d.e")); err != nil {
+		t.Fatal(err)
+	}
+	read := time.Now()
+	for failures, want := range map[int]string{0: "ok", inboxWarnAfter - 1: "ok", inboxWarnAfter: "warn"} {
+		status := inbox.Status{LastRead: read, Failures: failures, Problem: "why"}
+		code, body := get(t, &Health{Accounts: one(dir, store), Inbox: func(string) (inbox.Status, bool) { return status, true }})
+		if code != http.StatusOK || body["status"] != want {
+			t.Errorf("%d failures: answered %d %v, want %s", failures, code, body["status"], want)
+		}
+		got, _ := first(t, body)["inbox"].(map[string]any)
+		if got["last_read"] != read.Format(time.RFC3339Nano) || got["problem"] != "why" {
+			t.Errorf("the inbox reads %v", got)
+		}
 	}
 }

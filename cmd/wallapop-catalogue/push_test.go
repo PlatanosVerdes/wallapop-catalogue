@@ -45,7 +45,7 @@ func TestPushedUpdateRunsTheCommand(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
-	update := `{"update_id":1,"message":{"text":"/wallapop_estado","chat":{"id":42,"type":"private"}}}`
+	update := `{"update_id":1,"message":{"text":"/estado","chat":{"id":42,"type":"private"}}}`
 	resp, err := http.Post(srv.URL+"/telegram/update", "application/json", strings.NewReader(update))
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func TestPushedUpdateRunsTheCommand(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&menu); err != nil {
 		t.Fatal(err)
 	}
-	if len(menu) != 1 || menu[0].Name != "wallapop_estado" {
+	if len(menu) != 1 || menu[0].Name != "estado" {
 		t.Fatalf("menu %+v", menu)
 	}
 }

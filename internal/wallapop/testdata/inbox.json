@@ -1,0 +1,23 @@
+{
+  "user_hash": "me-1",
+  "next_from": "page-3",
+  "unread_messages": 2,
+  "conversations": [
+    {
+      "hash": "conv-1",
+      "channel": "chat.1",
+      "unread_messages": 2,
+      "sale": {"seller": {"hash": "me-1"}, "buyer": {"hash": "buyer-1"}},
+      "with_user": {"hash": "buyer-1", "name": "Ana P.", "available": true},
+      "item": {"hash": "item-1", "title": "Lamp", "status": "published", "slug": "lamp-1", "is_mine": true, "price": {"amount": 150.0, "currency": "EUR"}},
+      "messages": {"messages": [
+        {"id": "m3", "type": "delivery_generic", "status": "sent", "text": "Ana ha hecho una oferta de 140,00€.", "timestamp": 1700000003000, "time_token": "17000000030000000", "payload": "{\"type\":\"delivery_generic\",\"buttons\":[{\"loc-value\":\"Ver oferta\",\"action\":\"https://wallapop.com/app/chat/offer/offer-1\"}]}"},
+        {"id": "m2", "from_self": true, "type": "text", "text": "Sí", "timestamp": 1700000002000},
+        {"id": "m1", "type": "text", "text": "¿Disponible?"},
+        {"id": "m0", "type": "delivery_generic", "text": "Entregado", "timestamp": 1700000000000, "payload": "not json"}
+      ]}
+    },
+    {"hash": "conv-2", "with_user": null, "item": null, "sale": null},
+    {"channel": "chat.without.hash"}
+  ]
+}

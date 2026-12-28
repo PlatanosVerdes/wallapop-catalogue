@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 const api = "https://api.telegram.org/bot"
@@ -53,18 +54,35 @@ func (b *Bot) Text(ctx context.Context, text string, keys *Keyboard) error {
 
 // Send answers the id of the message, so it can be edited or deleted later.
 func (b *Bot) Send(ctx context.Context, text string, keys *Keyboard) (int64, error) {
-	if !b.Enabled() {
-		return 0, nil
-	}
-	form := url.Values{
-		"chat_id":                  {b.Chat},
-		"text":                     {text},
-		"parse_mode":               {"HTML"},
-		"disable_web_page_preview": {"true"},
-	}
+	form := url.Values{}
 	if err := withKeys(form, keys); err != nil {
 		return 0, err
 	}
+	return b.send(ctx, text, form)
+}
+
+// Reply hangs the text from another message, or sends it loose when that one is gone.
+func (b *Bot) Reply(ctx context.Context, to int64, text string, keys *Keyboard) (int64, error) {
+	form := url.Values{"reply_parameters": {fmt.Sprintf(`{"message_id":%d,"allow_sending_without_reply":true}`, to)}}
+	if err := withKeys(form, keys); err != nil {
+		return 0, err
+	}
+	return b.send(ctx, text, form)
+}
+
+// Ask opens the phone's keyboard already replying to the message.
+func (b *Bot) Ask(ctx context.Context, text string) (int64, error) {
+	return b.send(ctx, text, url.Values{"reply_markup": {`{"force_reply":true}`}})
+}
+
+func (b *Bot) send(ctx context.Context, text string, form url.Values) (int64, error) {
+	if !b.Enabled() {
+		return 0, nil
+	}
+	form.Set("chat_id", b.Chat)
+	form.Set("text", text)
+	form.Set("parse_mode", "HTML")
+	form.Set("disable_web_page_preview", "true")
 	var sent struct {
 		Result struct {
 			MessageID int64 `json:"message_id"`
@@ -75,6 +93,9 @@ func (b *Bot) Send(ctx context.Context, text string, keys *Keyboard) (int64, err
 	}
 	return sent.Result.MessageID, nil
 }
+
+// ErrRefused is a message Telegram will never take as it is, so sending it again is no use.
+var ErrRefused = errors.New("telegram: refused")
 
 // ErrGone is a message that can no longer be edited or deleted: removed, or too old.
 var ErrGone = errors.New("telegram: the message is gone")
@@ -141,7 +162,11 @@ func (b *Bot) do(ctx context.Context, method string, form url.Values, out any) e
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	if resp.StatusCode >= 400 {
 		// The token is in the URL, so the error never includes it.
-		return fmt.Errorf("telegram %s answered %d: %s", method, resp.StatusCode, strings.TrimSpace(string(raw)))
+		err := fmt.Errorf("telegram %s answered %d: %s", method, resp.StatusCode, strings.TrimSpace(string(raw)))
+		if resp.StatusCode == http.StatusBadRequest {
+			return fmt.Errorf("%w: %w", ErrRefused, err)
+		}
+		return err
 	}
 	if out == nil {
 		return nil
@@ -197,6 +222,7 @@ type Message struct {
 	Text      string    `json:"text"`
 	Chat      Chat      `json:"chat"`
 	Location  *Location `json:"location"`
+	ReplyTo   *Message  `json:"reply_to_message"`
 }
 
 type Location struct {
@@ -216,7 +242,7 @@ type CallbackQuery struct {
 	Message *Message `json:"message"`
 }
 
-// Updates with offset -1 answers the last update alone, so a restart skips the backlog.
+// Updates with offset 0 answers everything not confirmed yet; an offset confirms what is below it.
 func (b *Bot) Updates(ctx context.Context, offset int64) ([]Update, error) {
 	if !b.Enabled() {
 		return nil, nil
@@ -323,7 +349,7 @@ func (b *Bot) Answer(ctx context.Context, queryID, notice string) error {
 	}
 	form := url.Values{"callback_query_id": {queryID}}
 	if notice != "" {
-		form.Set("text", truncate(notice, noticeLimit))
+		form.Set("text", Cut(notice, noticeLimit))
 	}
 	return b.call(ctx, "answerCallbackQuery", form)
 }
@@ -351,9 +377,22 @@ func (b *Bot) EditKeys(ctx context.Context, messageID int64, keys *Keyboard) err
 
 const noticeLimit = 200
 
-func truncate(s string, limit int) string {
-	if len(s) <= limit {
+// TextLimit is Telegram's cap on a message, counted like Size once the markup is parsed.
+const TextLimit = 4096
+
+// Size is a text's length as Telegram counts it: in UTF-16 units.
+func Size(s string) int { return len(utf16.Encode([]rune(s))) }
+
+// Cut shortens plain text: markup would be left open.
+func Cut(s string, limit int) string {
+	if Size(s) <= limit {
 		return s
 	}
-	return s[:limit-1] + "…"
+	size := 1
+	for i, r := range s {
+		if size += utf16.RuneLen(r); size > limit {
+			return s[:i] + "…"
+		}
+	}
+	return s
 }

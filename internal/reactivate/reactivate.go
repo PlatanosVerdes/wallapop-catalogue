@@ -123,10 +123,10 @@ func Run(ctx context.Context, client *wallapop.Client, opt Options, log *slog.Lo
 		if err := client.Reactivate(ctx, item.ID); err != nil {
 			log.Error("reactivate failed", "id", item.ID, "title", item.Title, "err", err)
 			res.Failures = append(res.Failures, Failure{ID: item.ID, Title: item.Title, Error: err.Error()})
-			// A dead session fails every remaining item the same way, so stop here.
-			if errors.Is(err, wallapop.ErrUnauthorized) {
+			// Either refusal would meet every remaining item too, so stop here.
+			if errors.Is(err, wallapop.ErrUnauthorized) || errors.Is(err, wallapop.ErrForbidden) {
 				res.Error = err.Error()
-				res.NeedsHuman = true
+				res.NeedsHuman = errors.Is(err, wallapop.ErrUnauthorized)
 				return res
 			}
 			continue

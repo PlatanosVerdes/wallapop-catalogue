@@ -387,3 +387,41 @@ func TestQueuedPressIsNotReplayed(t *testing.T) {
 		t.Fatal("a press queued before the restart was acted on")
 	}
 }
+
+func TestTextWrittenDuringARestartIsHandedOver(t *testing.T) {
+	written := time.Now().Add(-3 * time.Hour).Truncate(time.Second)
+	fake := &telegramFake{serveOn: 1, updates: []telegram.Update{{UpdateID: 9, Message: &telegram.Message{
+		MessageID: 5, Text: "hello", Date: written.Unix(), Chat: telegram.Chat{ID: 1308329178}, ReplyTo: &telegram.Message{MessageID: 4},
+	}}}}
+	var got []Request
+	listenWith(t, fake, &Listener{OnText: func(_ context.Context, req Request) (Reply, error) {
+		got = append(got, req)
+		return Reply{}, nil
+	}})
+	if len(got) != 1 || got[0].ReplyTo != 4 || got[0].MessageID != 5 || !got[0].Sent.Equal(written) {
+		t.Fatalf("OnText saw %+v", got)
+	}
+}
+
+func TestLanes(t *testing.T) {
+	t.Parallel()
+	var lanes Lanes
+	hold := make(chan struct{})
+	var slow []int
+	for i := range 50 {
+		lanes.Do("slow", func() { <-hold; slow = append(slow, i) })
+	}
+	quick := make(chan struct{})
+	lanes.Do("quick", func() { close(quick) })
+	<-quick
+	close(hold)
+	lanes.Wait()
+	for i, got := range slow {
+		if got != i {
+			t.Fatalf("ran in the order %v", slow)
+		}
+	}
+	if len(slow) != 50 {
+		t.Fatalf("ran %d of 50", len(slow))
+	}
+}

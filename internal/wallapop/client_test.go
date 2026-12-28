@@ -6,30 +6,31 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
 )
 
 type fakeSession struct {
 	access  string
 	cookie  string
 	expires time.Time
-	updates int
 }
 
 func (f *fakeSession) AccessToken() string { return f.access }
 
-func (f *fakeSession) SessionCookie() (string, string) {
-	return "__Secure-next-auth.session-token", f.cookie
-}
-
-func (f *fakeSession) Update(access, cookie string, expires time.Time) error {
-	f.access = access
-	if cookie != "" {
-		f.cookie = cookie
+func (f *fakeSession) Renew(ctx context.Context, _ string, mint func(context.Context, string, string) (session.Renewal, error)) error {
+	renewal, err := mint(ctx, session.DefaultCookieName, f.cookie)
+	if err != nil {
+		return err
 	}
-	f.expires = expires
-	f.updates++
+	f.access = renewal.Access
+	if renewal.Cookie != "" {
+		f.cookie = renewal.Cookie
+	}
+	f.expires = renewal.Expires
 	return nil
 }
 
@@ -38,6 +39,7 @@ func newTestClient(url string, sess *fakeSession) *Client {
 	client := New(sess)
 	client.BaseURL = url
 	client.WebURL = url
+	client.PubNubURL = url
 	client.DeviceID = "dev-1"
 	return client
 }
@@ -179,5 +181,82 @@ func TestEmptySessionAnswerNeedsAHuman(t *testing.T) {
 	err := newTestClient(srv.URL, &fakeSession{cookie: "revoked"}).RenewSession(context.Background())
 	if !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("expected ErrUnauthorized, got %v", err)
+	}
+}
+
+func TestRejectionsAreToldApart(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		status  int
+		reason  string
+		want    error
+		renewed bool
+	}{
+		"a bare 403 is about that call":   {status: 403, want: ErrForbidden},
+		"a 404":                           {status: 404, want: ErrNotFound},
+		"a 403 that says the token spent": {status: 403, reason: reasonAccessExpired, want: ErrUnauthorized, renewed: true},
+		"a dead refresh token":            {status: 403, reason: reasonRefreshExpired, want: ErrUnauthorized},
+		"401 again after renewing":        {status: 401, want: ErrUnauthorized, renewed: true},
+		"a 500":                           {status: 500},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == PathSession {
+					fmt.Fprint(w, `{"token":"fresh"}`)
+					return
+				}
+				w.Header().Set(headerUnauthorized, tc.reason)
+				w.WriteHeader(tc.status)
+			}))
+			defer srv.Close()
+
+			sess := &fakeSession{access: "tok", cookie: "c"}
+			_, err := newTestClient(srv.URL, sess).MyItems(context.Background())
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			for _, sentinel := range []error{ErrUnauthorized, ErrForbidden, ErrNotFound} {
+				if got := errors.Is(err, sentinel); got != (sentinel == tc.want) {
+					t.Errorf("errors.Is(%v, %v) = %v", err, sentinel, got)
+				}
+			}
+			if got := sess.access == "fresh"; got != tc.renewed {
+				t.Errorf("renewed = %v", got)
+			}
+		})
+	}
+}
+
+func TestAFailingSiteIsNotADeadSession(t *testing.T) {
+	t.Parallel()
+	for status, dead := range map[int]bool{401: true, 403: false, 429: false, 502: false} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(status)
+			}))
+			defer srv.Close()
+			err := newTestClient(srv.URL, &fakeSession{cookie: "c"}).RenewSession(context.Background())
+			if err == nil || errors.Is(err, ErrUnauthorized) != dead {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+}
+
+func TestErrorsNeverQuoteTheAnswer(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"token":"s3cret","conversations":[{"text":"s3cret"`)
+	}))
+	defer srv.Close()
+	client := newTestClient(srv.URL, &fakeSession{access: "tok", cookie: "c"})
+
+	_, _, inboxErr := client.Inbox(context.Background(), "", 5)
+	for _, err := range []error{inboxErr, client.RenewSession(context.Background())} {
+		if err == nil || strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("got %v", err)
+		}
 	}
 }

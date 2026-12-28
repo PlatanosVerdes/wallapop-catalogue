@@ -16,6 +16,7 @@ import (
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/commands"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/config"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/reactivate"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
@@ -92,15 +93,14 @@ func newBot(t *testing.T) (*botState, *commands.Listener, *chat) {
 	bot := telegram.New("token", "42")
 	bot.APIURL = srv.URL + "/bot"
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	b := &botState{
-		cfg:      config.Config{DataDir: dir, BaseURL: srv.URL, WebURL: srv.URL, Scheme: "none"},
-		accounts: accounts,
-		log:      log,
-		nextRun:  func(string) time.Time { return time.Time{} },
+	book, err := inbox.OpenBook(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
-	l := &commands.Listener{Bot: bot, Log: log, Allowed: func(chat string) bool { return chat == "42" }}
-	l.Commands = b.commands(l)
-	l.OnButton = b.onButton
+	cfg := config.Config{DataDir: dir, BaseURL: srv.URL, WebURL: srv.URL, Scheme: "none", TelegramChat: "42"}
+	l := &commands.Listener{Bot: bot, Log: log}
+	b := newBotState(cfg, accounts, l, book, func(string) time.Time { return time.Time{} })
+	b.deletePause = 0
 	return b, l, c
 }
 
@@ -121,13 +121,13 @@ func wants(t *testing.T, got string, parts ...string) {
 
 func TestTheMenuReplacesTheOldOne(t *testing.T) {
 	_, l, c := newBot(t)
-	menu := telegram.Update{Message: &telegram.Message{MessageID: 5, Text: "/wallapop_menu", Chat: telegram.Chat{ID: 42}}}
+	menu := telegram.Update{Message: &telegram.Message{MessageID: 5, Text: "/menu", Chat: telegram.Chat{ID: 42}}}
 	l.Dispatch(context.Background(), menu)
 	l.Dispatch(context.Background(), menu)
 
 	text, keys := c.last()
 	wants(t, text, "Mis anuncios", "<b>north</b>", "<b>south</b>")
-	wants(t, keys, "wallapop_a:0", "wallapop_a:1", "wallapop_pass", "wallapop_state")
+	wants(t, keys, "a:0", "a:1", "pass", "state")
 	want := "deleteMessage 5,sendMessage ,deleteMessage 5,deleteMessage 77,sendMessage "
 	if got := strings.Join(c.calls, ","); got != want {
 		t.Errorf("calls were %s, want %s", got, want)
@@ -136,25 +136,25 @@ func TestTheMenuReplacesTheOldOne(t *testing.T) {
 
 func TestBrowsingTheListings(t *testing.T) {
 	_, l, c := newBot(t)
-	press(l, "wallapop_a:0")
+	press(l, "a:0")
 	text, keys := c.last()
 	wants(t, text, "N O.", "2 anuncios")
-	wants(t, keys, "🔖 Tent", "⏰ Boots, 110 €", "wallapop_i:0:boots2")
+	wants(t, keys, "🔖 Tent", "⏰ Boots, 110 €", "i:0:boots2")
 
-	press(l, "wallapop_i:0:tent1")
+	press(l, "i:0:tent1")
 	text, keys = c.last()
 	wants(t, text, "Tent &lt;big&gt;", "1100 €", "Reservado")
-	wants(t, keys, "https://es.wallapop.com/item/tent-1", "wallapop_a:0")
-	if strings.Contains(keys, "wallapop_r:") {
+	wants(t, keys, "https://es.wallapop.com/item/tent-1", "a:0")
+	if strings.Contains(keys, "r:") {
 		t.Error("a live listing offers to be reactivated")
 	}
 
-	press(l, "wallapop_a:0")
+	press(l, "a:0")
 	if got := strings.Count(strings.Join(c.calls, ","), "items"); got != 1 {
 		t.Errorf("the listings were asked for %d times, want 1", got)
 	}
 
-	press(l, "wallapop_r:0:boots2")
+	press(l, "r:0:boots2")
 	if _, keys = c.last(); strings.Contains(keys, "⏰") {
 		t.Errorf("the reactivated listing still shows as expired: %s", keys)
 	}
@@ -162,17 +162,17 @@ func TestBrowsingTheListings(t *testing.T) {
 
 func TestADeadSessionAndUnknownTargets(t *testing.T) {
 	_, l, c := newBot(t)
-	press(l, "wallapop_a:1")
+	press(l, "a:1")
 	text, keys := c.last()
 	wants(t, text, "south", "⚠️", "session rejected")
-	wants(t, keys, "wallapop_u:1")
+	wants(t, keys, "u:1")
 
-	for _, data := range []string{"wallapop_a:9", "wallapop_a:-1", "wallapop_a:x"} {
+	for _, data := range []string{"a:9", "a:-1", "a:x"} {
 		press(l, data)
 		text, _ = c.last()
 		wants(t, text, "Mis anuncios")
 	}
-	press(l, "wallapop_i:0:nope")
+	press(l, "i:0:nope")
 	text, _ = c.last()
 	wants(t, text, "N O.", "2 anuncios")
 }
@@ -180,13 +180,13 @@ func TestADeadSessionAndUnknownTargets(t *testing.T) {
 func TestThePassReportsInThePanel(t *testing.T) {
 	_, l, c := newBot(t)
 	passing.Lock()
-	press(l, "wallapop_pass")
+	press(l, "pass")
 	if text, _ := c.last(); text != "" {
 		t.Errorf("a second pass drew %q", text)
 	}
 	passing.Unlock()
 
-	press(l, "wallapop_pass")
+	press(l, "pass")
 	// The pass holds the lock until its report is out.
 	passing.Lock()
 	defer passing.Unlock()
@@ -197,7 +197,7 @@ func TestThePassReportsInThePanel(t *testing.T) {
 func TestAPanelTelegramLostIsSentAgain(t *testing.T) {
 	_, l, c := newBot(t)
 	c.gone = true
-	press(l, "wallapop_state")
+	press(l, "state")
 	text, _ := c.last()
 	wants(t, text, "Sesiones", "Última pasada: ninguna todavía")
 	if got := c.calls[len(c.calls)-2]; got != "sendMessage " {
@@ -233,7 +233,7 @@ func TestStatePanel(t *testing.T) {
 	b.nextRun = func(string) time.Time { return now.Add(13 * time.Hour) }
 	p := b.statePanel(now)
 	wants(t, p.text, "ayer 23:00, 6 anuncios, ninguno caducado", "Próxima: hoy 23:00", "le quedan 27 días")
-	if raw, _ := json.Marshal(p.keys); !strings.Contains(string(raw), "wallapop_home") {
+	if raw, _ := json.Marshal(p.keys); !strings.Contains(string(raw), "home") {
 		t.Errorf("no way back: %s", raw)
 	}
 }

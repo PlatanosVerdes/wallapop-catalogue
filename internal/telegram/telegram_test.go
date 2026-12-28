@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -65,5 +66,35 @@ func TestTransportErrorsDoNotCarryTheToken(t *testing.T) {
 		if strings.Contains(err.Error(), "secret-token") {
 			t.Fatalf("%s: the error carries the token: %v", name, err)
 		}
+	}
+}
+
+func TestCut(t *testing.T) {
+	for _, tc := range []struct {
+		in    string
+		limit int
+		want  string
+	}{
+		{"short", 5, "short"},
+		{"longer", 5, "long…"},
+		{"ñandú", 4, "ñan…"},
+		{"😀😀😀", 5, "😀😀…"},
+		{"😀😀😀", 4, "😀…"},
+	} {
+		if got := Cut(tc.in, tc.limit); got != tc.want {
+			t.Errorf("Cut(%q, %d) = %q, want %q", tc.in, tc.limit, got, tc.want)
+		}
+	}
+}
+
+func TestARefusedMessageIsToldApart(t *testing.T) {
+	for status, want := range map[int]bool{http.StatusBadRequest: true, http.StatusForbidden: false, http.StatusTooManyRequests: false} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+		bot := New("token", "chat")
+		bot.APIURL = srv.URL + "/bot"
+		if _, err := bot.Send(context.Background(), "x", nil); err == nil || errors.Is(err, ErrRefused) != want {
+			t.Errorf("%d came back as %v", status, err)
+		}
+		srv.Close()
 	}
 }
