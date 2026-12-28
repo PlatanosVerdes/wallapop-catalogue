@@ -291,6 +291,25 @@ func TestKinds(t *testing.T) {
 		"the same offer again": {
 			before: []wallapop.ChatMessage{delivery("1", -1, "X ha hecho una oferta de 10,00€.", "o1")},
 			after:  []wallapop.ChatMessage{delivery("2", 2, "La oferta ha caducado", "o1")},
+			want:   []string{"a offer 2"},
+		},
+		"several steps of an offer": {
+			after: []wallapop.ChatMessage{delivery("1", 1, "X ha hecho una oferta de 90,00€.", "o1"), mine(delivery("2", 2, "Has hecho una contraoferta de 100,00€.", "o1")),
+				delivery("3", 3, "¡Oferta aceptada! El comprador tiene 24h para comprar a este precio antes de que caduque la oferta.", "o1")},
+			want: []string{"a offer 3"},
+		},
+		"what the owner did to an offer": {
+			after: []wallapop.ChatMessage{mine(delivery("1", 1, "Has hecho una contraoferta de 100,00€.", "o1"))},
+			want:  []string{"a offer 1"},
+		},
+		"an offer the owner made": {
+			change: buying,
+			after:  []wallapop.ChatMessage{delivery("1", 1, "¡Oferta aceptada!", "o1")},
+		},
+		"a sale after its offer": {
+			before: []wallapop.ChatMessage{delivery("1", -1, "¡Oferta aceptada!", "o1")},
+			after:  []wallapop.ChatMessage{delivery("2", 2, "Felicidades, ¡has hecho una venta! Selecciona un método de envío para continuar.", "")},
+			want:   []string{"a sale 2"},
 		},
 		"another offer": {
 			before: []wallapop.ChatMessage{delivery("1", -1, "X ha hecho una oferta de 10,00€.", "o1")},
@@ -324,7 +343,7 @@ func TestKinds(t *testing.T) {
 		},
 		"offers whose links end alike": {
 			after: []wallapop.ChatMessage{delivery("1", 1, "Una oferta de 10,00€.", "o1/items"), delivery("2", 2, "Una oferta de 12,00€.", "o2/items"), delivery("3", 3, "Una oferta de 12,00€.", "o2?src=chat")},
-			want:  []string{"a offer 1", "a offer 2"},
+			want:  []string{"a offer 1", "a offer 3"},
 		},
 		"the claim period of a sale": {
 			after: []wallapop.ChatMessage{{ID: "1", Kind: "delivery_transaction_claim_period_started", Text: "Has vendido Lamp", At: at(1)}},

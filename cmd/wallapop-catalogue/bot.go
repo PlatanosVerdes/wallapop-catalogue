@@ -25,9 +25,11 @@ var errPassRunning = errors.New("Hay una pasada en marcha, prueba en un momento"
 type shop interface {
 	inbox.Reader
 	SendMessage(ctx context.Context, conv wallapop.Conversation, text string) error
-	Offers(ctx context.Context, buyerID, itemID string) ([]wallapop.Offer, error)
+	Purchases(ctx context.Context, buyerID, itemID string) ([]wallapop.Purchase, error)
 	Offer(ctx context.Context, id string) (wallapop.Offer, error)
-	RejectOffer(ctx context.Context, id string) error
+	AcceptOffer(ctx context.Context, conv wallapop.Conversation, id string) error
+	DeclineOffer(ctx context.Context, conv wallapop.Conversation, id string) error
+	CounterOffer(ctx context.Context, conv wallapop.Conversation, id string, price wallapop.Price) error
 	MyItems(ctx context.Context) ([]wallapop.Item, error)
 	Reactivate(ctx context.Context, itemID string) error
 	Reserve(ctx context.Context, itemID string, reserved bool) error
@@ -60,6 +62,9 @@ type botState struct {
 	unasked []unasked
 	// cards is held while a card is drawn, so two changes at once do not undo each other.
 	cards sync.Mutex
+	// deals has a lock for each account, held from reading an offer until its card shows it, or an answer
+	// would be drawn over with what was read before it. They are taken before cards.
+	deals []sync.Mutex
 
 	mu sync.Mutex
 	// items is what each account listed last, so moving around the panel does not ask again.
@@ -84,6 +89,7 @@ func newBotState(cfg config.Config, accounts []*account.Account, listener *comma
 		items:      map[int][]wallapop.Item{},
 		selections: map[int]*selection{},
 		deleting:   map[int]running{},
+		deals:      make([]sync.Mutex, len(accounts)),
 	}
 	listener.Allowed = func(chat string) bool { return chat == cfg.TelegramChat }
 	listener.Commands = b.commands()

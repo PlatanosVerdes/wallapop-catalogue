@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -56,8 +57,10 @@ func (b *botState) contentOf(link inbox.Link) string {
 		return "💬 " + bold(personOf(link.Chat)) + "\n" + b.about(n, link.Chat)
 	case link.Live:
 		return "💬 " + bold(personOf(link.Chat))
-	case link.Text == "" && link.Offer != nil && ok:
-		return b.offerText(n, link)
+	case link.Deal.Read() && ok:
+		return b.dealText(n, link)
+	case link.Text == "" && cmp.Or(link.Deal.Said, link.Notice) != "" && ok:
+		return b.unreadOfferText(n, link)
 	}
 	return link.Text
 }
@@ -109,16 +112,9 @@ func visibleSize(text string) int {
 }
 
 func (b *botState) cardKeys(link inbox.Link, answers []inbox.Reply) *telegram.Keyboard {
-	keys := &telegram.Keyboard{}
-	var first []telegram.Button
-	if link.Offer != nil {
-		first = append(first, telegram.Button{Text: "❌ Rechazar", Data: pressOfferReject, Style: "danger"})
-	}
+	keys := keyboard(dealRows(link.Deal)...)
 	if link.URL != "" {
-		first = append(first, telegram.Button{Text: "🔗 Abrir en Wallapop", URL: link.URL})
-	}
-	if len(first) > 0 {
-		keys.Rows = append(keys.Rows, first)
+		keys.Rows = append(keys.Rows, []telegram.Button{{Text: "🔗 Abrir en Wallapop", URL: link.URL}})
 	}
 
 	if r, ok := b.book.Reply(link.Reply); ok && !r.Past {
@@ -202,40 +198,6 @@ func (b *botState) settleCard(ctx context.Context, id int64, link inbox.Link) {
 	if err := b.book.Gone(old); err != nil {
 		b.log.Error("could not forget a deleted card", "err", err)
 	}
-}
-
-// drawOffer draws the card of an offer as it is now: it may have moved, been answered or been settled
-// since it was read. It only logs a failure, because what the card would say has already happened.
-func (b *botState) drawOffer(ctx context.Context, message int64, offer string, draw func(inbox.Link) error) {
-	b.cards.Lock()
-	defer b.cards.Unlock()
-	link, ok := b.book.Card(message)
-	if !ok || link.Offer == nil || link.Offer.ID != offer {
-		return
-	}
-	if err := draw(link); err != nil {
-		b.log.Error("could not show how an offer went", "err", err)
-	}
-}
-
-func (b *botState) redrawOffer(ctx context.Context, message int64, offer string, how placing, change func(inbox.Link) inbox.Link) {
-	b.drawOffer(ctx, message, offer, func(link inbox.Link) error {
-		link = change(link)
-		b.tie(link.Message, link)
-		_, err := b.putCard(ctx, link, b.book.Answers(link.Message), how, 0)
-		return err
-	})
-}
-
-// coverOffer shows something else in the card for a moment.
-func (b *botState) coverOffer(ctx context.Context, message int64, offer string, with func(inbox.Link) panel) {
-	b.drawOffer(ctx, message, offer, func(link inbox.Link) error {
-		id, err := b.place(ctx, link.Message, 0, with(link))
-		if err == nil {
-			b.settleCard(ctx, id, link)
-		}
-		return err
-	})
 }
 
 // ask opens a prompt, the only one at a time. Card is 0 when it comes from the menu.
@@ -491,10 +453,15 @@ func (b *botState) askAgain(ctx context.Context, message int64, r inbox.Reply) e
 	if !r.At.IsZero() {
 		old = "Es de hace " + agoText(time.Since(r.At)) + "."
 	}
-	id, err := b.place(ctx, card.Message, 0, panel{
+	return b.cover(ctx, card, panel{
 		text: old + " ¿Enviarlo igual a " + bold(personOf(r.Chat)) + "?\n\n" + telegram.Escape(telegram.Cut(r.Text, bodyLimit)),
 		keys: keyboard([]telegram.Button{nav("🔁 Sí, enviar", fmt.Sprint(pressAgainYes, " ", r.Message)), nav("‹ Volver", pressCard)}),
 	})
+}
+
+// cover shows a question in a card for a moment. The lock on the cards must be held.
+func (b *botState) cover(ctx context.Context, card inbox.Link, p panel) error {
+	id, err := b.place(ctx, card.Message, 0, p)
 	if err == nil {
 		b.settleCard(ctx, id, card)
 	}

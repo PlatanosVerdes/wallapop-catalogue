@@ -113,7 +113,29 @@ func (b *Book) Talks(account, chat string) []Link {
 func (b *Book) Cards() []Link {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return slices.DeleteFunc(slices.Clone(b.Links), func(l Link) bool { return !l.Live && l.Text == "" && l.Offer == nil })
+	return slices.DeleteFunc(slices.Clone(b.Links), func(l Link) bool { return !l.Live && l.Text == "" && l.Notice == "" && l.Deal.Offer.ID == "" })
+}
+
+// Offer answers the card of a price offer.
+func (b *Book) Offer(account, offer string) (Link, bool) {
+	cards := b.Cards()
+	at := slices.IndexFunc(cards, func(l Link) bool { return l.Account == account && l.Deal.Offer.ID == offer })
+	if at < 0 {
+		return Link{}, false
+	}
+	return cards[at], true
+}
+
+// StartAnswer spends the question of an offer that is about to be answered.
+func (b *Book) StartAnswer(message int64, question string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	link, ok := b.card(message)
+	if !ok || link.Deal.Offer.ID == "" || link.Deal.State != DealOpen || question == "" || link.Deal.Question != question {
+		return ErrNotThere
+	}
+	link.Deal.State, link.Deal.Question, link.Deal.Outcome = DealAnswering, "", ""
+	return b.change(func(p *pages) { p.tie(link) })
 }
 
 // Answers are the replies a card shows with their state, oldest first.

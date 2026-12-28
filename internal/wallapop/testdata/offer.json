@@ -1,0 +1,23 @@
+{
+  "offer_info": {
+    "price": {"value": "90,00 €"},
+    "items_price": {"value": "1.160,50 €"},
+    "items": [{"title": "Lamp"}],
+    "user": {"name": "Buyer"}
+  },
+  "offer_status": {
+    "status": "Pendiente de respuesta",
+    "title": "Oferta recibida",
+    "description": "Tienes una oferta.\nPuedes aceptarla.",
+    "actions": [
+      {"title": "Aceptar", "style": "primary", "state": "enabled", "type": "button",
+        "action": {"action_type": "user_action", "payload": {"name": "accept_offer", "parameters": {"offer_id": "offer-1", "item_hash_id": "item-1", "bundle_id": null, "type": "x"}}}},
+      {"title": "Contraofertar", "style": "secondary", "state": "enabled", "type": "button",
+        "action": {"action_type": "native_navigation", "payload": {"destination": "counter_offer", "parameters": {"offer_id": "offer-1"}}}},
+      {"title": "Rechazar", "style": "secondary", "state": "enabled", "type": "button",
+        "action": {"action_type": "user_action", "payload": {"name": "decline_offer", "parameters": {"offer_id": "offer-1"}}}},
+      {"title": "Cerrar", "action": {"action_type": "dismiss"}},
+      {"title": "Ayuda", "action": {"action_type": "universal_link", "payload": {"link_url": "https://example.com"}}}
+    ]
+  }
+}

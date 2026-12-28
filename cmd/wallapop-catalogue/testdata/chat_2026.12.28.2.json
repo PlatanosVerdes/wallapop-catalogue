@@ -1,0 +1,10 @@
+{
+  "links": [
+    {"message": 1000, "account": "south", "chat": {"ID": "d", "SelfID": "me", "With": "Ana", "BuyerID": "b", "ItemID": "i", "Item": "Lamp", "Price": {"amount": 160, "currency": "EUR"}, "Mine": true},
+      "notice": "Una oferta de 140,50€", "url": "https://wallapop.com/app/chat/offer/x",
+      "offer": {"ID": "purchase-1", "Status": "pending", "Amount": {"amount": 140.5, "currency": "EUR"}, "BuyerID": "b", "ItemID": "i", "Items": 1, "Bundle": false, "ExpiresAt": "2026-12-30T10:00:00Z"}},
+    {"message": 1001, "account": "south", "chat": {"ID": "d", "SelfID": "me", "With": "Ana", "Mine": true}, "text": "💶 Oferta de <b>90 €</b>"},
+    {"message": 1002, "account": "south", "chat": {"ID": "d", "SelfID": "me", "With": "Ana", "Mine": true}, "live": true, "talk": [{"text": "hi"}]}
+  ],
+  "replies": null
+}

@@ -90,21 +90,53 @@ bot remembers its last 500 messages; to answer an older one, open the conversati
 
 ## Offers and sales
 
-An offer notice has Wallapop's own text, the amount, and a link to accept it there: accepting asks for a
-drop-off mode and a carrier, so it is not done from here. ❌ Rechazar only appears when exactly one
-pending request has that buyer and that listing, and also that amount when the text has one. It asks for
-a second yes and reads the offer again before each step: if it changed, was withdrawn or is no longer
-pending, nothing is done. A notice about an offer that does not say which one is told as it came,
-without that button. When the offer is for several listings, the notice and the confirmation say how
-many, if Wallapop does.
+A price offer and a paid sale are two things, with ids that have nothing to do with each other.
 
-Once an offer is rejected, answered in the app or expired, its card says so and loses its buttons. The
-bot checks the older ones when something new comes in that conversation.
+### 💶 An offer
+
+Nobody has paid yet. Its card says who offers how much and what you ask, and has a button only for what
+Wallapop lets you do right then: ✅ Aceptar, ❌ Rechazar, 💬 Contraofertar. When it is not your turn, or
+the offer is over, it has none and says Wallapop's own status. If the offer cannot be read, the notice
+comes with the text of the chat and the link, and the card gets its price and buttons once it can: it is
+tried up to 10 times, and again with any news in that conversation.
+
+- Accepting and rejecting ask first. Once accepted (🤝), the buyer has 24 hours to buy at that price, and
+  the listing is not reserved.
+- 💬 asks for an amount, like `95` or `95,50`: more than what is offered, and no more than what you ask.
+  Then it asks for a yes.
+
+The offer is read again before each step. If its price or its listings changed, or it no longer waits
+for you, nothing is sent and the card shows it as it is now. A question takes one yes, also after a
+restart, and pressing it again sends nothing. Nor is anything sent if the session is now of another
+Wallapop user. The card says ⏳ Enviando… meanwhile, and then what Wallapop shows:
+
+- Done: ✅ or ❌, without buttons. Accepting carries no price, so if the buyer changed it at that moment
+  the card warns with both prices.
+- Refused: ⚠️ with the reason, and the buttons again if it still can be answered.
+- Nobody knows, because of a timeout or an error on their side, or because the service stopped halfway: ❓,
+  without buttons, and it has to be checked in Wallapop. The next news about that offer brings the card
+  up to date.
+
+There is one card per offer. A new price or an acceptance rings in a new card that replaces the old one,
+once for each price and even if Wallapop gives no buttons for it; what you did yourself, a rejection or an
+expiry change it in place. A change Telegram does not take is tried again. The bot also looks at the other
+offers of a conversation when there is news about an offer or a sale in it. A notice that does not say
+which offer it is about is told as it came. Offers you make as a buyer are not told.
+
+The buttons of cards from v2026.12.28.2 or older do nothing but say to look in Wallapop: they would have
+cancelled a paid sale. The calls that accept, reject and counter-offer were read from the site's code.
+
+### 🛒 A sale
+
+The buyer has paid, and a shipping method has to be chosen in Wallapop before the deadline the card shows.
+The bot only gives the link: it can neither choose it nor turn the sale down. This card needs exactly one
+pending request from that buyer for that listing; otherwise the notice is told as it came. When it is for
+several listings, it says how many, if Wallapop does.
 
 A sale is told once per conversation. Wallapop writes those texts on its servers and its web app does
-not have them, so they are recognised by their words ("has vendido", "ha comprado", "ha pagado"...). If
-none matches, the first delivery notice of the conversation is told as 📦, so an unknown wording is
-not missed. Later delivery steps and cancellations are not told.
+not have them, so they are recognised by their words ("has vendido", "has hecho una venta", "ha
+pagado"...). If none matches, the first delivery notice of the conversation is told as 📦, so an unknown
+wording is not missed. Later delivery steps and cancellations are not told.
 
 ## Listings
 

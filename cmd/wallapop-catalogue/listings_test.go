@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"math"
@@ -124,9 +125,19 @@ func TestASecondYesChangesNothing(t *testing.T) {
 	d.press(id, yes)
 	d.press(id, yes)
 	d.press(id, "d:1")
-	for deadline := time.Now().Add(5 * time.Second); d.phone.toast() != "Ya se están borrando"; time.Sleep(time.Millisecond) {
+	refused := func() (n int) {
+		d.phone.set(func(p *phone) {
+			for _, toast := range p.toasts {
+				if toast == "Ya se están borrando" {
+					n++
+				}
+			}
+		})
+		return n
+	}
+	for deadline := time.Now().Add(5 * time.Second); refused() < 2; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("the second yes was told %q", d.phone.toast())
+			t.Fatalf("the presses after the first yes were told %q", d.phone.toast())
 		}
 	}
 	wants(t, d.phone.message(id).text, "Borrando 1 anuncio…")
@@ -321,12 +332,15 @@ func TestEveryButtonFits(t *testing.T) {
 	chat := talkOf(long)
 	sel := newSelection(d.shops[1].items)
 	sel.ticked["item0"] = true
+	deal := inbox.Deal{Offer: wallapop.Offer{ID: long, Price: wallapop.Price{Amount: 1e9}, Accept: true, Decline: true, Counter: true}, Question: rand.Text()}
 	for name, p := range map[string]panel{
 		"home": d.homePanel(t.Context()), "talks": d.talksPanel(1, []wallapop.Conversation{chat}), "talk": d.talkPanel(1, chat, 0, sel.at),
 		"account": d.accountPanel(1, d.shops[1].items), "item": itemPanel(1, d.shops[1].items[0], false, nil),
 		"pick": d.pickPanel(1, *sel), "confirm": d.confirmDelete(1, *sel),
-		"card": {keys: d.cardKeys(inbox.Link{Message: 1, Chat: chat, URL: chatsURL, Offer: &wallapop.Offer{}},
-			[]inbox.Reply{{Message: math.MaxInt64, State: inbox.Failed}})}, "reject": d.confirmReject(1, inbox.Link{Chat: chat, Offer: &wallapop.Offer{}}),
+		"card": {keys: d.cardKeys(inbox.Link{Message: 1, Chat: chat, URL: chatsURL, Deal: deal},
+			[]inbox.Reply{{Message: math.MaxInt64, State: inbox.Failed}})}, "accept": d.confirmDeal(1, inbox.Link{Chat: chat, Deal: deal}, pressAccept),
+		"decline": d.confirmDeal(1, inbox.Link{Chat: chat, Deal: deal}, pressDecline),
+		"counter": d.confirmCounter(1, inbox.Link{Chat: chat, Deal: deal}, wallapop.Price{Amount: 1e9}),
 	} {
 		for _, row := range p.keys.Rows {
 			for _, b := range row {

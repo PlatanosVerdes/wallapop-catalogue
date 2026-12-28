@@ -28,8 +28,8 @@ const (
 )
 
 var (
-	// ErrOutcomeUnknown means the message may or may not have been sent: sending it again could repeat it.
-	ErrOutcomeUnknown = errors.New("wallapop: no confirmation, the message may have been sent")
+	// ErrOutcomeUnknown means that what was asked may or may not have been done: asking again could repeat it.
+	ErrOutcomeUnknown = errors.New("wallapop: no confirmation, it may have been done")
 	// ErrOtherUser means the session no longer belongs to the user the conversation is from.
 	ErrOtherUser = errors.New("wallapop: the conversation belongs to another user than the session")
 )
@@ -69,15 +69,8 @@ func (c *Client) SendMessage(ctx context.Context, conv Conversation, text string
 		return errors.New("wallapop: the conversation has no id, channel or recipient, so it cannot be answered")
 	}
 
-	me, err := c.me(ctx)
-	if err != nil {
+	if err := c.checkUser(ctx, conv); err != nil {
 		return err
-	}
-	if me.ID == "" {
-		return fmt.Errorf("wallapop: %s answered no user id", PathMe)
-	}
-	if me.ID != conv.SelfID {
-		return ErrOtherUser
 	}
 	var chat struct {
 		Token string `json:"token"`
@@ -89,11 +82,25 @@ func (c *Client) SendMessage(ctx context.Context, conv Conversation, text string
 		return fmt.Errorf("wallapop: %s answered no token", PathChatToken)
 	}
 
-	target, err := c.publishURL(conv, text, me.ID, chat.Token)
+	target, err := c.publishURL(conv, text, conv.SelfID, chat.Token)
 	if err != nil {
 		return err
 	}
 	return c.publish(ctx, target)
+}
+
+// checkUser answers ErrOtherUser when the session is not of the user whose conversation it is.
+func (c *Client) checkUser(ctx context.Context, conv Conversation) error {
+	me, err := c.me(ctx)
+	switch {
+	case err != nil:
+		return err
+	case me.ID == "":
+		return fmt.Errorf("wallapop: %s answered no user id", PathMe)
+	case me.ID != conv.SelfID:
+		return ErrOtherUser
+	}
+	return nil
 }
 
 func (c *Client) publishURL(conv Conversation, text, selfID, token string) (string, error) {
@@ -153,11 +160,16 @@ func publishFailure(err error) error {
 	if errors.As(err, &urlErr) {
 		err = urlErr.Err
 	}
-	var opErr *net.OpError
-	if errors.As(err, &opErr) && opErr.Op == "dial" {
+	if neverLeft(err) {
 		return fmt.Errorf("wallapop: the message was not sent: %w", err)
 	}
 	return fmt.Errorf("%w: %w", ErrOutcomeUnknown, err)
+}
+
+// neverLeft means there was not even a connection.
+func neverLeft(err error) bool {
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr.Op == "dial"
 }
 
 // confirmed reads [1,"Sent","<timetoken>"], or [0,"<reason>","<timetoken>"] for a refusal.

@@ -11,7 +11,7 @@ In `WALLA_DATA_DIR`:
 | `panel.json` | The menu's message id |
 | `inbox.json` | What was already told: up to 300 conversations, 60 messages each |
 | `let_expire.json` | The listings left to expire (500) |
-| `chat.json` | Which conversation each message of the bot is about (500), what the last 100 cards say, the replies written (200), and any deletion not yet reported |
+| `chat.json` | Which conversation each message of the bot is about (500), what the last 100 cards say, the replies written (200), the offers and how answering them went, and any deletion not yet reported |
 | `*.unreadable` | One of the last three files that could not be read |
 
 `session.json`, `last_run.json`, `inbox.json` and `let_expire.json` are per account; `panel.json` and
@@ -25,6 +25,9 @@ is there counts as losing it again.
 
 Going back to v2026.12.28.1 or older: those versions ignore `let_expire.json` and renew everything that
 expired, on the first pass. To keep a listing hidden, delete it or stop the passes first.
+
+Going back to v2026.12.28.2 or older: those versions take a paid sale for an offer, and their ❌ Rechazar
+cancels it. The offer cards written since then stay in the chat, but their buttons do nothing.
 
 ## Accounts
 
@@ -96,6 +99,6 @@ the push time of the daily pass.
 
 ## Stopping
 
-A stop waits up to 35 s for what is half done: a reply on its way, a deletion, a pass. Compose has to
-allow more than that (`stop_grace_period: 40s`), or docker kills it after 10 s. What does not finish is
-explained after the restart.
+A stop waits up to 35 s for what is half done: a reply on its way, an answer to an offer, a deletion, a
+pass. Compose has to allow more than that (`stop_grace_period: 40s`), or docker kills it after 10 s. What
+does not finish is explained after the restart.
