@@ -10,17 +10,18 @@ import (
 	"sync"
 	"time"
 
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/commands"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
-// viewVacation alone asks for the account. After it come the account or everyAccount, and then a date
+// viewVacation alone asks for the account. After it come the account or all of them, and then a date
 // to confirm, vacationEnd or vacationWrite.
 const (
 	viewVacation  = "vac"
-	everyAccount  = "all"
+	everyAccount  = "all "
 	vacationEnd   = "end"
 	vacationWrite = "ask"
 	vacationYes   = "yes"
@@ -31,52 +32,53 @@ const (
 )
 
 type vacationRead struct {
-	n   int
-	now wallapop.Vacation
-	err error
+	account *account.Account
+	now     wallapop.Vacation
+	err     error
 }
 
 // readVacations asks Wallapop every time: it can be changed there too.
-func (b *botState) readVacations(ctx context.Context, accounts []int, limit time.Duration) []vacationRead {
+func (b *botState) readVacations(ctx context.Context, accounts []*account.Account, limit time.Duration) []vacationRead {
 	reads := make([]vacationRead, len(accounts))
 	var wg sync.WaitGroup
-	for i, n := range accounts {
+	for i, a := range accounts {
 		wg.Go(func() {
-			now, err := bounded(ctx, b, limit, func(ctx context.Context) (wallapop.Vacation, error) { return b.readVacation(ctx, n) })
-			reads[i] = vacationRead{n: n, now: now, err: err}
+			now, err := bounded(ctx, b, a, limit, func(ctx context.Context) (wallapop.Vacation, error) { return b.readVacation(ctx, a) })
+			reads[i] = vacationRead{account: a, now: now, err: err}
 		})
 	}
 	wg.Wait()
 	return reads
 }
 
-func (b *botState) readVacation(ctx context.Context, n int) (wallapop.Vacation, error) {
-	shop, err := b.shop(ctx, n)
+func (b *botState) readVacation(ctx context.Context, a *account.Account) (wallapop.Vacation, error) {
+	shop, err := b.shop(ctx, a)
 	if err != nil {
 		return wallapop.Vacation{}, err
 	}
 	return shop.Vacation(ctx)
 }
 
-func (b *botState) everyone() []int {
-	all := make([]int, len(b.accounts))
-	for n := range all {
-		all[n] = n
+// allOf names all the accounts in a button, which no longer works once there are others.
+func allOf(accounts []*account.Account) string {
+	who := everyAccount
+	for _, a := range accounts {
+		who += " " + a.Name
 	}
-	return all
+	return refOf(who)
 }
 
-func (b *botState) accountsOf(who string) ([]int, bool) {
-	if who == everyAccount {
-		return b.everyone(), true
+func (b *botState) accountsOf(who string) ([]*account.Account, bool) {
+	if all := b.accounts.List(); len(all) > 1 && who == allOf(all) {
+		return all, true
 	}
-	n, ok := b.accountAt(who)
-	return []int{n}, ok
+	a, ok := b.accountAt(who)
+	return []*account.Account{a}, ok
 }
 
-func (b *botState) accountAt(index string) (int, bool) {
-	n, err := strconv.Atoi(index)
-	return n, err == nil && n >= 0 && n < len(b.accounts)
+// accountAt finds the account of a button by what refOf makes of its name.
+func (b *botState) accountAt(ref string) (*account.Account, bool) {
+	return b.accounts.Find(func(a *account.Account) bool { return refOf(a.Name) == ref })
 }
 
 func midnight(t time.Time) time.Time {
@@ -130,7 +132,7 @@ func (b *botState) vacationLines(reads []vacationRead) string {
 		if r.err != nil {
 			line = "⚠️ No lo puedo leer: " + reason(r.err)
 		}
-		lines = append(lines, titled(b.label(r.n), line))
+		lines = append(lines, titled(b.label(r.account), line))
 	}
 	return strings.Join(lines, "\n\n")
 }
@@ -143,15 +145,15 @@ func vacationView(parts ...any) string { return viewOf(viewVacation, parts...) }
 func (b *botState) onVacation(ctx context.Context, press commands.Press, args []string) (string, error) {
 	show := func(p panel) error { return b.show(ctx, press.Chat, press.Message.MessageID, p) }
 	if len(args) == 0 {
-		if len(b.accounts) > 1 {
-			return "", show(b.vacationHome(b.readVacations(ctx, b.everyone(), readLimit)))
+		if b.accounts.Several() {
+			return "", show(b.vacationHome(b.readVacations(ctx, b.accounts.List(), readLimit)))
 		}
-		args = []string{"0"}
+		args = []string{refOf(b.accounts.List()[0].Name)}
 	}
 	who := args[0]
 	accounts, ok := b.accountsOf(who)
 	if !ok {
-		return "Esa cuenta ya no está", show(b.homePanel(ctx))
+		return oldButton, show(b.homePanel(ctx))
 	}
 	if len(args) == 1 {
 		return "", show(b.vacationDates(ctx, who, accounts, ""))
@@ -174,18 +176,19 @@ func (b *botState) onVacation(ctx context.Context, press commands.Press, args []
 
 func (b *botState) vacationHome(reads []vacationRead) panel {
 	keys := &telegram.Keyboard{}
-	for n := range b.accounts {
-		keys.Rows = append(keys.Rows, []telegram.Button{nav("🏖 "+b.accountName(n), vacationView(n))})
+	accounts := b.accounts.List()
+	for _, a := range accounts {
+		keys.Rows = append(keys.Rows, []telegram.Button{nav("🏖 "+b.accountName(a), vacationView(refOf(a.Name)))})
 	}
 	all := "🏖 Todas"
-	if len(b.accounts) == 2 {
+	if len(accounts) == 2 {
 		all = "🏖 Las dos"
 	}
-	keys.Rows = append(keys.Rows, []telegram.Button{nav(all, vacationView(everyAccount))}, menuRow())
+	keys.Rows = append(keys.Rows, []telegram.Button{nav(all, vacationView(allOf(accounts)))}, menuRow())
 	return panel{text: vacationTitle + b.vacationLines(reads), keys: keys}
 }
 
-func (b *botState) vacationDates(ctx context.Context, who string, accounts []int, note string) panel {
+func (b *botState) vacationDates(ctx context.Context, who string, accounts []*account.Account, note string) panel {
 	reads := b.readVacations(ctx, accounts, readLimit)
 	text := vacationTitle + b.vacationLines(reads) + "\n\n¿Hasta cuándo?"
 	if note != "" {
@@ -217,7 +220,7 @@ func vacationKeys(who string, on, asking bool, now time.Time) *telegram.Keyboard
 }
 
 // confirmVacation shows the site's own conditions, or it would look as if the listings were hidden.
-func (b *botState) confirmVacation(ctx context.Context, who string, accounts []int, until time.Time) panel {
+func (b *botState) confirmVacation(ctx context.Context, who string, accounts []*account.Account, until time.Time) panel {
 	reads := b.readVacations(ctx, accounts, readLimit)
 	var conditions []string
 	var unread []vacationRead
@@ -249,11 +252,11 @@ func (b *botState) confirmVacation(ctx context.Context, who string, accounts []i
 }
 
 // setVacations tells how it went account by account. A zero date ends them.
-func (b *botState) setVacations(ctx context.Context, who string, accounts []int, until time.Time) panel {
+func (b *botState) setVacations(ctx context.Context, who string, accounts []*account.Account, until time.Time) panel {
 	blocks := make([]string, len(accounts))
 	var wg sync.WaitGroup
-	for i, n := range accounts {
-		wg.Go(func() { blocks[i] = titled(b.label(n), b.changeVacation(ctx, n, until)) })
+	for i, a := range accounts {
+		wg.Go(func() { blocks[i] = titled(b.label(a), b.changeVacation(ctx, a, until)) })
 	}
 	wg.Wait()
 	return panel{text: vacationTitle + strings.Join(blocks, "\n\n"), keys: keyboard(
@@ -262,12 +265,12 @@ func (b *botState) setVacations(ctx context.Context, who string, accounts []int,
 }
 
 // changeVacation says what Wallapop shows afterwards, whatever the call answered.
-func (b *botState) changeVacation(ctx context.Context, n int, until time.Time) string {
-	failed := b.setVacation(ctx, n, until)
+func (b *botState) changeVacation(ctx context.Context, a *account.Account, until time.Time) string {
+	failed := b.setVacation(ctx, a, until)
 	if failed != nil {
-		b.log.Error("could not change the holiday mode", "account", b.accounts[n].Name, "err", failed)
+		b.log.Error("could not change the holiday mode", "account", a.Name, "err", failed)
 	}
-	read := b.readVacations(context.WithoutCancel(ctx), []int{n}, callLimit)[0]
+	read := b.readVacations(context.WithoutCancel(ctx), []*account.Account{a}, callLimit)[0]
 	now := read.now
 	switch done := now.On == !until.IsZero() && now.Until.Equal(until); {
 	case read.err != nil && failed != nil:
@@ -284,10 +287,15 @@ func (b *botState) changeVacation(ctx context.Context, n int, until time.Time) s
 	return "⚠️ Wallapop no muestra el cambio\nAhora: " + vacationLine(now)
 }
 
-func (b *botState) setVacation(ctx context.Context, n int, until time.Time) error {
+func (b *botState) setVacation(ctx context.Context, a *account.Account, until time.Time) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callLimit)
 	defer cancel()
-	shop, err := b.shop(ctx, n)
+	done, ok := a.Use()
+	if !ok {
+		return errAccountGone
+	}
+	defer done()
+	shop, err := b.shop(ctx, a)
 	if err != nil {
 		return err
 	}
@@ -302,6 +310,7 @@ func (b *botState) askDay(ctx context.Context, who string) error {
 func (b *botState) onDay(ctx context.Context, req commands.Request, who string) {
 	accounts, ok := b.accountsOf(who)
 	if !ok {
+		b.hint(ctx, 0, accountGone+".")
 		return
 	}
 	b.leaveMenuPrompt(ctx)

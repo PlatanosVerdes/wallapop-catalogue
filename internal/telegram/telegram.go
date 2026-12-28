@@ -136,10 +136,14 @@ func (b *Bot) Delete(ctx context.Context, messageID int64) error {
 	if !b.Enabled() || messageID == 0 {
 		return nil
 	}
-	return b.call(ctx, "deleteMessage", url.Values{
+	err := b.call(ctx, "deleteMessage", url.Values{
 		"chat_id":    {b.Chat},
 		"message_id": {strconv.FormatInt(messageID, 10)},
 	})
+	if err != nil && strings.Contains(err.Error(), "message to delete not found") {
+		return fmt.Errorf("%w: %w", ErrGone, err)
+	}
+	return err
 }
 
 func (b *Bot) call(ctx context.Context, method string, form url.Values) error {

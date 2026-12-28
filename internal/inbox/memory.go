@@ -11,13 +11,16 @@ import (
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
+// MemoryFile is where the memory is, in the folder of the account.
+const MemoryFile = "inbox.json"
+
 const (
 	chatsKept      = 300
 	messagesKept   = 2 * perChat
 	unreadableKept = 300
 )
 
-// memory is what an account was already told. It lives in inbox.json in the account's folder.
+// memory is what an account was already told. It lives in MemoryFile.
 type memory struct {
 	path string
 
@@ -47,7 +50,7 @@ type mark struct {
 
 // openMemory always answers a memory that works. The error says that the old one was lost.
 func openMemory(dir string) (*memory, error) {
-	path := filepath.Join(dir, "inbox.json")
+	path := filepath.Join(dir, MemoryFile)
 	m, err := atomicfile.LoadJSON[memory](path)
 	m.path = path
 	if m.Chats == nil {

@@ -15,7 +15,8 @@ import (
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 )
 
-// viewSettings alone lists the accounts. After it come the account, and then a switch and how to leave it.
+// viewSettings alone lists the accounts. After it come the account, and then a switch and how to leave it,
+// or what to do with the account.
 const (
 	viewSettings = "set"
 	switchOn     = "on"
@@ -63,12 +64,12 @@ func offLine(a *account.Account) string {
 }
 
 // renewalsOff is empty when they are on.
-func (b *botState) renewalsOff(n int) string {
-	if chosen, _ := b.accounts[n].Settings.Load(); chosen.On(settings.Renewals) {
+func (b *botState) renewalsOff(a *account.Account) string {
+	if chosen, _ := a.Settings.Load(); chosen.On(settings.Renewals) {
 		return ""
 	}
 	text := "🔕 Las renovaciones están apagadas"
-	if label := b.label(n); label != "" {
+	if label := b.label(a); label != "" {
 		text += " en " + telegram.Cut(label, nameLimit)
 	}
 	return text
@@ -77,26 +78,40 @@ func (b *botState) renewalsOff(n int) string {
 func (b *botState) onSettings(ctx context.Context, press commands.Press, args []string) (string, error) {
 	show := func(p panel) error { return b.show(ctx, press.Chat, press.Message.MessageID, p) }
 	if len(args) == 0 {
-		if len(b.accounts) > 1 {
-			return "", show(b.settingsHome(time.Now()))
-		}
-		args = []string{"0"}
+		return "", show(b.settingsHome(time.Now()))
 	}
-	n, ok := b.accountAt(args[0])
+	if args[0] == newAccount {
+		return b.onNewAccount(ctx, press, args[1:])
+	}
+	a, ok := b.accountAt(args[0])
 	if !ok {
-		return "Esa cuenta ya no está", show(b.homePanel(ctx))
+		return oldButton, show(b.homePanel(ctx))
 	}
+	done, ok := a.Use()
+	if !ok {
+		return accountGone, show(b.homePanel(ctx))
+	}
+	defer done()
 	notice := ""
-	if len(args) == 3 {
+	switch {
+	case len(args) == 2 && args[1] == accountKey:
+		return "", b.askSession(ctx, press, args[0], "🔑 <b>Cambiar sesión"+b.ofAccount(a)+"</b>")
+	case len(args) > 1 && args[1] == accountRemove && !b.accounts.Several():
+		return "Es la única cuenta", show(b.settingsPanel(a, time.Now()))
+	case len(args) == 2 && args[1] == accountRemove:
+		return "", show(b.confirmRemoval(a))
+	case len(args) == 3 && args[1] == accountRemove && args[2] == accountYes:
+		return "", b.startRemoval(ctx, press, a)
+	case len(args) == 3:
 		at := slices.IndexFunc(toggles, func(t toggle) bool { return string(t.which) == args[1] })
 		if at >= 0 && (args[2] == switchOn || args[2] == switchOff) {
-			if err := b.accounts[n].Settings.Set(toggles[at].which, args[2] == switchOn); err != nil {
+			if err := a.Settings.Set(toggles[at].which, args[2] == switchOn); err != nil {
 				return "", fmt.Errorf("no lo puedo guardar: %w", err)
 			}
 			notice = "Guardado"
 		}
 	}
-	return notice, show(b.settingsPanel(n, time.Now()))
+	return notice, show(b.settingsPanel(a, time.Now()))
 }
 
 func (b *botState) sessionState(a *account.Account, now time.Time) string {
@@ -108,19 +123,22 @@ func (b *botState) sessionState(a *account.Account, now time.Time) string {
 	return "🔑 Sesión: " + sessionLine(sess, now)
 }
 
+// settingsHome is the account itself when there is only one.
 func (b *botState) settingsHome(now time.Time) panel {
+	if !b.accounts.Several() {
+		return b.settingsPanel(b.accounts.List()[0], now)
+	}
 	blocks := []string{"⚙️ <b>Cuentas</b>"}
 	keys := &telegram.Keyboard{}
-	for n, a := range b.accounts {
-		blocks = append(blocks, titled(b.label(n), b.sessionState(a, now)+offLine(a)))
-		keys.Rows = append(keys.Rows, []telegram.Button{nav("⚙️ "+b.accountName(n), settingsView(n))})
+	for _, a := range b.accounts.List() {
+		blocks = append(blocks, titled(b.label(a), b.sessionState(a, now)+offLine(a)))
+		keys.Rows = append(keys.Rows, []telegram.Button{nav("⚙️ "+b.accountName(a), settingsView(refOf(a.Name)))})
 	}
-	keys.Rows = append(keys.Rows, menuRow())
+	keys.Rows = append(keys.Rows, []telegram.Button{addButton()}, menuRow())
 	return panel{text: strings.Join(blocks, "\n\n"), keys: keys}
 }
 
-func (b *botState) settingsPanel(n int, now time.Time) panel {
-	a := b.accounts[n]
+func (b *botState) settingsPanel(a *account.Account, now time.Time) panel {
 	chosen, err := a.Settings.Load()
 	var lines []string
 	var row []telegram.Button
@@ -130,21 +148,22 @@ func (b *botState) settingsPanel(n int, now time.Time) panel {
 		if !chosen.On(t.which) {
 			label, to = " Encender", switchOn
 		}
-		row = append(row, nav(t.icon+label, settingsView(n, t.which, to)))
+		row = append(row, nav(t.icon+label, settingsView(refOf(a.Name), t.which, to)))
 	}
-	text := "⚙️ " + bold(cmp.Or(b.label(n), "Ajustes")) + "\n" + b.sessionState(a, now) + "\n\n" + strings.Join(lines, "\n")
+	text := "⚙️ " + bold(cmp.Or(b.label(a), "Ajustes")) + "\n" + b.sessionState(a, now) + "\n\n" + strings.Join(lines, "\n")
 	keys := keyboard(row)
 	if err != nil {
 		text += "\n\n⚠️ No puedo leer lo que elegiste: está todo encendido, y no renuevo hasta que lo guardes."
-		keys.Rows = append(keys.Rows, []telegram.Button{nav("💾 Guardar así", settingsView(n, settings.Renewals, switchOn))})
+		keys.Rows = append(keys.Rows, []telegram.Button{nav("💾 Guardar así", settingsView(refOf(a.Name), settings.Renewals, switchOn))})
 	}
 	if !b.cfg.Inbox {
 		text += "\n\n⚠️ El servicio no está leyendo los mensajes."
 	}
-	back := menuRow()
-	if len(b.accounts) > 1 {
-		back = append([]telegram.Button{nav("‹ Cuentas", viewSettings)}, back...)
+	if b.accounts.Several() {
+		remove := nav("🗑 Quitar cuenta", settingsView(refOf(a.Name), accountRemove))
+		keys.Rows = append(keys.Rows, []telegram.Button{keyButton(a), remove}, accountsRow())
+	} else {
+		keys.Rows = append(keys.Rows, []telegram.Button{keyButton(a), addButton()}, menuRow())
 	}
-	keys.Rows = append(keys.Rows, back)
 	return panel{text: text, keys: keys}
 }

@@ -53,6 +53,10 @@ type Link struct {
 	Counter string `json:"counter,omitempty"`
 	// Vacation is, in a prompt for a date, whose holidays it is for.
 	Vacation string `json:"vacation,omitempty"`
+	// Session is, in a prompt for a session, the account it is for.
+	Session string `json:"session,omitempty"`
+	// Closed is a message of a removed account, of which nothing else is kept.
+	Closed bool `json:"closed,omitempty"`
 	// Moved is the message that took the place of this one.
 	Moved int64 `json:"moved,omitempty"`
 	// Gone is a moved message no longer in the chat.

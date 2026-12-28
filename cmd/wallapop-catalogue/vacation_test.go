@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
@@ -59,18 +60,18 @@ func TestHolidaysTellWhatWallapopShows(t *testing.T) {
 	d, _ := openMenu(t)
 	until := midnight(time.Now()).AddDate(0, 0, 7)
 	d.shops[0].fail["vacation"] = errors.New("answered 502")
-	wants(t, d.setVacations(t.Context(), "0", []int{0}, until).text, "❓", "no lo he podido comprobar", "502")
+	wants(t, d.setVacations(t.Context(), refOf("north"), d.accounts.List()[:1], until).text, "❓", "no lo he podido comprobar", "502")
 	d.shops[0].fail["set vacation"] = errors.New("boom")
-	wants(t, d.setVacations(t.Context(), "0", []int{0}, until).text, "ni comprobar: boom")
+	wants(t, d.setVacations(t.Context(), refOf("north"), d.accounts.List()[:1], until).text, "ni comprobar: boom")
 	// The call fails but Wallapop did it.
 	delete(d.shops[0].fail, "vacation")
 	d.shops[0].vacation = wallapop.Vacation{On: true, Until: until}
-	wants(t, d.setVacations(t.Context(), "0", []int{0}, until).text, "✅ 🏖 Hasta el")
+	wants(t, d.setVacations(t.Context(), refOf("north"), d.accounts.List()[:1], until).text, "✅ 🏖 Hasta el")
 	delete(d.shops[0].fail, "set vacation")
 	d.shops[0].undated = true
-	wants(t, d.setVacations(t.Context(), "0", []int{0}, until).text, "⚠️ Wallapop no muestra el cambio\nAhora: 🏖 De vacaciones")
+	wants(t, d.setVacations(t.Context(), refOf("north"), d.accounts.List()[:1], until).text, "⚠️ Wallapop no muestra el cambio\nAhora: 🏖 De vacaciones")
 	d.shops[0].fail["vacation"] = errors.New("answered 502")
-	p := d.confirmVacation(t.Context(), "0", []int{0}, until)
+	p := d.confirmVacation(t.Context(), refOf("north"), d.accounts.List()[:1], until)
 	wants(t, p.text, "así que no sigo")
 	if (shown{keys: *p.keys}).has("Sí") {
 		t.Error("it goes on without the conditions")
@@ -158,16 +159,16 @@ func TestTheMenuDoesNotWaitForASlowRenewal(t *testing.T) {
 	d, _ := openMenu(t)
 	release, ended := make(chan struct{}), make(chan error, 1)
 	open := d.open
-	d.open = func(ctx context.Context, n int) (shop, error) {
-		if n == 1 {
+	d.open = func(ctx context.Context, a *account.Account) (shop, error) {
+		if a.Name == "south" {
 			<-release
 			ended <- ctx.Err()
 		}
-		return open(ctx, n)
+		return open(ctx, a)
 	}
 	d.shops[0].vacation = wallapop.Vacation{On: true}
 	start := time.Now()
-	reads := d.readVacations(t.Context(), d.everyone(), 50*time.Millisecond)
+	reads := d.readVacations(t.Context(), d.accounts.List(), 50*time.Millisecond)
 	if took := time.Since(start); took > 3*time.Second || !reads[0].now.On || !errors.Is(reads[1].err, context.DeadlineExceeded) {
 		t.Errorf("read %+v in %s", reads, took)
 	}

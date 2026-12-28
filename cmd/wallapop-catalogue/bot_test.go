@@ -91,7 +91,7 @@ func newBot(t *testing.T) (*botState, *commands.Listener, *chat) {
 		t.Fatal(err)
 	}
 	for i, cookie := range []string{"alive.b.c.d.e", "dead.b.c.d.e"} {
-		if err := accounts[i].Store.Save(session.New(cookie)); err != nil {
+		if err := accounts.List()[i].Store.Save(session.New(cookie)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -107,6 +107,19 @@ func newBot(t *testing.T) (*botState, *commands.Listener, *chat) {
 	b := newBotState(cfg, accounts, l, book, func(string) time.Time { return time.Time{} })
 	b.pause = 0
 	return b, l, c
+}
+
+// at is an account by its place, for the tests.
+func (b *botState) at(n int) *account.Account { return b.accounts.List()[n] }
+
+// only is the first account of the bot, alone.
+func only(t *testing.T, b *botState) *account.Set {
+	t.Helper()
+	alone, err := account.Open(b.cfg.DataDir, []string{"north"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return alone
 }
 
 // handle waits for everything the update sets off.
@@ -138,7 +151,7 @@ func TestTheMenuReplacesTheOldOne(t *testing.T) {
 
 	text, keys := c.last()
 	wants(t, text, "Mis anuncios", "<b>N O.</b>", "<b>south</b>")
-	wants(t, keys, "a:0", "a:1", "pass", "state")
+	wants(t, keys, "a:"+refOf("north"), "a:"+refOf("south"), "pass", "state")
 	want := "deleteMessage 5,sendMessage ,deleteMessage 5,deleteMessage 77,sendMessage "
 	if got := strings.Join(c.calls, ","); got != want {
 		t.Errorf("calls were %s, want %s", got, want)
@@ -147,25 +160,25 @@ func TestTheMenuReplacesTheOldOne(t *testing.T) {
 
 func TestBrowsingTheListings(t *testing.T) {
 	_, l, c := newBot(t)
-	press(l, "a:0")
+	press(l, "a:"+refOf("north"))
 	text, keys := c.last()
 	wants(t, text, "N O.", "2 anuncios")
-	wants(t, keys, "🔖 Tent", "⏰ Boots, 110 €", "i:0:boots2")
+	wants(t, keys, "🔖 Tent", "⏰ Boots, 110 €", "i:"+refOf("north")+":boots2")
 
-	press(l, "i:0:tent1")
+	press(l, "i:"+refOf("north")+":tent1")
 	text, keys = c.last()
 	wants(t, text, "Tent &lt;big&gt;", "1100 €", "Reservado")
-	wants(t, keys, "https://es.wallapop.com/item/tent-1", "a:0")
+	wants(t, keys, "https://es.wallapop.com/item/tent-1", "a:"+refOf("north"))
 	if strings.Contains(keys, "r:") {
 		t.Error("a live listing offers to be reactivated")
 	}
 
-	press(l, "a:0")
+	press(l, "a:"+refOf("north"))
 	if got := strings.Count(strings.Join(c.calls, ","), "items"); got != 1 {
 		t.Errorf("the listings were asked for %d times, want 1", got)
 	}
 
-	press(l, "r:0:boots2")
+	press(l, "r:"+refOf("north")+":boots2")
 	if _, keys = c.last(); strings.Contains(keys, "⏰") {
 		t.Errorf("the reactivated listing still shows as expired: %s", keys)
 	}
@@ -173,24 +186,24 @@ func TestBrowsingTheListings(t *testing.T) {
 
 func TestADeadSessionAndUnknownTargets(t *testing.T) {
 	_, l, c := newBot(t)
-	press(l, "a:1")
+	press(l, "a:"+refOf("south"))
 	text, keys := c.last()
 	wants(t, text, "south", "⚠️", "la sesión no vale")
-	wants(t, keys, "u:1")
+	wants(t, keys, "u:"+refOf("south"))
 
-	for _, data := range []string{"a:9", "a:-1", "a:x"} {
+	for _, data := range []string{"a:0", "a:1", "a:9", "a:-1", "a:x", "a:"} {
 		press(l, data)
 		text, _ = c.last()
 		wants(t, text, "Mis anuncios")
 	}
-	press(l, "i:0:nope")
+	press(l, "i:"+refOf("north")+":nope")
 	text, _ = c.last()
 	wants(t, text, "N O.", "2 anuncios")
 }
 
 func TestThePassReportsInThePanel(t *testing.T) {
 	_, l, c := newBot(t)
-	passing.Lock()
+	passing.Lock(t.Context())
 	press(l, "pass")
 	if text, _ := c.last(); text != "" {
 		t.Errorf("a second pass drew %q", text)
@@ -236,10 +249,10 @@ func TestStatePanel(t *testing.T) {
 	now := time.Date(2026, 10, 18, 10, 0, 0, 0, time.Local)
 	sess := session.New("a.b.c.d.e")
 	sess.Expires = now.Add(27*24*time.Hour + time.Hour)
-	if err := b.accounts[0].Store.Save(sess); err != nil {
+	if err := b.at(0).Store.Save(sess); err != nil {
 		t.Fatal(err)
 	}
-	if err := reactivate.SaveResult(b.accounts[0].Dir, reactivate.Result{StartedAt: now.Add(-11 * time.Hour), Catalogue: 6}); err != nil {
+	if err := reactivate.SaveResult(b.at(0).Dir, reactivate.Result{StartedAt: now.Add(-11 * time.Hour), Catalogue: 6}); err != nil {
 		t.Fatal(err)
 	}
 	b.nextRun = func(string) time.Time { return now.Add(13 * time.Hour) }

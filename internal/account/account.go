@@ -3,126 +3,96 @@ package account
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
-	"regexp"
-	"strings"
+	"sync"
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/letgo"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/settings"
 )
 
-var validName = regexp.MustCompile(`^[\p{L}\p{N}_-]+$`)
-
 type Account struct {
-	// Name is the one in the settings, which names the folder.
+	// Name never changes and is never given to another account. It names the folder.
 	Name     string
 	Dir      string
 	Store    *session.Store
 	LetGo    *letgo.List
 	Settings *settings.Store
+
+	mu      sync.Mutex
+	uses    int
+	closing bool
+	// idle is closed once nothing uses an account being removed, and life ends when its removal starts.
+	idle chan struct{}
+	life context.Context
+	end  context.CancelFunc
 }
 
-// Label is what people read: the profile's name once known. A single unnamed account needs none.
-func (a *Account) Label() string {
-	if a.Name == "" {
-		return ""
-	}
-	if sess := a.Store.Current(); sess != nil && sess.Nickname != "" {
-		return sess.Nickname
-	}
-	return a.Name
+func newAccount(name, dir string) *Account {
+	a := &Account{Name: name, Dir: dir, Store: session.NewStore(dir), LetGo: letgo.Open(dir), Settings: settings.Open(dir)}
+	a.reopen()
+	return a
 }
 
-// Open keeps the first account at the root of the data folder, where a single account has always been.
-func Open(dataDir string, names []string) ([]*Account, error) {
-	if len(names) == 0 {
-		names = []string{""}
+// Use keeps the account from being removed until done is called. It answers false once a removal started.
+func (a *Account) Use() (done func(), ok bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closing {
+		return nil, false
 	}
-	seen := map[string]bool{}
-	var accounts []*Account
-	for i, name := range names {
-		if name != "" && !validName.MatchString(name) {
-			return nil, fmt.Errorf("account name %q: only letters, digits, - and _", name)
-		}
-		if seen[strings.ToLower(name)] {
-			return nil, fmt.Errorf("account %q is listed twice", name)
-		}
-		seen[strings.ToLower(name)] = true
-
-		dir := dataDir
-		if i > 0 {
-			dir = filepath.Join(dataDir, name)
-		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, err
-		}
-		accounts = append(accounts, &Account{
-			Name: name, Dir: dir, Store: session.NewStore(dir), LetGo: letgo.Open(dir), Settings: settings.Open(dir),
-		})
-	}
-	return accounts, nil
+	a.uses++
+	return a.release, true
 }
 
-// Pick takes an empty name only when there is a single account to mean.
-func Pick(accounts []*Account, name string) (*Account, error) {
-	if name == "" && len(accounts) == 1 {
-		return accounts[0], nil
+// Extend is Use for work that goes on from other work: it also holds a removal that is already waiting.
+func (a *Account) Extend() (done func(), ok bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closing && a.uses == 0 {
+		return nil, false
 	}
-	var names []string
-	for _, a := range accounts {
-		if name != "" && strings.EqualFold(a.Name, name) {
-			return a, nil
-		}
-		names = append(names, a.Name)
-	}
-	if name == "" {
-		return nil, fmt.Errorf("say which account with --account: %s", strings.Join(names, ", "))
-	}
-	return nil, fmt.Errorf("no account %q, there is: %s", name, strings.Join(names, ", "))
+	a.uses++
+	return a.release, true
 }
 
-var ErrOtherUser = errors.New("that session belongs to another Wallapop user")
+func (a *Account) release() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.uses--
+	if a.closing && a.uses == 0 {
+		close(a.idle)
+	}
+}
 
-// Import renews the session apart from the stored one, which is replaced only when the new one
-// works and belongs to the same user.
-func Import(ctx context.Context, accounts []*Account, target *Account, sess *session.Session, replace bool,
-	renew func(context.Context, *session.Store) error) error {
-	dir, err := os.MkdirTemp(target.Dir, ".import-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
+// Within answers a context that also ends when the removal of the account starts.
+func (a *Account) Within(ctx context.Context) (context.Context, context.CancelFunc) {
+	a.mu.Lock()
+	life := a.life
+	a.mu.Unlock()
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(life, cancel)
+	return ctx, func() { stop(); cancel() }
+}
 
-	trial := session.NewStore(dir)
-	if err := trial.Save(sess); err != nil {
-		return err
-	}
-	if err := renew(ctx, trial); err != nil {
-		return fmt.Errorf("not stored, it cannot mint a token: %w", err)
-	}
-	fresh := trial.Current()
+func (a *Account) isClosing() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.closing
+}
 
-	for _, a := range accounts {
-		stored, err := a.Store.Load()
-		if errors.Is(err, session.ErrMissing) {
-			continue
-		}
-		if err != nil {
-			if a == target {
-				continue
-			}
-			return err
-		}
-		if a != target && stored.UserID != "" && stored.UserID == fresh.UserID {
-			return fmt.Errorf("not stored: %w, the one of %s", ErrOtherUser, a.Label())
-		}
-		if a == target && !replace && stored.UserID != "" && stored.UserID != fresh.UserID {
-			return fmt.Errorf("not stored: %w (%s, this account is %s); --replace accepts it", ErrOtherUser, fresh.UserID, stored.UserID)
-		}
+func (a *Account) close() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.closing, a.idle = true, make(chan struct{})
+	if a.uses == 0 {
+		close(a.idle)
 	}
-	return target.Store.Save(fresh)
+	a.end()
+}
+
+func (a *Account) reopen() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.closing = false
+	a.life, a.end = context.WithCancel(context.Background())
 }

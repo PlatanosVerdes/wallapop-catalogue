@@ -26,8 +26,13 @@ func get(t *testing.T, h *Health) (int, map[string]any) {
 	return rec.Code, body
 }
 
-func one(dir string, store *session.Store) []*account.Account {
-	return []*account.Account{{Dir: dir, Store: store}}
+func one(t *testing.T, dir string) *account.Set {
+	t.Helper()
+	accounts, err := account.Open(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return accounts
 }
 
 func first(t *testing.T, body map[string]any) map[string]any {
@@ -47,7 +52,7 @@ func TestHealthTakesTheWorstAccount(t *testing.T) {
 	for i, left := range []time.Duration{20 * 24 * time.Hour, -time.Hour, 12 * time.Hour} {
 		sess := session.New("a.b.c.d.e")
 		sess.Expires = time.Now().Add(left)
-		if err := accounts[i].Store.Save(sess); err != nil {
+		if err := accounts.List()[i].Store.Save(sess); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -62,7 +67,7 @@ func TestHealthTakesTheWorstAccount(t *testing.T) {
 
 func TestHealthAnswers200WithNoSession(t *testing.T) {
 	dir := t.TempDir()
-	code, body := get(t, &Health{Version: "test", Accounts: one(dir, session.NewStore(dir))})
+	code, body := get(t, &Health{Version: "test", Accounts: one(t, dir)})
 
 	if code != http.StatusOK {
 		t.Fatalf("answered %d, expected 200 while the process is alive", code)
@@ -81,7 +86,7 @@ func TestHealthReportsTheSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, body := get(t, &Health{Version: "test", Accounts: one(dir, store), WarnBefore: 72 * time.Hour})
+	code, body := get(t, &Health{Version: "test", Accounts: one(t, dir), WarnBefore: 72 * time.Hour})
 	if code != http.StatusOK {
 		t.Fatalf("answered %d", code)
 	}
@@ -102,7 +107,7 @@ func TestHealthWarnsOnAnExpiringSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, body := get(t, &Health{Accounts: one(dir, store), WarnBefore: 72 * time.Hour})
+	_, body := get(t, &Health{Accounts: one(t, dir), WarnBefore: 72 * time.Hour})
 	if body["status"] != "warn" {
 		t.Errorf("status is %q, expected warn", body["status"])
 	}
@@ -114,7 +119,7 @@ func TestHealthKeepsTheSpecificReason(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, body := get(t, &Health{Accounts: one(dir, session.NewStore(dir))})
+	_, body := get(t, &Health{Accounts: one(t, dir)})
 	if body["status"] != "down" {
 		t.Errorf("status is %q, expected down", body["status"])
 	}
@@ -135,7 +140,7 @@ func TestHealthReportsAPassThatNeedsAHuman(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, body := get(t, &Health{Accounts: one(dir, store), WarnBefore: 72 * time.Hour})
+	_, body := get(t, &Health{Accounts: one(t, dir), WarnBefore: 72 * time.Hour})
 	if body["status"] != "down" {
 		t.Errorf("status is %q, expected down", body["status"])
 	}
@@ -154,7 +159,7 @@ func TestHealthCarriesTheLastRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, body := get(t, &Health{Accounts: one(dir, store)})
+	_, body := get(t, &Health{Accounts: one(t, dir)})
 	last, ok := first(t, body)["last_run"].(map[string]any)
 	if !ok {
 		t.Fatalf("no last_run in %v", body)
@@ -173,7 +178,7 @@ func TestHealthTellsAboutTheInbox(t *testing.T) {
 	read := time.Now()
 	for failures, want := range map[int]string{0: "ok", inboxWarnAfter - 1: "ok", inboxWarnAfter: "warn"} {
 		status := inbox.Status{LastRead: read, Failures: failures, Problem: "why"}
-		code, body := get(t, &Health{Accounts: one(dir, store), Inbox: func(string) (inbox.Status, bool) { return status, true }})
+		code, body := get(t, &Health{Accounts: one(t, dir), Inbox: func(string) (inbox.Status, bool) { return status, true }})
 		if code != http.StatusOK || body["status"] != want {
 			t.Errorf("%d failures: answered %d %v, want %s", failures, code, body["status"], want)
 		}
@@ -190,7 +195,7 @@ func TestHealthIsDownWhenTheInboxIsRejected(t *testing.T) {
 	if err := store.Save(session.New("a.b.c.d.e")); err != nil {
 		t.Fatal(err)
 	}
-	_, body := get(t, &Health{Accounts: one(dir, store), Inbox: func(string) (inbox.Status, bool) {
+	_, body := get(t, &Health{Accounts: one(t, dir), Inbox: func(string) (inbox.Status, bool) {
 		return inbox.Status{Failures: 1, Rejected: true}, true
 	}})
 	if got, _ := first(t, body)["session"].(string); body["status"] != "down" || !strings.Contains(got, "rejected") {
@@ -205,7 +210,7 @@ func TestHealthWarnsWhenTheBotCannotBeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	for want, since := range map[string]time.Time{"ok": time.Now().Add(-time.Minute), "warn": time.Now().Add(-5 * time.Minute)} {
-		_, body := get(t, &Health{Accounts: one(dir, store), BotFailing: func() time.Time { return since }})
+		_, body := get(t, &Health{Accounts: one(t, dir), BotFailing: func() time.Time { return since }})
 		if body["status"] != want || body["bot_failing_since"] == nil {
 			t.Errorf("failing since %v it reads %v", since, body)
 		}

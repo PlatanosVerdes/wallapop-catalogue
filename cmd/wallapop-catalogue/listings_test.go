@@ -47,7 +47,7 @@ func TestReserveAndUnreserve(t *testing.T) {
 
 func TestListingsWorkDuringAPass(t *testing.T) {
 	d, id := withItems(t, 1)
-	passing.Lock()
+	passing.Lock(t.Context())
 	defer passing.Unlock()
 	d.tap(t, id, "Thing <0>")
 	d.tap(t, id, "Reservar")
@@ -97,7 +97,7 @@ func TestTheDeletionReport(t *testing.T) {
 	shop.fail["item3"] = wallapop.ErrUnauthorized
 	id := d.phone.last(t).id
 	sel := newSelection(confirmed)
-	if err := d.startDeletion(t.Context(), 1, id, *sel); err != nil {
+	if err := d.startDeletion(t.Context(), d.at(1), id, *sel); err != nil {
 		t.Fatal(err)
 	}
 	d.lanes.Wait()
@@ -124,7 +124,7 @@ func TestASecondYesChangesNothing(t *testing.T) {
 	d.shops[1].deleting = make(chan struct{})
 	d.press(id, yes)
 	d.press(id, yes)
-	d.press(id, "d:1")
+	d.press(id, "d:"+refOf("south"))
 	refused := func() (n int) {
 		d.phone.set(func(p *phone) {
 			for _, toast := range p.toasts {
@@ -246,7 +246,7 @@ func TestAStopLeavesTheRestUntouched(t *testing.T) {
 		}
 		cancel()
 	}
-	if err := d.startDeletion(ctx, 1, id, *newSelection(d.shops[1].items)); err != nil {
+	if err := d.startDeletion(ctx, d.at(1), id, *newSelection(d.shops[1].items)); err != nil {
 		t.Fatal(err)
 	}
 	d.lanes.Wait()
@@ -265,7 +265,7 @@ func TestWhatWasDoneIsToldWhenTheListFails(t *testing.T) {
 	wants(t, m.text, "🔖 Reservado", "No he podido releer la lista")
 	wants(t, d.phone.toast(), "🔖 Reservado")
 	delete(d.shops[1].fail, "items")
-	d.press(id, "a:1")
+	d.press(id, "a:"+refOf("south"))
 	d.lanes.Wait()
 	if !d.phone.message(id).has("🔖 Thing <0>") {
 		t.Errorf("the old list is still shown: %+v", d.phone.message(id).keys)
@@ -285,7 +285,7 @@ func TestAnOldSelectionAsksAgain(t *testing.T) {
 	if m.has("Sí, borrar") || m.has("✅") || !m.has("Renamed") {
 		t.Errorf("shows %+v", m.keys)
 	}
-	for _, old := range []string{stale, strings.Replace(stale, viewDeleteAsk, viewDeleteYes, 1), "x:1:nothing:0", "x:1::99"} {
+	for _, old := range []string{stale, strings.Replace(stale, viewDeleteAsk, viewDeleteYes, 1), "x:" + refOf("south") + ":nothing:0", "x:" + refOf("south") + "::99"} {
 		d.press(id, old)
 		d.lanes.Wait()
 		wants(t, d.phone.toast(), pickAgain)
@@ -334,13 +334,13 @@ func TestEveryButtonFits(t *testing.T) {
 	sel.ticked["item0"] = true
 	deal := inbox.Deal{Offer: wallapop.Offer{ID: long, Price: wallapop.Price{Amount: 1e9}, Accept: true, Decline: true, Counter: true}, Question: rand.Text()}
 	for name, p := range map[string]panel{
-		"home": d.homePanel(t.Context()), "talks": d.talksPanel(1, []wallapop.Conversation{chat}), "talk": d.talkPanel(1, chat, 0, sel.at),
-		"account": d.accountPanel(1, d.shops[1].items), "item": itemPanel(1, d.shops[1].items[0], false, nil),
-		"pick": d.pickPanel(1, *sel), "confirm": d.confirmDelete(1, *sel),
+		"home": d.homePanel(t.Context()), "talks": d.talksPanel(d.at(1), []wallapop.Conversation{chat}), "talk": d.talkPanel(d.at(1), chat, 0, sel.at),
+		"account": d.accountPanel(d.at(1), d.shops[1].items), "item": itemPanel(d.at(1), d.shops[1].items[0], false, nil),
+		"pick": d.pickPanel(d.at(1), *sel), "confirm": d.confirmDelete(d.at(1), *sel),
 		"card": {keys: d.cardKeys(inbox.Link{Message: 1, Chat: chat, URL: chatsURL, Deal: deal},
-			[]inbox.Reply{{Message: math.MaxInt64, State: inbox.Failed}})}, "accept": d.confirmDeal(1, inbox.Link{Chat: chat, Deal: deal}, pressAccept),
-		"decline": d.confirmDeal(1, inbox.Link{Chat: chat, Deal: deal}, pressDecline),
-		"counter": d.confirmCounter(1, inbox.Link{Chat: chat, Deal: deal}, wallapop.Price{Amount: 1e9}),
+			[]inbox.Reply{{Message: math.MaxInt64, State: inbox.Failed}})}, "accept": d.confirmDeal(d.at(1), inbox.Link{Chat: chat, Deal: deal}, pressAccept),
+		"decline": d.confirmDeal(d.at(1), inbox.Link{Chat: chat, Deal: deal}, pressDecline),
+		"counter": d.confirmCounter(d.at(1), inbox.Link{Chat: chat, Deal: deal}, wallapop.Price{Amount: 1e9}),
 	} {
 		for _, row := range p.keys.Rows {
 			for _, b := range row {

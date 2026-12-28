@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -9,7 +10,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -108,7 +108,7 @@ func newClient(cfg config.Config, store *session.Store) *wallapop.Client {
 	return client
 }
 
-func cmdRun(cfg config.Config, accounts []*account.Account, log *slog.Logger, args []string) error {
+func cmdRun(cfg config.Config, accounts *account.Set, log *slog.Logger, args []string) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	dryRun := fs.Bool("dry-run", false, "list what would be reactivated without touching anything")
 	if err := fs.Parse(args); err != nil {
@@ -123,7 +123,7 @@ func cmdRun(cfg config.Config, accounts []*account.Account, log *slog.Logger, ar
 		kind = dryPass
 	}
 	clean := true
-	for _, a := range accounts {
+	for _, a := range accounts.List() {
 		res := onePass(ctx, cfg, accounts, a, log, kind)
 		fmt.Println(res.Summary())
 		clean = clean && res.OK()
@@ -145,12 +145,12 @@ const (
 )
 
 // onePass never sends a message itself: the alert rules decide.
-func onePass(ctx context.Context, cfg config.Config, accounts []*account.Account, a *account.Account, log *slog.Logger, kind passKind) reactivate.Result {
+func onePass(ctx context.Context, cfg config.Config, accounts *account.Set, a *account.Account, log *slog.Logger, kind passKind) reactivate.Result {
 	if a.Name != "" {
 		log = log.With("account", a.Name)
 	}
 	report := func(res reactivate.Result) reactivate.Result {
-		res.Account = a.Label()
+		res.Account = accounts.Label(a)
 		if kind == dryPass {
 			return res
 		}
@@ -221,30 +221,35 @@ func learnNickname(ctx context.Context, client *wallapop.Client, store *session.
 }
 
 // push replaces the whole group, so it carries every account's last pass.
-func push(ctx context.Context, cfg config.Config, accounts []*account.Account) error {
+func push(ctx context.Context, cfg config.Config, accounts *account.Set) error {
 	var gauges []metrics.Gauge
-	labels := seriesNames(accounts)
-	for n, a := range accounts {
-		label := labels[n]
-		if res, ok := reactivate.LoadResult(a.Dir); ok {
-			gauges = append(gauges, gaugesOf(a, label, res)...)
+	for _, s := range seriesOf(accounts) {
+		if res, ok := reactivate.LoadResult(s.account.Dir); ok {
+			gauges = append(gauges, gaugesOf(s.account, s.name, res)...)
 		}
 	}
 	return metrics.New(cfg.Pushgateway, "wallapop-catalogue").Push(ctx, gauges)
 }
 
-// seriesNames falls back to the name in the settings: profile names can repeat, and the gateway
+// series is the name of an account in the metrics.
+type series struct {
+	account *account.Account
+	name    string
+}
+
+// seriesOf falls back to the name in the settings: profile names can repeat, and the gateway
 // refuses a push with the same series twice.
-func seriesNames(accounts []*account.Account) []string {
-	var names []string
-	for _, a := range accounts {
-		name := a.Label()
-		if slices.Contains(names, name) {
-			name = a.Name
+func seriesOf(accounts *account.Set) []series {
+	var all []series
+	taken := map[string]bool{}
+	for _, a := range accounts.List() {
+		name := accounts.Label(a)
+		if taken[name] {
+			name = cmp.Or(a.Name, "unnamed")
 		}
-		names = append(names, name)
+		all, taken[name] = append(all, series{a, name}), true
 	}
-	return names
+	return all
 }
 
 // Status: 0 fine, 1 a retry may fix it, 2 needs a human.
@@ -273,7 +278,20 @@ func gaugesOf(a *account.Account, label string, res reactivate.Result) []metrics
 	}
 }
 
-func cmdSession(cfg config.Config, accounts []*account.Account, args []string) error {
+// renewTrial renews a session just given, and learns whose it is.
+func renewTrial(cfg config.Config, log *slog.Logger) func(context.Context, *session.Store) error {
+	return func(ctx context.Context, store *session.Store) error {
+		client := newClient(cfg, store)
+		if err := client.RenewSession(ctx); err != nil {
+			return err
+		}
+		client.DeviceID = store.Current().Device()
+		learnNickname(ctx, client, store, log)
+		return nil
+	}
+}
+
+func cmdSession(cfg config.Config, accounts *account.Set, args []string) error {
 	if len(args) == 0 {
 		return errors.New("session needs a subcommand: import, show or refresh")
 	}
@@ -288,7 +306,7 @@ func cmdSession(cfg config.Config, accounts []*account.Account, args []string) e
 			return err
 		}
 
-		a, err := account.Pick(accounts, *name)
+		a, err := accounts.Pick(*name)
 		if err != nil {
 			return err
 		}
@@ -305,31 +323,22 @@ func cmdSession(cfg config.Config, accounts []*account.Account, args []string) e
 		if err != nil {
 			return err
 		}
-		renew := func(ctx context.Context, store *session.Store) error {
-			client := newClient(cfg, store)
-			if err := client.RenewSession(ctx); err != nil {
-				return err
-			}
-			client.DeviceID = store.Current().Device()
-			learnNickname(ctx, client, store, slog.Default())
-			return nil
-		}
-		if err := account.Import(context.Background(), accounts, a, sess, *replace, renew); err != nil {
+		if err := accounts.Import(context.Background(), a, sess, *replace, renewTrial(cfg, slog.Default())); err != nil {
 			return err
 		}
 		fmt.Printf("renewed once and stored in %s\n", a.Store.Path())
-		printSession(a)
+		printSession(accounts, a)
 		return nil
 
 	case "show":
 		var failed error
-		for _, a := range accounts {
+		for _, a := range accounts.List() {
 			if _, err := a.Store.Load(); err != nil {
 				fmt.Printf("%s: %v\n", a.Name, err)
 				failed = err
 				continue
 			}
-			printSession(a)
+			printSession(accounts, a)
 		}
 		return failed
 
@@ -339,7 +348,7 @@ func cmdSession(cfg config.Config, accounts []*account.Account, args []string) e
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
-		a, err := account.Pick(accounts, *name)
+		a, err := accounts.Pick(*name)
 		if err != nil {
 			return err
 		}
@@ -350,7 +359,7 @@ func cmdSession(cfg config.Config, accounts []*account.Account, args []string) e
 			return err
 		}
 		fmt.Println("renewed")
-		printSession(a)
+		printSession(accounts, a)
 		return nil
 
 	default:
@@ -358,10 +367,10 @@ func cmdSession(cfg config.Config, accounts []*account.Account, args []string) e
 	}
 }
 
-func printSession(a *account.Account) {
+func printSession(accounts *account.Set, a *account.Account) {
 	sess := a.Store.Current()
-	if a.Name != "" {
-		fmt.Printf("account:   %s (%s)\n", a.Name, a.Label())
+	if label := accounts.Label(a); label != "" {
+		fmt.Printf("account:   %s (%s)\n", a.Name, label)
 	}
 	fmt.Printf("cookie:    %s\n", sess.CookieName)
 	if claims, ok := sess.Claims(); ok {

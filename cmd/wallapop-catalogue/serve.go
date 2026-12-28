@@ -21,7 +21,7 @@ import (
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 )
 
-func cmdServe(cfg config.Config, accounts []*account.Account, log *slog.Logger, args []string) error {
+func cmdServe(cfg config.Config, accounts *account.Set, log *slog.Logger, args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	fs.IntVar(&cfg.Port, "port", cfg.Port, "port for /healthz")
 	fs.DurationVar(&cfg.Interval, "interval", cfg.Interval, "time between reactivation passes")
@@ -34,19 +34,23 @@ func cmdServe(cfg config.Config, accounts []*account.Account, log *slog.Logger, 
 }
 
 // serve runs until the context ends, and then lets what is half done finish.
-func serve(ctx context.Context, cfg config.Config, accounts []*account.Account, log *slog.Logger) error {
+func serve(ctx context.Context, cfg config.Config, accounts *account.Set, log *slog.Logger) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 
-	passes := newPassLoops(cfg, accounts, log)
+	if err := accounts.Tidy(); err != nil {
+		log.Error("could not end a change of accounts left halfway", "err", err)
+	}
+	listener := &commands.Listener{Bot: telegram.New(cfg.TelegramToken, cfg.TelegramChat), Log: log}
+	listener.Bot.APIURL = cfg.TelegramURL
+	passes := newPassLoops(cfg, accounts, &listener.Lanes, log)
 	health := &server.Health{
 		Version:    buildVersion,
 		Accounts:   accounts,
 		WarnBefore: cfg.WarnBefore,
 		NextRun:    passes.nextRun,
 	}
-	listener := &commands.Listener{Bot: telegram.New(cfg.TelegramToken, cfg.TelegramChat), Log: log}
-	listener.Bot.APIURL = cfg.TelegramURL
+	start := func(a *account.Account) { passes.start(ctx, a) }
 	var b *botState
 	var inboxes *watchers
 	if listener.Bot.Enabled() {
@@ -60,8 +64,13 @@ func serve(ctx context.Context, cfg config.Config, accounts []*account.Account, 
 		if cfg.Inbox {
 			inboxes = newWatchers(cfg, b)
 			b.wake = inboxes.wake
+			start = func(a *account.Account) {
+				passes.start(ctx, a)
+				inboxes.start(ctx, a)
+			}
 			health.Inbox = inboxes.status
 		}
+		b.start = start
 	} else {
 		health.BotMissing = true
 		log.Error("no Telegram token or chat, so there is no bot and nobody is told anything")
@@ -81,13 +90,17 @@ func serve(ctx context.Context, cfg config.Config, accounts []*account.Account, 
 	}()
 
 	var wg sync.WaitGroup
-	passes.run(ctx, &wg)
 	if b != nil {
 		// Before listening, so a reply of now is not taken for one cut short.
 		b.settleUnfinished()
+	}
+	for _, a := range accounts.List() {
+		start(a)
+	}
+	if b != nil {
 		wg.Go(func() { b.keepTelling(ctx) })
 		if inboxes != nil {
-			inboxes.run(ctx, &wg, cfg, log)
+			wg.Go(func() { inboxes.push(ctx, log) })
 		}
 		wg.Go(func() { listener.Serve(ctx) })
 	}
@@ -112,34 +125,50 @@ func waitFor(finish func(), limit time.Duration) {
 	}
 }
 
+// passLoop is the daily pass of one account.
+type passLoop struct {
+	early chan struct{}
+	next  time.Time
+}
+
 // passLoops runs the daily pass of each account. Each waits on its own, so a dead session does not make
 // the others retry.
 type passLoops struct {
 	cfg      config.Config
-	accounts []*account.Account
+	accounts *account.Set
+	lanes    *commands.Lanes
 	log      *slog.Logger
-	early    []chan struct{}
 
-	mu   sync.Mutex
-	next map[string]time.Time
+	mu     sync.Mutex
+	byName map[string]*passLoop
 }
 
-func newPassLoops(cfg config.Config, accounts []*account.Account, log *slog.Logger) *passLoops {
-	p := &passLoops{cfg: cfg, accounts: accounts, log: log, next: map[string]time.Time{}}
-	for range accounts {
-		p.early = append(p.early, make(chan struct{}, 1))
+func newPassLoops(cfg config.Config, accounts *account.Set, lanes *commands.Lanes, log *slog.Logger) *passLoops {
+	return &passLoops{cfg: cfg, accounts: accounts, lanes: lanes, log: log, byName: map[string]*passLoop{}}
+}
+
+// start runs the passes of an account until the context ends or the account is removed.
+func (p *passLoops) start(ctx context.Context, a *account.Account) {
+	done, ok := a.Use()
+	if !ok {
+		return
 	}
-	return p
+	loop := &passLoop{early: make(chan struct{}, 1)}
+	p.mu.Lock()
+	p.byName[a.Name] = loop
+	p.mu.Unlock()
+	p.lanes.Do("passes "+a.Name, func() {
+		defer done()
+		ctx, cancel := a.Within(ctx)
+		defer cancel()
+		p.run(ctx, a, loop)
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		delete(p.byName, a.Name)
+	})
 }
 
-func (p *passLoops) run(ctx context.Context, wg *sync.WaitGroup) {
-	for n := range p.accounts {
-		wg.Go(func() { p.loop(ctx, n) })
-	}
-}
-
-func (p *passLoops) loop(ctx context.Context, n int) {
-	a := p.accounts[n]
+func (p *passLoops) run(ctx context.Context, a *account.Account, loop *passLoop) {
 	for {
 		res, ran := scheduledPass(ctx, p.cfg, p.accounts, a, p.log)
 		if !ran {
@@ -152,13 +181,13 @@ func (p *passLoops) loop(ctx context.Context, n int) {
 		}
 		at := time.Now().Add(wait)
 		p.mu.Lock()
-		p.next[a.Name] = at
+		loop.next = at
 		p.mu.Unlock()
 		p.log.Info("next pass", "account", a.Name, "at", at.Format(time.RFC3339), "after_failure", !res.OK())
 		select {
 		case <-ctx.Done():
 			return
-		case <-p.early[n]:
+		case <-loop.early:
 		case <-time.After(wait):
 		}
 	}
@@ -167,26 +196,34 @@ func (p *passLoops) loop(ctx context.Context, n int) {
 func (p *passLoops) nextRun(account string) time.Time {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.next[account]
+	if loop := p.byName[account]; loop != nil {
+		return loop.next
+	}
+	return time.Time{}
 }
 
 // soon brings an account's pass forward.
-func (p *passLoops) soon(n int) {
+func (p *passLoops) soon(a *account.Account) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	loop := p.byName[a.Name]
+	if loop == nil {
+		return
+	}
 	select {
-	case p.early[n] <- struct{}{}:
+	case loop.early <- struct{}{}:
 	default:
 	}
 }
 
 // Two passes at once would reactivate the same listing twice.
-var passing sync.Mutex
+var passing = newTurn()
 
-// scheduledPass answers false when the service stopped while waiting for another pass.
-func scheduledPass(ctx context.Context, cfg config.Config, accounts []*account.Account, a *account.Account, log *slog.Logger) (reactivate.Result, bool) {
-	passing.Lock()
-	defer passing.Unlock()
-	if ctx.Err() != nil {
+// scheduledPass answers false when the service stopped, or the account was removed, while waiting for another pass.
+func scheduledPass(ctx context.Context, cfg config.Config, accounts *account.Set, a *account.Account, log *slog.Logger) (reactivate.Result, bool) {
+	if passing.Lock(ctx) != nil {
 		return reactivate.Result{}, false
 	}
+	defer passing.Unlock()
 	return onePass(ctx, cfg, accounts, a, log, daily), true
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/commands"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/config"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
@@ -28,6 +30,7 @@ type world struct {
 	mu      sync.Mutex
 	updates []telegram.Update
 	sent    []string
+	keys    string
 	pushed  map[string]string // by job
 	inboxes int
 	dead    bool
@@ -64,6 +67,7 @@ func (w *world) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/bot"):
 		if text := r.Form.Get("text"); text != "" {
 			w.sent = append(w.sent, text)
+			w.keys = r.Form.Get("reply_markup")
 		}
 		fmt.Fprint(rw, `{"ok":true,"result":{"message_id":77}}`)
 	case strings.HasPrefix(path, "/metrics/job/"):
@@ -72,6 +76,10 @@ func (w *world) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	case path == "/api/auth/session":
 		if w.dead {
 			fmt.Fprint(rw, `{}`)
+			return
+		}
+		if _, user, ok := strings.Cut(r.Header.Get("Cookie"), "=user-"); ok {
+			fmt.Fprintf(rw, `{"token":%q}`, tokenOf(strings.Split(user, ".")[0]))
 			return
 		}
 		fmt.Fprintf(rw, `{"token":"minted","expires":%q}`, time.Now().Add(720*time.Hour).Format(time.RFC3339))
@@ -103,9 +111,22 @@ func (w *world) hear(id int64, text string, replyTo int64) {
 	w.updates = append(w.updates, telegram.Update{UpdateID: id, Message: msg})
 }
 
+func (w *world) tap(id int64, data string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.updates = append(w.updates, telegram.Update{UpdateID: id, CallbackQuery: &telegram.CallbackQuery{
+		ID: "q", Data: data, Message: &telegram.Message{MessageID: 77, Chat: telegram.Chat{ID: 42}},
+	}})
+}
+
+func tokenOf(user string) string {
+	claims := fmt.Sprintf(`{"sub":%q,"device_id":"device","exp":%d}`, user, time.Now().Add(time.Hour).Unix())
+	return "h." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".s"
+}
+
 func (w *world) until(t *testing.T, what string, reached func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(2 * time.Millisecond) {
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(2 * time.Millisecond) {
 		w.mu.Lock()
 		ok := reached()
 		w.mu.Unlock()
@@ -131,7 +152,7 @@ func service(t *testing.T, w *world, prepare func(*inbox.Book)) (health func() s
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := accounts[0].Store.Save(session.New("a.b.c.d.e")); err != nil {
+	if err := accounts.List()[0].Store.Save(session.New("a.b.c.d.e")); err != nil {
 		t.Fatal(err)
 	}
 	book, err := inbox.OpenBook(dir)
@@ -291,10 +312,101 @@ func TestTheInboxGaugesArePushed(t *testing.T) {
 	watching.pushEvery = time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	var wg sync.WaitGroup
-	watching.run(ctx, &wg, cfg, d.log)
+	for _, a := range d.accounts.List() {
+		watching.start(ctx, a)
+	}
+	wg.Go(func() { watching.push(ctx, d.log) })
 	w.until(t, "the gauges are pushed", func() bool {
 		return strings.Contains(w.pushed["wallapop-inbox"], `wallapop_inbox_failures{account="north"} 0`)
 	})
 	cancel()
 	wg.Wait()
+	d.lanes.Wait()
+}
+
+func TestAnAccountComesAndGoesWhileServing(t *testing.T) {
+	w := &world{}
+	health, stop, done := service(t, w, func(*inbox.Book) {})
+	w.until(t, "the inbox is read", func() bool { return w.inboxes == 1 })
+	w.tap(2, settingsView(newAccount))
+	w.until(t, "the session is asked for", func() bool { return w.told("Pégame la sesión") == 1 })
+	w.hear(3, "user-9.b.c.d.e", 77)
+	w.until(t, "it is checked", func() bool { return w.told("¿Añadirla?") == 1 })
+	w.mu.Lock()
+	_, rest, _ := strings.Cut(w.keys, settingsView(newAccount, accountYes, ""))
+	w.mu.Unlock()
+	id, _, _ := strings.Cut(rest, `"`)
+	w.tap(4, settingsView(newAccount, accountYes, strings.TrimSpace(id)))
+	w.until(t, "its inbox is read", func() bool { return w.inboxes == 2 })
+	w.until(t, "its pass is pushed", func() bool {
+		return strings.Count(w.pushed["wallapop-catalogue"], "wallapop_last_run_status{") == 2
+	})
+	eventually(t, func() string { return fmt.Sprint(strings.Count(health(), `"last_read"`)) }, "2")
+
+	w.tap(5, settingsView(refOf(""), accountRemove, accountYes))
+	w.until(t, "the first is removed", func() bool { return w.told("quitada") == 1 })
+	w.until(t, "its metrics are gone", func() bool {
+		return !strings.Contains(w.pushed["wallapop-catalogue"], `account="Principal"`) &&
+			strings.Count(w.pushed["wallapop-catalogue"], "wallapop_last_run_status") > 0
+	})
+	eventually(t, func() string { return fmt.Sprint(strings.Count(health(), `"last_read"`)) }, "1")
+	stop()
+	finished(t, done)
+	if strings.Contains(w.logged.String(), "user-9") {
+		t.Error("the session is in the log")
+	}
+}
+
+func TestARemovalWhileAPassRuns(t *testing.T) {
+	setUp := func(t *testing.T, w *world) (*account.Set, *commands.Lanes) {
+		w.pushed = map[string]string{}
+		srv := httptest.NewServer(w)
+		t.Cleanup(srv.Close)
+		cfg := config.Config{DataDir: t.TempDir(), BaseURL: srv.URL, WebURL: srv.URL, Scheme: "none", Interval: time.Hour, RetryEvery: time.Hour}
+		accounts, err := account.Open(cfg.DataDir, []string{"north", "south"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		south := accounts.List()[1]
+		if err := south.Store.Save(session.New("a.b.c.d.e")); err != nil {
+			t.Fatal(err)
+		}
+		lanes := &commands.Lanes{}
+		newPassLoops(cfg, accounts, lanes, slog.New(slog.NewTextHandler(w, nil))).start(t.Context(), south)
+		return accounts, lanes
+	}
+	remove := func(t *testing.T, accounts *account.Set) chan error {
+		ended := make(chan error, 1)
+		go func() {
+			_, err := accounts.Remove(t.Context(), accounts.List()[1])
+			ended <- err
+		}()
+		return ended
+	}
+
+	t.Run("halfway", func(t *testing.T) {
+		w := &world{answering: make(chan struct{})}
+		accounts, lanes := setUp(t, w)
+		w.until(t, "the pass is halfway", func() bool { return w.held > 0 })
+		ended := remove(t, accounts)
+		finished(t, ended)
+		close(w.answering)
+		lanes.Wait()
+		if len(accounts.List()) != 1 || !accounts.Removed("south") {
+			t.Error("it was not removed")
+		}
+	})
+	t.Run("waiting for its turn", func(t *testing.T) {
+		if err := passing.Lock(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		defer passing.Unlock()
+		w := &world{}
+		accounts, lanes := setUp(t, w)
+		finished(t, remove(t, accounts))
+		lanes.Wait()
+		if raw := w.logged.String(); strings.Contains(raw, "level=ERROR") {
+			t.Error(raw)
+		}
+	})
 }

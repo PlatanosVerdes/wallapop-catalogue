@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
@@ -31,39 +32,41 @@ func (b *botState) isDeleting(id string) bool {
 	return false
 }
 
-func (b *botState) setDeleting(n int, r running) {
+func (b *botState) setDeleting(a *account.Account, r running) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.deleting[n] = r
+	b.deleting[a] = r
 }
 
 // startDeletion writes the confirmed list down before touching anything, so a stop halfway can still
 // be explained.
-func (b *botState) startDeletion(ctx context.Context, n int, message int64, sel selection) error {
-	d := inbox.Deletion{ID: sel.id, Account: b.accounts[n].Name, Message: message}
+func (b *botState) startDeletion(ctx context.Context, a *account.Account, message int64, sel selection) error {
+	d := inbox.Deletion{ID: sel.id, Account: a.Name, Message: message}
 	for _, item := range sel.items {
 		d.Items = append(d.Items, inbox.Deleted{ID: item.ID, Title: telegram.Cut(item.Title, titleLimit), Price: item.Price})
 	}
-	b.setDeleting(n, running{id: d.ID, now: true})
+	b.setDeleting(a, running{id: d.ID, now: true})
 	if err := b.book.AddDeletion(d); err != nil {
-		b.setDeleting(n, running{})
+		b.setDeleting(a, running{})
 		b.log.Error("could not save what to delete", "err", err)
 		return errors.New("no lo puedo guardar, no he borrado nada")
 	}
 	chat := b.bot.To(b.cfg.TelegramChat)
 	shown := chat.EditText(ctx, message, "🗑 Borrando "+count(len(sel.items), "anuncio", "anuncios")+"…", nil)
-	b.lanes.Do(laneDelete, func() {
+	b.work(laneDelete, a, func() {
 		if shown == nil {
-			b.deleteAll(ctx, n, d, sel.items)
+			ctx, cancel := a.Within(ctx)
+			defer cancel()
+			b.deleteAll(ctx, a, d, sel.items)
 		}
 		b.finishDeletion(ctx, d.ID)
-		b.setDeleting(n, running{id: d.ID})
+		b.setDeleting(a, running{id: d.ID})
 	})
 	return shown
 }
 
 // deleteAll deletes the confirmed listings one by one, leaving out any that changed since.
-func (b *botState) deleteAll(ctx context.Context, n int, d inbox.Deletion, confirmed []wallapop.Item) {
+func (b *botState) deleteAll(ctx context.Context, a *account.Account, d inbox.Deletion, confirmed []wallapop.Item) {
 	save := func() error {
 		err := b.book.SaveDeletion(d)
 		if err != nil {
@@ -81,12 +84,12 @@ func (b *botState) deleteAll(ctx context.Context, n int, d inbox.Deletion, confi
 		_ = save()
 	}
 
-	now, err := b.load(ctx, n)
+	now, err := b.load(ctx, a)
 	if err != nil {
 		leave(plainReason(err, titleLimit))
 		return
 	}
-	shop, err := b.shop(ctx, n)
+	shop, err := b.shop(ctx, a)
 	if err != nil {
 		leave(plainReason(err, titleLimit))
 		return
@@ -127,14 +130,14 @@ func (b *botState) deleteAll(ctx context.Context, n int, d inbox.Deletion, confi
 			b.log.Info("listing deleted", "id", item.ID)
 			entry.State = inbox.Gone
 			_ = save()
-			if err := b.accounts[n].LetGo.Set(item.ID, false); err != nil {
+			if err := a.LetGo.Set(item.ID, false); err != nil {
 				b.log.Error("could not forget a deleted listing", "err", err)
 			}
 			continue
 		}
 		b.log.Error("could not delete a listing", "id", item.ID, "err", err)
 		entry.Why = plainReason(err, titleLimit)
-		if !errors.Is(err, wallapop.ErrUnauthorized) && b.itemActions(ctx, n, item.ID).Refused(wallapop.ActionDelete) {
+		if !errors.Is(err, wallapop.ErrUnauthorized) && b.itemActions(ctx, a, item.ID).Refused(wallapop.ActionDelete) {
 			entry.State, entry.Why = inbox.Kept, "Wallapop no deja borrarlo"
 			continue
 		}
@@ -153,12 +156,12 @@ func (b *botState) finishDeletion(ctx context.Context, id string) {
 		return
 	}
 	ctx = context.WithoutCancel(ctx)
-	name, keys := d.Account, keyboard(menuRow())
-	if n, ok := b.accountNamed(d.Account); ok {
-		name = b.label(n)
-		keys = keyboard([]telegram.Button{nav("📦 Anuncios", fmt.Sprint(viewAccount, n)), nav("‹ Menú", viewHome)})
-		b.checkTried(ctx, n, &d)
-		b.forgetItems(n)
+	name, keys := "", keyboard(menuRow())
+	if a, ok := b.accountNamed(d.Account); ok {
+		name = b.label(a)
+		keys = keyboard([]telegram.Button{nav("📦 Anuncios", fmt.Sprint(viewAccount, refOf(a.Name))), nav("‹ Menú", viewHome)})
+		b.checkTried(ctx, a, &d)
+		b.forgetItems(a)
 	}
 	if _, err := b.place(ctx, d.Message, 0, panel{text: deletionReport(name, d), keys: keys}); err != nil {
 		b.log.Error("could not tell how a deletion went, it will be tried again", "err", err)
@@ -170,13 +173,13 @@ func (b *botState) finishDeletion(ctx context.Context, id string) {
 }
 
 // checkTried looks for the listings whose call did not end well: it may have worked all the same.
-func (b *botState) checkTried(ctx context.Context, n int, d *inbox.Deletion) {
+func (b *botState) checkTried(ctx context.Context, a *account.Account, d *inbox.Deletion) {
 	if !slices.ContainsFunc(d.Items, func(i inbox.Deleted) bool { return i.State == inbox.Trying }) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
-	items, err := b.load(ctx, n)
+	items, err := b.load(ctx, a)
 	if err != nil {
 		b.log.Error("could not check what was deleted", "err", err)
 		return

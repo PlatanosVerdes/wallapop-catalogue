@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/commands"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/settings"
@@ -40,10 +41,10 @@ func offerURL(link string) string {
 	return u.String()
 }
 
-func (b *botState) readOffer(ctx context.Context, n int, chat wallapop.Conversation, id string) (wallapop.Offer, error) {
+func (b *botState) readOffer(ctx context.Context, a *account.Account, chat wallapop.Conversation, id string) (wallapop.Offer, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callLimit)
 	defer cancel()
-	shop, err := b.shop(ctx, n)
+	shop, err := b.shop(ctx, a)
 	if err != nil {
 		return wallapop.Offer{}, err
 	}
@@ -70,14 +71,13 @@ func dealOf(known inbox.Deal, offer wallapop.Offer) inbox.Deal {
 
 // tellOffer keeps one card per offer. It rings when the other person does something not rung yet, unless the
 // notice is quiet.
-func (b *botState) tellOffer(ctx context.Context, n int, notice inbox.Notice) (rang bool, err error) {
-	b.deals[n].Lock()
-	defer b.deals[n].Unlock()
+func (b *botState) tellOffer(ctx context.Context, a *account.Account, notice inbox.Notice) (rang bool, err error) {
+	defer b.lockDeals(a)()
 	first := notice.Messages[0]
 	quiet := notice.Quiet || first.Mine
 	id := inbox.OfferID(first)
 	said := cmp.Or(telegram.Cut(first.Text, bodyLimit), onlyInApp)
-	link := inbox.Link{Account: b.accounts[n].Name, Chat: notice.Chat, URL: offerURL(first.OfferURL)}
+	link := inbox.Link{Account: a.Name, Chat: notice.Chat, URL: offerURL(first.OfferURL)}
 	if !notice.Chat.Mine {
 		if quiet {
 			return false, nil
@@ -93,7 +93,7 @@ func (b *botState) tellOffer(ctx context.Context, n int, notice inbox.Notice) (r
 	link.Message = card.Message
 	before := card.Deal
 	before.Said, before.Accepted = said, before.Accepted || wallapop.SaysAccepted(first.Text)
-	offer, err := b.readOffer(ctx, n, notice.Chat, id)
+	offer, err := b.readOffer(ctx, a, notice.Chat, id)
 	if err != nil {
 		b.log.Error("could not read an offer, so it cannot be answered from the bot yet", "err", err)
 		link.Deal = before
@@ -117,7 +117,7 @@ func (b *botState) tellOffer(ctx context.Context, n int, notice inbox.Notice) (r
 		link.Deal = card.Deal
 	}
 	// Once they are on again, the price just read may be newer than the notice and still to ring.
-	if first.Mine || (quiet && !b.offersOn(n)) {
+	if first.Mine || (quiet && !b.offersOn(a)) {
 		link.Deal.Rung = link.Deal.Ring()
 	}
 	if first.Mine && link.Deal.State == inbox.DealOpen && offer.Awaiting() {
@@ -129,8 +129,8 @@ func (b *botState) tellOffer(ctx context.Context, n int, notice inbox.Notice) (r
 	return false, nil
 }
 
-func (b *botState) offersOn(n int) bool {
-	chosen, _ := b.accounts[n].Settings.Load()
+func (b *botState) offersOn(a *account.Account) bool {
+	chosen, _ := a.Settings.Load()
 	return chosen.On(settings.Offers)
 }
 
@@ -147,12 +147,12 @@ func outcomeOf(deal inbox.Deal) string {
 	return deal.Outcome
 }
 
-func (b *botState) dealText(n int, link inbox.Link) string {
-	offer, about := link.Deal.Offer, b.about(n, link.Chat)
+func (b *botState) dealText(a *account.Account, link inbox.Link) string {
+	offer, about := link.Deal.Offer, b.about(a, link.Chat)
 	text := "💶 <b>" + telegram.Escape(euros(offer.Price)) + "</b>"
 	if offer.Asking.Amount > 0 {
 		text += " de " + telegram.Escape(euros(offer.Asking))
-		about = b.which(n, link.Chat)
+		about = b.which(a, link.Chat)
 	}
 	text += "\n" + about + severalText(offer.Items, false)
 	return text + dealState(link.Deal)
@@ -191,8 +191,8 @@ func dealState(deal inbox.Deal) string {
 }
 
 // unreadOfferText is an offer known only by what the chat says, as are those of older versions.
-func (b *botState) unreadOfferText(n int, link inbox.Link) string {
-	return "💶 <b>Oferta</b>\n" + b.about(n, link.Chat) + "\n\n" +
+func (b *botState) unreadOfferText(a *account.Account, link inbox.Link) string {
+	return "💶 <b>Oferta</b>\n" + b.about(a, link.Chat) + "\n\n" +
 		telegram.Escape(cmp.Or(link.Deal.Said, link.Notice)) + "\n<i>Mírala en Wallapop</i>" + dealState(link.Deal)
 }
 
@@ -234,28 +234,27 @@ func canPress(offer wallapop.Offer, verb string) bool {
 	return false
 }
 
-func laneOffers(n int) string { return fmt.Sprint("offers ", n) }
+func laneOffers(a *account.Account) string { return "offers " + a.Name }
 
 // recheckOffers brings up to date the offers of a conversation with something new in it, except the one
 // just told.
-func (b *botState) recheckOffers(ctx context.Context, n int, chat, told string) {
+func (b *botState) recheckOffers(ctx context.Context, a *account.Account, chat, told string) {
 	for _, link := range b.book.Cards() {
 		offer := link.Deal.Offer
-		if offer.ID == "" || offer.ID == told || offer.Closed() || link.Account != b.accounts[n].Name || link.Chat.ID != chat || ctx.Err() != nil {
+		if offer.ID == "" || offer.ID == told || offer.Closed() || link.Account != a.Name || link.Chat.ID != chat || ctx.Err() != nil {
 			continue
 		}
-		b.recheckOffer(ctx, n, link.Message)
+		b.recheckOffer(ctx, a, link.Message)
 	}
 }
 
-func (b *botState) recheckOffer(ctx context.Context, n int, message int64) {
-	b.deals[n].Lock()
-	defer b.deals[n].Unlock()
+func (b *botState) recheckOffer(ctx context.Context, a *account.Account, message int64) {
+	defer b.lockDeals(a)()
 	link, ok := b.book.Card(message)
 	if !ok || link.Deal.Offer.ID == "" {
 		return
 	}
-	offer, err := b.readOffer(ctx, n, link.Chat, link.Deal.Offer.ID)
+	offer, err := b.readOffer(ctx, a, link.Chat, link.Deal.Offer.ID)
 	if err != nil {
 		b.log.Error("could not check an older offer", "err", err)
 		b.countTry(link.Message)
@@ -279,23 +278,22 @@ func (b *botState) countTry(message int64) {
 const unreadTries = 10
 
 // tellDeals tries again what did not get to be read or shown.
-func (b *botState) tellDeals(ctx context.Context, n int) {
+func (b *botState) tellDeals(ctx context.Context, a *account.Account) {
 	for _, link := range b.book.Cards() {
-		if link.Deal.Offer.ID == "" || link.Account != b.accounts[n].Name || ctx.Err() != nil {
+		if link.Deal.Offer.ID == "" || link.Account != a.Name || ctx.Err() != nil {
 			continue
 		}
 		if !link.Deal.Read() && link.Deal.Tries < unreadTries {
-			b.recheckOffer(ctx, n, link.Message)
+			b.recheckOffer(ctx, a, link.Message)
 		}
 		if link.Deal.Untold {
-			b.showUntold(ctx, n, link.Message)
+			b.showUntold(ctx, a, link.Message)
 		}
 	}
 }
 
-func (b *botState) showUntold(ctx context.Context, n int, message int64) {
-	b.deals[n].Lock()
-	defer b.deals[n].Unlock()
+func (b *botState) showUntold(ctx context.Context, a *account.Account, message int64) {
+	defer b.lockDeals(a)()
 	link, ok := b.book.Card(message)
 	if !ok || !link.Deal.Untold {
 		return
@@ -304,7 +302,7 @@ func (b *botState) showUntold(ctx context.Context, n int, message int64) {
 	switch {
 	case link.Deal.Outcome != "":
 		how = loudly
-	case !b.offersOn(n):
+	case !b.offersOn(a):
 		// Firmly may have to send it anew, which rings.
 		how = softly
 	}
@@ -397,14 +395,13 @@ const (
 )
 
 // onDeal reads the offer again before each step: the button may be days old.
-func (b *botState) onDeal(ctx context.Context, n int, message int64, verb, which string) (string, error) {
+func (b *botState) onDeal(ctx context.Context, a *account.Account, message int64, verb, which string) (string, error) {
 	switch verb {
 	case pressAccept, pressAcceptYes, pressDecline, pressDeclineYes, pressCounter, pressCounterYes:
 	default:
 		return "", nil
 	}
-	b.deals[n].Lock()
-	defer b.deals[n].Unlock()
+	defer b.lockDeals(a)()
 	link, ok := b.book.Card(message)
 	deal := link.Deal
 	switch {
@@ -431,7 +428,7 @@ func (b *botState) onDeal(ctx context.Context, n int, message int64, verb, which
 		}
 	}
 	deal.Question = ""
-	now, err := b.readOffer(ctx, n, link.Chat, deal.Offer.ID)
+	now, err := b.readOffer(ctx, a, link.Chat, deal.Offer.ID)
 	switch {
 	case errors.Is(err, wallapop.ErrNotFound):
 		gone := wallapop.Offer{ID: deal.Offer.ID, Price: deal.Offer.Price, Asking: deal.Offer.Asking, Items: deal.Offer.Items}
@@ -460,21 +457,21 @@ func (b *botState) onDeal(ctx context.Context, n int, message int64, verb, which
 		if now.Asking.Amount == 0 {
 			return askingUnknown, nil
 		}
-		return "", b.askCounter(ctx, n, link)
+		return "", b.askCounter(ctx, a, link)
 	case pressAccept, pressDecline:
-		return "", b.askDeal(ctx, link, func(link inbox.Link) panel { return b.confirmDeal(n, link, verb) })
+		return "", b.askDeal(ctx, link, func(link inbox.Link) panel { return b.confirmDeal(a, link, verb) })
 	}
 	// Without a price it is 0, which is never more than the offer.
 	cents, _ := strconv.ParseInt(proposed, 10, 64)
 	amount := wallapop.Price{Amount: float64(cents) / 100, Currency: now.Price.Currency}
 	if problem := counterProblem(now, amount); verb == pressCounterYes && problem != "" {
 		b.saveDeal(ctx, link.Message, link.Deal, firmly)
-		return "", b.coverCard(ctx, link.Message, b.counterAgain(n, link.Chat, problem))
+		return "", b.coverCard(ctx, link.Message, b.counterAgain(a, link.Chat, problem))
 	}
-	return b.answerOffer(ctx, n, link, verb, amount), nil
+	return b.answerOffer(ctx, a, link, verb, amount), nil
 }
 
-func (b *botState) confirmDeal(n int, link inbox.Link, verb string) panel {
+func (b *botState) confirmDeal(a *account.Account, link inbox.Link, verb string) panel {
 	offer := link.Deal.Offer
 	question := "¿Rechazar <b>" + telegram.Escape(euros(offer.Price)) + "</b>?"
 	yes := telegram.Button{Text: "❌ Sí, rechazar", Data: pressDeclineYes + " " + link.Deal.Question, Style: "danger"}
@@ -482,12 +479,12 @@ func (b *botState) confirmDeal(n int, link inbox.Link, verb string) panel {
 		question = "¿Aceptar <b>" + telegram.Escape(euros(offer.Price)) + "</b>? Tendrá 24 h para comprar"
 		yes = telegram.Button{Text: "✅ Sí, aceptar", Data: pressAcceptYes + " " + link.Deal.Question, Style: "success"}
 	}
-	return panel{text: question + "\n" + b.which(n, link.Chat) + severalText(offer.Items, false), keys: keyboard([]telegram.Button{yes, nav("‹ Volver", pressCard)})}
+	return panel{text: question + "\n" + b.which(a, link.Chat) + severalText(offer.Items, false), keys: keyboard([]telegram.Button{yes, nav("‹ Volver", pressCard)})}
 }
 
-func (b *botState) askCounter(ctx context.Context, n int, link inbox.Link) error {
+func (b *botState) askCounter(ctx context.Context, a *account.Account, link inbox.Link) error {
 	offer := link.Deal.Offer
-	text := "¿Cuánto propones? Entre " + telegram.Escape(euros(offer.Price)) + " y " + telegram.Escape(euros(offer.Asking)) + "\n" + b.which(n, link.Chat)
+	text := "¿Cuánto propones? Entre " + telegram.Escape(euros(offer.Price)) + " y " + telegram.Escape(euros(offer.Asking)) + "\n" + b.which(a, link.Chat)
 	return b.openPrompt(ctx, text, inbox.Link{Account: link.Account, Chat: link.Chat, Card: link.Message, Counter: offer.ID})
 }
 
@@ -506,17 +503,16 @@ func counterProblem(offer wallapop.Offer, amount wallapop.Price) string {
 	return ""
 }
 
-func (b *botState) counterAgain(n int, chat wallapop.Conversation, problem string) panel {
+func (b *botState) counterAgain(a *account.Account, chat wallapop.Conversation, problem string) panel {
 	return panel{
-		text: "⚠️ " + problem + ". No he enviado nada.\n" + b.which(n, chat),
+		text: "⚠️ " + problem + ". No he enviado nada.\n" + b.which(a, chat),
 		keys: keyboard([]telegram.Button{nav("💬 Otra cantidad", pressCounter), nav("‹ Volver", pressCard)}),
 	}
 }
 
 // onCounter takes the price written for a counter-offer, and asks before sending it.
-func (b *botState) onCounter(ctx context.Context, n int, req commands.Request, prompt inbox.Link) {
-	b.deals[n].Lock()
-	defer b.deals[n].Unlock()
+func (b *botState) onCounter(ctx context.Context, a *account.Account, req commands.Request, prompt inbox.Link) {
+	defer b.lockDeals(a)()
 	b.closeAnswered(ctx, inbox.Reply{To: req.ReplyTo})
 	link, ok := b.book.Card(prompt.Message)
 	if !ok || link.Deal.Offer.ID != prompt.Counter {
@@ -532,11 +528,11 @@ func (b *botState) onCounter(ctx context.Context, n int, req commands.Request, p
 		p.text = "⚠️ " + offerSettled + ". No he enviado nada.\n\n" + p.text
 		err = show(p)
 	case err != nil:
-		err = show(b.counterAgain(n, link.Chat, "«"+telegram.Escape(telegram.Cut(req.Args, nameLimit))+"» no es un precio"))
+		err = show(b.counterAgain(a, link.Chat, "«"+telegram.Escape(telegram.Cut(req.Args, nameLimit))+"» no es un precio"))
 	case problem != "":
-		err = show(b.counterAgain(n, link.Chat, problem))
+		err = show(b.counterAgain(a, link.Chat, problem))
 	default:
-		err = b.askDeal(ctx, link, func(link inbox.Link) panel { return b.confirmCounter(n, link, amount) })
+		err = b.askDeal(ctx, link, func(link inbox.Link) panel { return b.confirmCounter(a, link, amount) })
 	}
 	if err != nil {
 		b.log.Error("could not show a counter-offer", "err", err)
@@ -545,9 +541,9 @@ func (b *botState) onCounter(ctx context.Context, n int, req commands.Request, p
 	_ = b.bot.To(req.ChatID()).Delete(ctx, req.MessageID)
 }
 
-func (b *botState) confirmCounter(n int, link inbox.Link, amount wallapop.Price) panel {
+func (b *botState) confirmCounter(a *account.Account, link inbox.Link, amount wallapop.Price) panel {
 	return panel{
-		text: "¿Proponer <b>" + telegram.Escape(euros(amount)) + "</b>?\n" + b.which(n, link.Chat) + severalText(link.Deal.Offer.Items, false),
+		text: "¿Proponer <b>" + telegram.Escape(euros(amount)) + "</b>?\n" + b.which(a, link.Chat) + severalText(link.Deal.Offer.Items, false),
 		keys: keyboard([]telegram.Button{
 			{Text: "✅ Sí, proponer", Data: fmt.Sprint(pressCounterYes, " ", link.Deal.Question, " ", amount.Cents()), Style: "success"},
 			nav("‹ Volver", pressCard),
@@ -557,12 +553,12 @@ func (b *botState) confirmCounter(n int, link inbox.Link, amount wallapop.Price)
 
 // answerOffer writes once and tells what Wallapop shows afterwards. The lock on the offers must be held,
 // and the question spent.
-func (b *botState) answerOffer(ctx context.Context, n int, link inbox.Link, verb string, amount wallapop.Price) string {
-	failed := b.writeAnswer(ctx, n, link, verb, amount)
+func (b *botState) answerOffer(ctx context.Context, a *account.Account, link inbox.Link, verb string, amount wallapop.Price) string {
+	failed := b.writeAnswer(ctx, a, link, verb, amount)
 	if failed != nil {
 		b.log.Error("could not answer an offer", "err", failed)
 	}
-	now, unread := b.readOffer(ctx, n, link.Chat, link.Deal.Offer.ID)
+	now, unread := b.readOffer(ctx, a, link.Chat, link.Deal.Offer.ID)
 	if unread != nil {
 		b.log.Error("could not check how an offer went", "err", unread)
 		now = link.Deal.Offer
@@ -572,11 +568,11 @@ func (b *botState) answerOffer(ctx context.Context, n int, link inbox.Link, verb
 	return toast
 }
 
-func (b *botState) writeAnswer(ctx context.Context, n int, link inbox.Link, verb string, amount wallapop.Price) error {
+func (b *botState) writeAnswer(ctx context.Context, a *account.Account, link inbox.Link, verb string, amount wallapop.Price) error {
 	// A stop does not cut it halfway.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callLimit)
 	defer cancel()
-	shop, err := b.shop(ctx, n)
+	shop, err := b.shop(ctx, a)
 	if err != nil {
 		return err
 	}
@@ -660,13 +656,13 @@ func answered(link inbox.Link, now wallapop.Offer, verb string, amount wallapop.
 }
 
 // findPurchase answers the paid request behind a chat's notice, or nil unless exactly one can be it.
-func (b *botState) findPurchase(ctx context.Context, n int, chat wallapop.Conversation) *wallapop.Purchase {
+func (b *botState) findPurchase(ctx context.Context, a *account.Account, chat wallapop.Conversation) *wallapop.Purchase {
 	if !chat.Mine {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callLimit)
 	defer cancel()
-	shop, err := b.shop(ctx, n)
+	shop, err := b.shop(ctx, a)
 	if err != nil {
 		b.log.Error("could not look for a purchase", "err", err)
 		return nil
@@ -690,8 +686,8 @@ func (b *botState) findPurchase(ctx context.Context, n int, chat wallapop.Conver
 	return found
 }
 
-func (b *botState) paidText(n int, chat wallapop.Conversation, p wallapop.Purchase) string {
-	text := "🛒 <b>Vendido, " + telegram.Escape(euros(p.Amount)) + "</b>\n" + b.which(n, chat) + severalText(p.Items, p.Bundle)
+func (b *botState) paidText(a *account.Account, chat wallapop.Conversation, p wallapop.Purchase) string {
+	text := "🛒 <b>Vendido, " + telegram.Escape(euros(p.Amount)) + "</b>\n" + b.which(a, chat) + severalText(p.Items, p.Bundle)
 	if p.ExpiresAt.After(time.Now()) {
 		// The card stays as it is, so "mañana" would soon be wrong.
 		return text + "\nElige el envío antes del " + p.ExpiresAt.Local().Format("02/01 15:04")

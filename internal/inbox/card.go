@@ -2,6 +2,7 @@ package inbox
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"time"
 )
@@ -83,15 +84,15 @@ func (b *Book) Gone(message int64) error {
 	})
 }
 
-// Conversations answers a message of each of the latest ones, newest first.
-func (b *Book) Conversations(most int) []Link {
+// Conversations answers a message of each of the latest ones of the wanted accounts, newest first.
+func (b *Book) Conversations(most int, wanted func(account string) bool) []Link {
 	b.mu.Lock()
 	links := slices.Clone(b.Links)
 	b.mu.Unlock()
 	slices.SortFunc(links, func(a, b Link) int { return cmp.Compare(b.Message, a.Message) })
 	var out []Link
 	for _, l := range links {
-		if l.Chat.ID == "" || slices.ContainsFunc(out, func(o Link) bool { return o.Account == l.Account && o.Chat.ID == l.Chat.ID }) {
+		if l.Chat.ID == "" || !wanted(l.Account) || slices.ContainsFunc(out, func(o Link) bool { return o.Account == l.Account && o.Chat.ID == l.Chat.ID }) {
 			continue
 		}
 		if out = append(out, l); len(out) == most {
@@ -114,6 +115,53 @@ func (b *Book) Cards() []Link {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return slices.DeleteFunc(slices.Clone(b.Links), func(l Link) bool { return !l.Live && l.Text == "" && l.Notice == "" && l.Deal.Offer.ID == "" })
+}
+
+// Forget drops what is remembered of removed accounts, and answers their messages that may still have
+// buttons. The replies stay as ids, so that none is taken twice.
+func (b *Book) Forget(removed func(account string) bool) ([]int64, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var open []int64
+	for _, l := range b.Links {
+		if l.Chat.ID != "" && l.Moved == 0 && !l.Closed && removed(l.Account) {
+			open = append(open, l.Message)
+		}
+	}
+	for account, message := range b.Alerts {
+		if removed(account) {
+			open = append(open, message)
+		}
+	}
+	kept := func(r Reply) bool { return removed(r.Account) && (!r.Past || r.Text != "") }
+	if len(open) == 0 && !slices.ContainsFunc(b.Replies, kept) && !slices.ContainsFunc(b.pages.Damaged, removed) {
+		return nil, nil
+	}
+	return open, b.note(func(p *pages) {
+		for i, r := range p.Replies {
+			if removed(r.Account) {
+				p.Replies[i] = Reply{Message: r.Message, Account: r.Account, State: Failed, Told: true, Past: true}
+			}
+		}
+		p.Damaged = slices.DeleteFunc(p.Damaged, removed)
+	})
+}
+
+// Close keeps of some messages only that they were of an account that is gone.
+func (b *Book) Close(messages []int64) error {
+	if len(messages) == 0 {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.note(func(p *pages) {
+		for i, l := range p.Links {
+			if slices.Contains(messages, l.Message) || (l.Moved != 0 && slices.Contains(messages, l.Moved)) {
+				p.Links[i] = Link{Message: l.Message, Account: l.Account, Closed: true}
+			}
+		}
+		maps.DeleteFunc(p.Alerts, func(_ string, alert int64) bool { return slices.Contains(messages, alert) })
+	})
 }
 
 // Offer answers the card of a price offer.

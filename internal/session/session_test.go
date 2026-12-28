@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -273,6 +274,33 @@ func TestSetNicknameChangesNothingElse(t *testing.T) {
 	for where, got := range map[string]*Session{"disk": onDisk, "memory": store.Current()} {
 		if *got != want {
 			t.Errorf("%s holds %+v", where, got)
+		}
+	}
+}
+
+func TestLooksLikeASession(t *testing.T) {
+	t.Parallel()
+	run := strings.Repeat("aB3-_xYz90", 40)
+	jwe := "eyJhbGciOiJkaXIifQ.." + run[:16] + "." + run + "." + run[:22]
+	for text, want := range map[string]bool{
+		jwe:                               true,
+		" " + jwe + "\n":                  true,
+		DefaultCookieName + "=" + jwe:     true,
+		"take it: " + jwe + " thanks":     true,
+		jwe[:300]:                         true,
+		run[:200]:                         true,
+		"a.b.c.d.e":                       true,
+		`{"session_token":"x"}`:           true,
+		`{"cookie_value": "` + jwe + `"}`: true,
+		"":                                false,
+		"Hello. Yes. Fine. Thanks. Bye":   false,
+		"06.12.34.56.78":                  false,
+		"{hi}":                            false,
+		strings.Repeat("ja", 200):         false,
+		"https://example.com/" + run + "?a=" + run: false,
+	} {
+		if got := Looks(text); got != want {
+			t.Errorf("%.40q is %t", text, got)
 		}
 	}
 }
