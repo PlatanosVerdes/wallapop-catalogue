@@ -156,6 +156,7 @@ func onePass(ctx context.Context, cfg config.Config, accounts []*account.Account
 	learnNickname(ctx, client, a.Store, log)
 
 	return report(reactivate.Run(ctx, client, reactivate.Options{
+		LetGo:     a.LetGo,
 		DryRun:    dryRun,
 		MinPause:  cfg.MinPause,
 		MaxPause:  cfg.MaxPause,
@@ -250,7 +251,7 @@ func gaugesOf(a *account.Account, label string, res reactivate.Result) []metrics
 	return []metrics.Gauge{
 		{Name: "wallapop_last_run_status", Help: "0 fine, 1 failed, 2 needs a human", Account: label, Value: status},
 		{Name: "wallapop_last_run_timestamp", Help: "Unix time of the last pass", Account: label, Value: float64(res.StartedAt.Add(res.Duration).Unix())},
-		{Name: "wallapop_expired_listings", Help: "Listings found expired in the last pass", Account: label, Value: float64(res.Expired)},
+		{Name: "wallapop_expired_listings", Help: "Listings found expired in the last pass", Account: label, Value: float64(res.Expired + res.LetGo)},
 		{Name: "wallapop_reactivated_listings", Help: "Listings reactivated in the last pass", Account: label, Value: float64(len(res.Reactivated))},
 		{Name: "wallapop_session_days_remaining", Help: "Days before the session has to be imported again by hand", Account: label, Value: days},
 	}

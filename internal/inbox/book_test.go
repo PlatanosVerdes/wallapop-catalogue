@@ -52,7 +52,7 @@ func TestTheBookSurvivesARestart(t *testing.T) {
 		t.Errorf("a settled reply moved: %v", err)
 	}
 	b = openBook(t, dir)
-	if left := b.Untold(); len(left) != 1 || left[0].Text != "" || left[0].Outcome != "sent" || len(b.Unfinished()) != 0 {
+	if left := b.Untold(); len(left) != 1 || left[0].Text != "hi" || left[0].Outcome != "sent" || len(b.Unfinished()) != 0 {
 		t.Errorf("untold: %+v", left)
 	}
 	if err := b.Told(9, 12); err != nil || len(b.Untold()) != 0 {
@@ -128,5 +128,52 @@ func TestAReplyThatCannotBeSavedIsNotTaken(t *testing.T) {
 		if taken, err := b.Take(Reply{Message: 1, State: Queued}); taken || err == nil {
 			t.Fatal(fmt.Sprint("taken without being on disk: ", err))
 		}
+	}
+}
+
+func TestTheBookIsOnlyWrittenWhenItChanges(t *testing.T) {
+	t.Parallel()
+	b := openBook(t, t.TempDir())
+	link := Link{Message: 1, Live: true, Talk: []Line{{Text: "hi"}}}
+	if err := b.Tie(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(b.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Tie(link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(b.path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the same was written again: %v", err)
+	}
+	b.path = filepath.Join(b.path, "gone", "chat.json")
+	link.Earlier = true
+	if b.Tie(link) == nil || b.Tie(link) == nil {
+		t.Error("a write that failed was not tried again")
+	}
+}
+
+func TestOldCardsLoseTheirText(t *testing.T) {
+	t.Parallel()
+	b := openBook(t, t.TempDir())
+	if _, err := b.Take(Reply{Message: 1, Card: 1001, State: Failed}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range int64(textsKept + 3) {
+		if err := b.Tie(Link{Message: 1000 + i, Account: "a", Chat: wallapop.Conversation{ID: fmt.Sprint(i)}, Live: true, Talk: []Line{{Text: "hi"}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, texts := range map[int64]int{1000: 0, 1001: 1, 1002: 0, 1003: 1} {
+		if l, ok := b.Card(id); !ok || len(l.Talk) != texts || l.Earlier == (texts == 1) {
+			t.Errorf("card %d is %+v", id, l)
+		}
+	}
+	if got := b.Talks("a", "0"); len(got) != 1 {
+		t.Errorf("the oldest conversation has %d cards", len(got))
+	}
+	if got := b.Conversations(2); len(got) != 2 || got[0].Chat.ID != fmt.Sprint(textsKept+2) {
+		t.Errorf("the latest are %+v", got)
 	}
 }

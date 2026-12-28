@@ -32,6 +32,10 @@ type shop interface {
 	Reactivate(ctx context.Context, itemID string) error
 	Reserve(ctx context.Context, itemID string, reserved bool) error
 	DeleteItem(ctx context.Context, itemID string) error
+	ActivateItem(ctx context.Context, itemID string) error
+	Vacation(ctx context.Context) (wallapop.Vacation, error)
+	SetVacation(ctx context.Context, until time.Time) error
+	ItemActions(ctx context.Context, itemID string) (wallapop.Actions, error)
 }
 
 type botState struct {
@@ -50,6 +54,12 @@ type botState struct {
 	open func(ctx context.Context, account int) (shop, error)
 	// pause goes between deletions, and before trying Telegram again.
 	pause time.Duration
+
+	// unasked are the texts to nobody that Telegram did not let the bot ask about. Only the tidy lane
+	// uses it.
+	unasked []unasked
+	// cards is held while a card is drawn, so two changes at once do not undo each other.
+	cards sync.Mutex
 
 	mu sync.Mutex
 	// items is what each account listed last, so moving around the panel does not ask again.
@@ -78,25 +88,28 @@ func newBotState(cfg config.Config, accounts []*account.Account, listener *comma
 	listener.Allowed = func(chat string) bool { return chat == cfg.TelegramChat }
 	listener.Commands = b.commands()
 	listener.OnText = b.onText
+	listener.OnUnknown = func(ctx context.Context, req commands.Request) {
+		b.hint(ctx, req.MessageID, "No conozco ese comando.")
+	}
 	listener.OnButton = b.onButton
 	return b
 }
 
 func (b *botState) commands() []commands.Command {
-	open := func(view func() panel) func(context.Context, commands.Request) (commands.Reply, error) {
+	open := func(view func(context.Context) panel) func(context.Context, commands.Request) (commands.Reply, error) {
 		return func(ctx context.Context, req commands.Request) (commands.Reply, error) {
-			_, err := b.fresh(ctx, req.ChatID(), req.MessageID, view())
+			_, err := b.fresh(ctx, req.ChatID(), req.MessageID, view(ctx))
 			return commands.Reply{}, err
 		}
 	}
 	return []commands.Command{
-		{Name: "start", Hidden: true, Run: func(ctx context.Context, req commands.Request) (commands.Reply, error) {
+		{Name: "start", Hidden: true, Words: true, Run: func(ctx context.Context, req commands.Request) (commands.Reply, error) {
 			b.wake()
 			return open(b.homePanel)(ctx, req)
 		}},
 		{Name: "menu", Help: "Mis anuncios y mensajes", Run: open(b.homePanel)},
 		{Name: "mensajes", Help: "Las últimas conversaciones", Run: b.openTalks},
-		{Name: "estado", Help: "Sesiones y última pasada", Run: open(func() panel { return b.statePanel(time.Now()) })},
+		{Name: "estado", Help: "Sesiones y última pasada", Run: open(func(context.Context) panel { return b.statePanel(time.Now()) })},
 		{
 			Name: "reactivar",
 			Help: "Reactivar lo caducado ahora",
@@ -144,14 +157,29 @@ func outcome(res reactivate.Result) string {
 	switch {
 	case res.Error != "":
 		return "⚠️ " + telegram.Escape(res.Error)
+	case res.Held && len(res.Reactivated) == 0:
+		return "⚠️ No he renovado nada, porque he perdido la lista de los que dejas caducar"
 	case res.Expired == 0:
+		if res.LetGo > 0 {
+			return count(res.Catalogue, "anuncio", "anuncios") + letGoLine(res)
+		}
 		return count(res.Catalogue, "anuncio", "anuncios") + ", ninguno caducado"
 	}
 	line := fmt.Sprintf("%d de %s", len(res.Reactivated), count(res.Expired, "caducado reactivado", "caducados reactivados"))
 	if len(res.Failures) > 0 {
 		line += fmt.Sprintf(", ⚠️ %s", count(len(res.Failures), "fallido", "fallidos"))
 	}
-	return line
+	if res.Held {
+		line += ", ⚠️ y he parado porque he perdido la lista de los que dejas caducar"
+	}
+	return line + letGoLine(res)
+}
+
+func letGoLine(res reactivate.Result) string {
+	if res.LetGo == 0 {
+		return ""
+	}
+	return ", 💤 " + count(res.LetGo, "caducado que no renuevo", "caducados que no renuevo") + " porque así lo pediste"
 }
 
 func sessionLine(sess *session.Session, now time.Time) string {

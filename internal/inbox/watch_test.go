@@ -116,7 +116,7 @@ func (e *ear) tell(_ context.Context, n Notice) (int, error) {
 	return len(fits), nil
 }
 
-var troubleNames = map[Trouble]string{SessionRejected: "rejected", MemoryLost: "lost", NotReadable: "unreadable"}
+var troubleNames = map[Trouble]string{SessionRejected: "rejected", MemoryLost: "lost", NotReadable: "unreadable", SessionBack: "back"}
 
 func (e *ear) warn(_ context.Context, t Trouble, chat *wallapop.Conversation) error {
 	if e.failAfter == 0 {
@@ -286,7 +286,7 @@ func TestKinds(t *testing.T) {
 	}{
 		"an offer between texts": {
 			after: []wallapop.ChatMessage{text("1", 1), delivery("2", 2, "X ha hecho una oferta de 10,00€.", "o1"), text("3", 3)},
-			want:  []string{"a message 1", "a offer 2", "a message 3"},
+			want:  []string{"a message 1+3", "a offer 2"},
 		},
 		"the same offer again": {
 			before: []wallapop.ChatMessage{delivery("1", -1, "X ha hecho una oferta de 10,00€.", "o1")},
@@ -485,6 +485,8 @@ func TestARejectedSessionIsToldOnce(t *testing.T) {
 	if w.Status().Rejected {
 		t.Error("it is still rejected after reading the inbox")
 	}
+	round(t, w)
+	e.expectTroubles(t, "back")
 	s.err = wallapop.ErrUnauthorized
 	_ = w.Round(context.Background())
 	e.expectTroubles(t, "rejected")
@@ -644,4 +646,27 @@ func TestWakeEndsTheWait(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+func TestAMessageComesWithWhatWasSaidBefore(t *testing.T) {
+	t.Parallel()
+	mine := func(id string, minutes int) wallapop.ChatMessage {
+		m := text(id, minutes)
+		m.Mine = true
+		return m
+	}
+	chat := wallapop.Conversation{ID: "a", Mine: true, Messages: []wallapop.ChatMessage{
+		text("6", 6), mine("5", 5), delivery("4", 4, "X ha hecho una oferta de 10,00€.", "o1"), text("3", 3), mine("2", 2), text("1", 1),
+	}}
+	fresh := map[string]bool{"3": true, "4": true, "5": true, "6": true}
+	notices, _ := sift(chat, func(m wallapop.ChatMessage) bool { return fresh[m.ID] })
+	ids := func(messages []wallapop.ChatMessage) (out string) {
+		for _, m := range messages {
+			out += m.ID
+		}
+		return out
+	}
+	if len(notices) != 2 || ids(notices[0].Messages) != "36" || ids(notices[0].Before) != "125" || notices[1].Before != nil {
+		t.Errorf("got %+v", notices)
+	}
 }

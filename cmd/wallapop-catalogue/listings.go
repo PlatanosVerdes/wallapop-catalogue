@@ -14,8 +14,12 @@ import (
 )
 
 const (
-	viewReserve   = "k:" // account:listing
-	viewUnreserve = "n:" // account:listing
+	viewReserve     = "k:" // account:listing
+	viewUnreserve   = "n:" // account:listing
+	viewActivate    = "v:" // account:listing
+	viewActivateYes = "c:" // account:listing
+	viewLetGo       = "e:" // account:listing
+	viewDeleteOne   = "b:" // account:listing
 
 	viewPick       = "d:" // account
 	viewTick       = "x:" // account:selection:position
@@ -119,12 +123,7 @@ func (b *botState) onSelection(ctx context.Context, press commands.Press, verb s
 				return restart(pickAgain)
 			}
 		}
-		asked := newSelection(chosen)
-		asked.asked = true
-		b.mu.Lock()
-		b.selections[n] = asked
-		b.mu.Unlock()
-		return "", show(b.confirmDelete(n, *asked))
+		return b.askDelete(n, chosen, show)
 
 	case viewDeleteYes:
 		sel, ok := b.takeSelection(n, id, true)
@@ -134,6 +133,21 @@ func (b *botState) onSelection(ctx context.Context, press commands.Press, verb s
 		return "", b.startDeletion(ctx, n, press.Message.MessageID, sel)
 	}
 	return "", nil
+}
+
+func (b *botState) askDelete(n int, chosen []wallapop.Item, show func(panel) error) (string, error) {
+	asked := newSelection(chosen)
+	asked.asked = true
+	b.mu.Lock()
+	busy := b.deleting[n].now
+	if !busy {
+		b.selections[n] = asked
+	}
+	b.mu.Unlock()
+	if busy {
+		return "Ya se están borrando", nil
+	}
+	return "", show(b.confirmDelete(n, *asked))
 }
 
 func (b *botState) tick(n int, id string, at int) (p panel, notice string, ok bool) {
@@ -171,13 +185,13 @@ func (b *botState) pickPanel(n int, sel selection) panel {
 	if len(sel.items) > listingsShown {
 		text += fmt.Sprintf(", salen los %d primeros", listingsShown)
 	}
-	keys := &telegram.Keyboard{}
+	keys, letGo := &telegram.Keyboard{}, b.letGo(n)
 	for at, item := range sel.items[:min(len(sel.items), listingsShown)] {
 		box := "⬜ "
 		if sel.ticked[item.ID] {
 			box = "✅ "
 		}
-		keys.Rows = append(keys.Rows, []telegram.Button{nav(box+itemLabel(item), fmt.Sprint(viewTick, n, ":", sel.id, ":", at))})
+		keys.Rows = append(keys.Rows, []telegram.Button{nav(box+itemLabel(item, letGo[item.ID]), fmt.Sprint(viewTick, n, ":", sel.id, ":", at))})
 	}
 	last := []telegram.Button{nav("‹ Volver", fmt.Sprint(viewAccount, n))}
 	if chosen := len(sel.chosen()); chosen > 0 {
@@ -214,4 +228,80 @@ func (b *botState) reserve(ctx context.Context, n int, id string, reserved bool)
 		return err
 	}
 	return shop.Reserve(ctx, id, reserved)
+}
+
+// letGo is what the owner lets expire in an account.
+func (b *botState) letGo(n int) map[string]bool { return b.accounts[n].LetGo.State().IDs }
+
+// tellLost says once that the list of what to let expire was lost.
+func (b *botState) tellLost(ctx context.Context) {
+	for _, a := range b.accounts {
+		if !a.LetGo.State().Untold {
+			continue
+		}
+		title := "⚠️ <b>He perdido la lista de los anuncios que dejas caducar</b>"
+		if label := a.Label(); label != "" {
+			title += "\n👤 Cuenta: " + telegram.Escape(label)
+		}
+		_, err := b.bot.To(b.cfg.TelegramChat).Send(ctx, title+"\n\nNo renovaré nada durante un día, para no enseñar algo que no quieres. "+
+			"Márcalos otra vez con ⏳ Dejar caducar.", keyboard(menuRow()))
+		if err == nil {
+			err = a.LetGo.Told()
+		}
+		if err != nil {
+			b.log.Error("could not tell that a list was lost", "err", err)
+		}
+	}
+}
+
+// itemActions answers nil when Wallapop does not say.
+func (b *botState) itemActions(ctx context.Context, n int, id string) wallapop.Actions {
+	actions, err := bounded(ctx, b, menuLimit, func(ctx context.Context) (wallapop.Actions, error) {
+		shop, err := b.shop(ctx, n)
+		if err != nil {
+			return nil, err
+		}
+		return shop.ItemActions(ctx, id)
+	})
+	if err != nil {
+		b.log.Error("could not read what a listing allows", "id", id, "err", err)
+		return nil
+	}
+	return actions
+}
+
+func confirmActivate(n int, item wallapop.Item) panel {
+	return panel{text: bold(item.Title) + "\nSe verá en Wallapop. ¿Activarlo?", keys: keyboard([]telegram.Button{
+		nav("▶️ Sí, activar", fmt.Sprint(viewActivateYes, n, ":", item.ID)),
+		nav("‹ Cancelar", fmt.Sprint(viewItem, n, ":", item.ID)),
+	})}
+}
+
+// activate says what Wallapop shows afterwards, whatever the call answered.
+func (b *botState) activate(ctx context.Context, n int, item wallapop.Item) (string, panel) {
+	shop, err := b.shop(ctx, n)
+	if err != nil {
+		return "", b.errorPanel(n, err)
+	}
+	failed := shop.ActivateItem(ctx, item.ID)
+	if failed != nil {
+		b.log.Error("could not activate a listing", "id", item.ID, "err", failed)
+	}
+	items, err := b.load(ctx, n)
+	if err != nil {
+		return "", b.notReloaded(n, item, "No sé si se ha activado", err)
+	}
+	current, ok := find(items, item.ID)
+	if !ok {
+		return "Ese anuncio ya no está", b.accountPanel(n, items)
+	}
+	p := itemPanel(n, current, b.letGo(n)[item.ID], nil)
+	if !current.Inactive() {
+		return "▶️ Activado", p
+	}
+	p.text += "\n\n⚠️ Wallapop no lo ha activado: sigue marcado como que supera el límite de anuncios."
+	if failed != nil {
+		p.text += "\n<i>" + reason(failed) + "</i>"
+	}
+	return "Sigue inactivo", p
 }

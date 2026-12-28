@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -22,7 +23,7 @@ func withItems(t *testing.T, n int) (*desk, int64) {
 			ID: fmt.Sprint("item", i), Title: fmt.Sprint("Thing <", i, ">"), Slug: fmt.Sprint("thing-", i), Price: wallapop.Price{Amount: 10},
 		})
 	}
-	id, err := d.fresh(t.Context(), "42", 0, d.homePanel())
+	id, err := d.fresh(t.Context(), "42", 0, d.homePanel(t.Context()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +167,7 @@ func TestTheDeletionReportArrives(t *testing.T) {
 		t.Parallel()
 		dir, p := t.TempDir(), &phone{}
 		d := openDesk(t, dir, p)
-		if _, err := d.fresh(t.Context(), "42", 0, d.homePanel()); err != nil {
+		if _, err := d.fresh(t.Context(), "42", 0, d.homePanel(t.Context())); err != nil {
 			t.Fatal(err)
 		}
 		if err := d.book.AddDeletion(inbox.Deletion{ID: "x", Account: "south", Message: 1000, Items: []inbox.Deleted{
@@ -190,7 +191,7 @@ func TestTheDeletionReportArrives(t *testing.T) {
 		t.Parallel()
 		dir, p := t.TempDir(), &phone{}
 		d := openDesk(t, dir, p)
-		if _, err := d.fresh(t.Context(), "42", 0, d.homePanel()); err != nil {
+		if _, err := d.fresh(t.Context(), "42", 0, d.homePanel(t.Context())); err != nil {
 			t.Fatal(err)
 		}
 		if err := d.book.AddDeletion(inbox.Deletion{ID: "x", Account: "south", Message: 1000, Items: []inbox.Deleted{
@@ -321,10 +322,11 @@ func TestEveryButtonFits(t *testing.T) {
 	sel := newSelection(d.shops[1].items)
 	sel.ticked["item0"] = true
 	for name, p := range map[string]panel{
-		"home": d.homePanel(), "talks": d.talksPanel(1, []wallapop.Conversation{chat}), "talk": d.talkPanel(1, chat, sel.at),
-		"account": d.accountPanel(1, d.shops[1].items), "item": itemPanel(1, d.shops[1].items[0]),
+		"home": d.homePanel(t.Context()), "talks": d.talksPanel(1, []wallapop.Conversation{chat}), "talk": d.talkPanel(1, chat, 0, sel.at),
+		"account": d.accountPanel(1, d.shops[1].items), "item": itemPanel(1, d.shops[1].items[0], false, nil),
 		"pick": d.pickPanel(1, *sel), "confirm": d.confirmDelete(1, *sel),
-		"offer": d.offerPanel(1, inbox.Link{Chat: chat, URL: chatsURL, Offer: &wallapop.Offer{}}), "reject": d.confirmReject(1, inbox.Link{Chat: chat, Offer: &wallapop.Offer{}}),
+		"card": {keys: d.cardKeys(inbox.Link{Message: 1, Chat: chat, URL: chatsURL, Offer: &wallapop.Offer{}},
+			[]inbox.Reply{{Message: math.MaxInt64, State: inbox.Failed}})}, "reject": d.confirmReject(1, inbox.Link{Chat: chat, Offer: &wallapop.Offer{}}),
 	} {
 		for _, row := range p.keys.Rows {
 			for _, b := range row {
@@ -334,4 +336,105 @@ func TestEveryButtonFits(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestAnInactiveListing(t *testing.T) {
+	t.Parallel()
+	const refused = "Wallapop no lo ha activado: sigue marcado como que supera el límite de anuncios."
+	for name, tc := range map[string]struct {
+		over  bool
+		fail  error
+		toast string
+		want  []string
+		still bool
+	}{
+		"works":          {toast: "Activado", want: []string{"\nActivo"}},
+		"over the limit": {over: true, toast: "Sigue inactivo", want: []string{refused}, still: true},
+		"refused":        {fail: errors.New("answered <409>"), toast: "Sigue inactivo", want: []string{refused, "answered &lt;409&gt;"}, still: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d, id := withItems(t, 3)
+			d.shops[1].items[1].LimitStatus = "listing_limit_exceeded"
+			d.shops[1].overLimit, d.shops[1].fail["activate"] = tc.over, tc.fail
+			list := d.tap(t, id, "Actualizar")
+			wants(t, list.text, "2 anuncios, 💤 1 inactivo")
+			if !list.has("💤 Thing <1>") {
+				t.Errorf("the list is %+v", list.keys)
+			}
+			m := d.tap(t, id, "Thing <1>")
+			wants(t, m.text, "💤 Inactivo: nadie lo ve. Wallapop lo tiene parado por el límite de anuncios de la cuenta.")
+			if m.has("Reserv") || m.has("caducar") || !m.has("Borrar") {
+				t.Errorf("it offers %+v", m.keys)
+			}
+			wants(t, d.tap(t, id, "Activar").text, "Se verá en Wallapop. ¿Activarlo?")
+			if len(d.shops[1].done()) != 0 {
+				t.Fatal("it did not ask")
+			}
+			d.tap(t, id, "Cancelar")
+			d.tap(t, id, "Activar")
+			m = d.tap(t, id, "Sí")
+			wants(t, m.text, tc.want...)
+			wants(t, d.phone.toast(), tc.toast)
+			if m.has("Activar") != tc.still {
+				t.Errorf("it offers %+v", m.keys)
+			}
+			if got := d.shops[1].done(); !slices.Equal(got, []string{"activate item1"}) {
+				t.Errorf("did %v", got)
+			}
+		})
+	}
+}
+
+func TestWhatWallapopRefusesIsNotOffered(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		actions         wallapop.Actions
+		fail            error
+		reserve, remove bool
+		locked          bool
+	}{
+		"unknown":      {fail: errors.New("answered 500"), reserve: true, remove: true},
+		"not said":     {actions: wallapop.Actions{"edit": true}, reserve: true, remove: true},
+		"no reserving": {actions: wallapop.Actions{"edit": true, "reserve": false, "delete": true}, remove: true},
+		"no deleting":  {actions: wallapop.Actions{"edit": true, "reserve": true, "delete": false}, reserve: true},
+		"nothing":      {actions: wallapop.Actions{"edit": false, "reserve": false, "delete": false, "share": true}, locked: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d, id := withItems(t, 2)
+			d.shops[1].actions, d.shops[1].fail["actions"] = tc.actions, tc.fail
+			m := d.tap(t, id, "Thing <0>")
+			if m.has("Reservar") != tc.reserve || m.has("Borrar") != tc.remove || strings.Contains(m.text, "no deja cambiarlo ahora mismo") != tc.locked {
+				t.Errorf("it offers %+v\n%s", m.keys, m.text)
+			}
+			if !slices.Equal(d.shops[1].asked, []string{"item0"}) {
+				t.Errorf("asked about %v", d.shops[1].asked)
+			}
+		})
+	}
+}
+
+func TestDeletingOneFromItsPage(t *testing.T) {
+	t.Parallel()
+	d, id := withItems(t, 2)
+	d.tap(t, id, "Thing <1>")
+	wants(t, d.tap(t, id, "Borrar").text, "¿Borrar 1 anuncio de", "Thing &lt;1&gt;")
+	if len(d.shops[1].done()) != 0 {
+		t.Fatal("it did not ask")
+	}
+	wants(t, d.tap(t, id, "Sí").text, "1 anuncio borrado")
+	if got := d.shops[1].done(); !slices.Equal(got, []string{"delete item1"}) {
+		t.Errorf("did %v", got)
+	}
+}
+
+func TestARefusedDeletionSaysSo(t *testing.T) {
+	t.Parallel()
+	d, id, yes := confirming(t, 1)
+	d.shops[1].fail["delete"] = wallapop.ErrForbidden
+	d.shops[1].actions = wallapop.Actions{"delete": false}
+	d.press(id, yes)
+	d.lanes.Wait()
+	wants(t, d.phone.message(id).text, "0 anuncios borrados", "Thing &lt;0&gt;, 10 €: Wallapop no deja borrarlo ahora mismo")
 }

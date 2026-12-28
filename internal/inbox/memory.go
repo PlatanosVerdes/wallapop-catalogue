@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/atomicfile"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
@@ -47,7 +48,7 @@ type mark struct {
 // openMemory always answers a memory that works. The error says that the old one was lost.
 func openMemory(dir string) (*memory, error) {
 	path := filepath.Join(dir, "inbox.json")
-	m, err := load[memory](path)
+	m, err := atomicfile.LoadJSON[memory](path)
 	m.path = path
 	if m.Chats == nil {
 		m.Chats = map[string]*told{}
@@ -56,7 +57,7 @@ func openMemory(dir string) (*memory, error) {
 	return &m, err
 }
 
-func (m *memory) save() error { return save(m.path, m) }
+func (m *memory) save() error { return atomicfile.SaveJSON(m.path, m) }
 
 // newUnreadable leaves out what was told. Those without any id cannot be told apart, so only the first
 // counts.

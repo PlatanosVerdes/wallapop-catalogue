@@ -1,0 +1,6 @@
+[
+  {"type": "edit", "allowed": true},
+  {"type": "delete", "allowed": true},
+  {"type": "reserve", "allowed": false, "cause": "item_not_visible"},
+  {"type": "inactivate", "allowed": false, "cause": "item_not_visible"}
+]

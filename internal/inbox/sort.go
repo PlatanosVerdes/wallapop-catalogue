@@ -27,6 +27,8 @@ type Notice struct {
 	Kind     Kind
 	Chat     wallapop.Conversation
 	Messages []wallapop.ChatMessage
+	// Before is, in a Message, what else both have written, oldest first.
+	Before []wallapop.ChatMessage
 	// Full means every message read was new, so there may be older ones that were not read.
 	Full bool
 }
@@ -62,11 +64,16 @@ func offerRef(m wallapop.ChatMessage) string {
 	return rest
 }
 
+// spoken is what somebody wrote, and not the site.
+func spoken(m wallapop.ChatMessage) bool {
+	return !systemKinds[m.Kind] && !strings.HasPrefix(m.Kind, "delivery")
+}
+
 func kindOf(chat wallapop.Conversation, m wallapop.ChatMessage) Kind {
 	switch {
 	case systemKinds[m.Kind]:
 		return Silent
-	case !strings.HasPrefix(m.Kind, "delivery"):
+	case spoken(m):
 		if m.Mine {
 			return Silent
 		}
@@ -103,6 +110,8 @@ func sift(chat wallapop.Conversation, isNew func(wallapop.ChatMessage) bool) (te
 
 	offers := map[string]bool{}
 	sold, shipping := false, false
+	var before []wallapop.ChatMessage
+	talk := -1
 	for _, m := range messages {
 		kind := kindOf(chat, m)
 		switch {
@@ -119,6 +128,9 @@ func sift(chat wallapop.Conversation, isNew func(wallapop.ChatMessage) bool) (te
 		case Shipping:
 			shipping = true
 		}
+		if spoken(m) && (m.Mine || !isNew(m)) {
+			before = append(before, m)
+		}
 		if !isNew(m) {
 			continue
 		}
@@ -126,11 +138,17 @@ func sift(chat wallapop.Conversation, isNew func(wallapop.ChatMessage) bool) (te
 			skip = append(skip, m)
 			continue
 		}
-		if last := len(tell) - 1; kind == Message && last >= 0 && tell[last].Kind == Message {
-			tell[last].Messages = append(tell[last].Messages, m)
-			continue
+		if kind == Message {
+			if talk >= 0 {
+				tell[talk].Messages = append(tell[talk].Messages, m)
+				continue
+			}
+			talk = len(tell)
 		}
-		tell = append(tell, Notice{Kind: kind, Chat: chat, Messages: []wallapop.ChatMessage{m}, Full: full && len(tell) == 0})
+		tell = append(tell, Notice{Kind: kind, Chat: chat, Messages: []wallapop.ChatMessage{m}, Full: full})
+	}
+	if talk >= 0 {
+		tell[talk].Before = before
 	}
 	return tell, skip
 }

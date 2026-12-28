@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,7 +20,9 @@ type Command struct {
 	Help string
 	// Hidden commands are left out of the bot's menu.
 	Hidden bool
-	Run    func(ctx context.Context, req Request) (Reply, error)
+	// Words means that it takes text after its name. Without it, that is somebody's message.
+	Words bool
+	Run   func(ctx context.Context, req Request) (Reply, error)
 }
 
 type Request struct {
@@ -58,6 +61,8 @@ type Listener struct {
 	// OnText takes whatever is not a command, however old. It must hand slow work over and
 	// return: Telegram forgets a message once it does.
 	OnText func(ctx context.Context, req Request) (Reply, error)
+	// OnUnknown answers a command that does not exist.
+	OnUnknown func(ctx context.Context, req Request)
 	// OnButton's notice is the banner on the phone; returned keys redraw the pressed ones.
 	OnButton func(ctx context.Context, press Press) (notice string, keys *telegram.Keyboard, err error)
 	Log      *slog.Logger
@@ -174,6 +179,9 @@ func (l *Listener) menu() []telegram.Command {
 	return menu
 }
 
+// plainName leaves out a text that only begins with a slash.
+var plainName = regexp.MustCompile(`^[a-z0-9_]+$`)
+
 func (l *Listener) allowed(chat string) bool { return l.Allowed != nil && l.Allowed(chat) }
 
 // handle hands text over at once and answers what is left to do, nil for nothing.
@@ -188,7 +196,8 @@ func (l *Listener) handle(ctx context.Context, msg telegram.Message) func() {
 		req.ReplyTo = msg.ReplyTo.MessageID
 	}
 
-	if name == "" {
+	if known := l.command(name); (known == nil && msg.ReplyTo != nil) || (args != "" && (known == nil || !known.Words)) || !plainName.MatchString(name) {
+		req.Args = strings.TrimSpace(msg.Text)
 		if l.OnText == nil || !l.allowed(chat) {
 			return nil
 		}
@@ -203,10 +212,7 @@ func (l *Listener) handle(ctx context.Context, msg telegram.Message) func() {
 		return nil
 	}
 
-	for _, cmd := range l.Commands {
-		if cmd.Name != name {
-			continue
-		}
+	if cmd := l.command(name); cmd != nil {
 		if !l.allowed(chat) {
 			l.Log.Warn("a command from a chat not let in was ignored", "chat", chat, "name", name)
 			return nil
@@ -221,7 +227,19 @@ func (l *Listener) handle(ctx context.Context, msg telegram.Message) func() {
 		return nil
 	}
 	l.Log.Info("unknown command", "name", name)
+	if l.OnUnknown != nil {
+		return func() { l.OnUnknown(ctx, req) }
+	}
 	return func() { l.answer(ctx, chat, name, Say("No conozco ese comando."), nil) }
+}
+
+func (l *Listener) command(name string) *Command {
+	for i := range l.Commands {
+		if l.Commands[i].Name == name {
+			return &l.Commands[i]
+		}
+	}
+	return nil
 }
 
 func (l *Listener) answer(ctx context.Context, chat, what string, reply Reply, err error) {
