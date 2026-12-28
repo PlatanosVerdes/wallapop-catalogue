@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -55,5 +56,27 @@ func TestPushSurfacesARejection(t *testing.T) {
 
 	if err := New(srv.URL, "job").Push(context.Background(), []Gauge{{Name: "x"}}); err == nil {
 		t.Fatal("expected an error")
+	}
+}
+
+func TestAccountsShareOneHeader(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		got = string(raw)
+	}))
+	defer srv.Close()
+
+	err := New(srv.URL, "job").Push(context.Background(), []Gauge{
+		{Name: "a", Help: "h", Account: "north", Value: 1},
+		{Name: "b", Help: "h", Account: "north", Value: 2},
+		{Name: "a", Help: "h", Account: "south", Value: 3},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "# HELP a h\n# TYPE a gauge\na{account=\"north\"} 1\na{account=\"south\"} 3\n# HELP b h\n# TYPE b gauge\nb{account=\"north\"} 2\n"
+	if got != want {
+		t.Errorf("pushed:\n%s\nwant:\n%s", got, want)
 	}
 }

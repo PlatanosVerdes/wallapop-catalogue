@@ -5,13 +5,16 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
 type Config struct {
-	DataDir    string
+	DataDir string
+	// Accounts is empty for a single unnamed one.
+	Accounts   []string
 	BaseURL    string
 	WebURL     string
 	Scheme     wallapop.SignScheme
@@ -42,6 +45,7 @@ type Config struct {
 func Load() (Config, error) {
 	cfg := Config{
 		DataDir:     env("WALLA_DATA_DIR", "./data"),
+		Accounts:    list("WALLA_ACCOUNTS"),
 		BaseURL:     env("WALLA_BASE_URL", wallapop.DefaultBaseURL),
 		WebURL:      env("WALLA_WEB_URL", wallapop.DefaultWebURL),
 		Scheme:      wallapop.SignScheme(env("WALLA_SIGN_SCHEME", string(wallapop.SchemeNone))),
@@ -96,6 +100,16 @@ func env(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func list(key string) []string {
+	var out []string
+	for _, v := range strings.Split(os.Getenv(key), ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func number(key string, fallback int) int {

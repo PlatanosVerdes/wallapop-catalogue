@@ -42,6 +42,7 @@ type Item struct {
 	ModifiedDate int64  `json:"modified_date"`
 	Price        Price  `json:"price"`
 	Expired      *Flag  `json:"expired"`
+	Reserved     *Flag  `json:"reserved"`
 }
 
 func (i Item) Modified() time.Time {
@@ -52,6 +53,8 @@ func (i Item) Modified() time.Time {
 }
 
 func (i Item) NeedsReactivation() bool { return i.Expired != nil && i.Expired.Flag }
+
+func (i Item) IsReserved() bool { return i.Reserved != nil && i.Reserved.Flag }
 
 func (i Item) String() string {
 	return fmt.Sprintf("%s (%.0f %s)", i.Title, i.Price.Amount, i.Price.Currency)

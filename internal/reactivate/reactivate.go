@@ -30,6 +30,7 @@ type Failure struct {
 }
 
 type Result struct {
+	Account     string        `json:"account,omitempty"`
 	StartedAt   time.Time     `json:"started_at"`
 	Duration    time.Duration `json:"duration"`
 	DryRun      bool          `json:"dry_run,omitempty"`
@@ -46,17 +47,21 @@ type Result struct {
 func (r Result) OK() bool { return r.Error == "" && len(r.Failures) == 0 }
 
 func (r Result) Summary() string {
+	who := "wallapop"
+	if r.Account != "" {
+		who += " " + r.Account
+	}
 	if r.Error != "" {
-		return "wallapop: la pasada ha fallado: " + r.Error
+		return who + ": la pasada ha fallado: " + r.Error
 	}
 	if r.Expired == 0 {
-		return fmt.Sprintf("wallapop: %d anuncios, ninguno caducado", r.Catalogue)
+		return fmt.Sprintf("%s: %d anuncios, ninguno caducado", who, r.Catalogue)
 	}
 	verb := "reactivados"
 	if r.DryRun {
 		verb = "se reactivarian (dry run)"
 	}
-	msg := fmt.Sprintf("wallapop: %d de %d %s", len(r.Reactivated), r.Expired, verb)
+	msg := fmt.Sprintf("%s: %d de %d %s", who, len(r.Reactivated), r.Expired, verb)
 	if len(r.Failures) > 0 {
 		msg += fmt.Sprintf(", %d fallidos", len(r.Failures))
 		for _, f := range r.Failures {

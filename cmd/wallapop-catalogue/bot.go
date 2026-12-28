@@ -10,11 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/commands"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/config"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/reactivate"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
 // The services bot is shared, so every command carries the service's prefix.
@@ -23,11 +25,11 @@ const prefix = "wallapop_"
 var errPassRunning = errors.New("ya hay una pasada en marcha")
 
 type botState struct {
-	cfg     config.Config
-	store   *session.Store
-	log     *slog.Logger
-	bot     *telegram.Bot
-	nextRun func() time.Time
+	cfg      config.Config
+	accounts []*account.Account
+	log      *slog.Logger
+	bot      *telegram.Bot
+	nextRun  func(account string) time.Time
 }
 
 func (b *botState) commands(listener *commands.Listener) []commands.Command {
@@ -37,9 +39,19 @@ func (b *botState) commands(listener *commands.Listener) []commands.Command {
 			Name: prefix + "estado",
 			Help: "Catálogo de Wallapop y sesión",
 			Run: func(context.Context, commands.Request) (commands.Reply, error) {
-				last, ok := reactivate.LoadResult(b.cfg.DataDir)
-				return commands.Say(status(last, ok, b.nextRun(), b.store.Current(), time.Now())), nil
+				now := time.Now()
+				blocks := []string{"<b>Catálogo de Wallapop</b>"}
+				for _, a := range b.accounts {
+					last, ok := reactivate.LoadResult(a.Dir)
+					blocks = append(blocks, titled(a.Name, status(last, ok, b.nextRun(a.Name), a.Store.Current(), now)))
+				}
+				return commands.Say(strings.Join(blocks, "\n\n")), nil
 			},
+		},
+		{
+			Name: prefix + "anuncios",
+			Help: "Mis anuncios y su estado",
+			Run:  b.listings,
 		},
 		{
 			Name: prefix + "reactivar",
@@ -56,17 +68,74 @@ func (b *botState) passNow(ctx context.Context, req commands.Request) (commands.
 	}
 	go func() {
 		defer passing.Unlock()
-		res := onePass(ctx, b.cfg, b.store, b.log, false)
-		if err := b.bot.To(req.ChatID()).Text(ctx, telegram.Escape(res.Summary()), nil); err != nil {
-			b.log.Error("could not send the pass", "err", err)
+		for _, a := range b.accounts {
+			res := onePass(ctx, b.cfg, b.accounts, a, b.log, false)
+			if err := b.bot.To(req.ChatID()).Text(ctx, telegram.Escape(res.Summary()), nil); err != nil {
+				b.log.Error("could not send the pass", "err", err)
+			}
 		}
 	}()
 	return commands.Say("Empiezo la pasada, te aviso al acabar."), nil
 }
 
+// listings shares the lock with the passes: two renewals at once would each roll the cookie.
+func (b *botState) listings(ctx context.Context, _ commands.Request) (commands.Reply, error) {
+	if !passing.TryLock() {
+		return commands.Reply{}, errPassRunning
+	}
+	defer passing.Unlock()
+
+	var blocks []string
+	for _, a := range b.accounts {
+		client, err := openClient(ctx, b.cfg, a, b.log)
+		var items []wallapop.Item
+		if err == nil {
+			items, err = client.MyItems(ctx)
+		}
+		if err != nil {
+			blocks = append(blocks, titled(a.Name, "⚠️ "+telegram.Escape(err.Error())))
+			continue
+		}
+		blocks = append(blocks, titled(a.Name, listingLines(items)))
+	}
+	return commands.Say(strings.Join(blocks, "\n\n")), nil
+}
+
+// Telegram cuts a message at 4096 characters.
+const listingsShown = 25
+
+func listingLines(items []wallapop.Item) string {
+	if len(items) == 0 {
+		return "Sin anuncios"
+	}
+	var lines []string
+	for i, item := range items {
+		if i == listingsShown {
+			lines = append(lines, fmt.Sprintf("y %d más", len(items)-listingsShown))
+			break
+		}
+		line := fmt.Sprintf(`<a href="https://es.wallapop.com/item/%s">%s</a>, %.0f €`,
+			telegram.Escape(item.Slug), telegram.Escape(item.Title), item.Price.Amount)
+		switch {
+		case item.NeedsReactivation():
+			line += " (caducado)"
+		case item.IsReserved():
+			line += " (reservado)"
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func titled(name, body string) string {
+	if name == "" {
+		return body
+	}
+	return "<b>" + telegram.Escape(name) + "</b>\n" + body
+}
+
 func status(last reactivate.Result, ok bool, next time.Time, sess *session.Session, now time.Time) string {
 	var b strings.Builder
-	b.WriteString("<b>Catálogo de Wallapop</b>\n")
 	switch {
 	case !ok:
 		b.WriteString("Última pasada: ninguna todavía\n")

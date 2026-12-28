@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/reactivate"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
 )
@@ -24,9 +25,43 @@ func get(t *testing.T, h *Health) (int, map[string]any) {
 	return rec.Code, body
 }
 
+func one(dir string, store *session.Store) []*account.Account {
+	return []*account.Account{{Dir: dir, Store: store}}
+}
+
+func first(t *testing.T, body map[string]any) map[string]any {
+	t.Helper()
+	list, _ := body["accounts"].([]any)
+	if len(list) == 0 {
+		t.Fatalf("no accounts in %v", body)
+	}
+	return list[0].(map[string]any)
+}
+
+func TestHealthTakesTheWorstAccount(t *testing.T) {
+	accounts, err := account.Open(t.TempDir(), []string{"north", "south", "west"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, left := range []time.Duration{20 * 24 * time.Hour, -time.Hour, 12 * time.Hour} {
+		sess := session.New("a.b.c.d.e")
+		sess.Expires = time.Now().Add(left)
+		if err := accounts[i].Store.Save(sess); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, body := get(t, &Health{Accounts: accounts, WarnBefore: 72 * time.Hour})
+	if body["status"] != "down" {
+		t.Errorf("status is %q, expected down", body["status"])
+	}
+	if got := first(t, body); got["account"] != "north" || got["status"] != "ok" {
+		t.Errorf("the healthy account reads %v", got)
+	}
+}
+
 func TestHealthAnswers200WithNoSession(t *testing.T) {
 	dir := t.TempDir()
-	code, body := get(t, &Health{Version: "test", DataDir: dir, Store: session.NewStore(dir)})
+	code, body := get(t, &Health{Version: "test", Accounts: one(dir, session.NewStore(dir))})
 
 	if code != http.StatusOK {
 		t.Fatalf("answered %d, expected 200 while the process is alive", code)
@@ -45,15 +80,15 @@ func TestHealthReportsTheSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, body := get(t, &Health{Version: "test", DataDir: dir, Store: store, WarnBefore: 72 * time.Hour})
+	code, body := get(t, &Health{Version: "test", Accounts: one(dir, store), WarnBefore: 72 * time.Hour})
 	if code != http.StatusOK {
 		t.Fatalf("answered %d", code)
 	}
 	if body["status"] != "ok" {
 		t.Errorf("status is %q, expected ok", body["status"])
 	}
-	if days, _ := body["renewable_days_left"].(float64); days < 19 || days > 20 {
-		t.Errorf("renewable_days_left is %v, expected about 20", body["renewable_days_left"])
+	if days, _ := first(t, body)["renewable_days_left"].(float64); days < 19 || days > 20 {
+		t.Errorf("renewable_days_left is %v, expected about 20", first(t, body)["renewable_days_left"])
 	}
 }
 
@@ -66,7 +101,7 @@ func TestHealthWarnsOnAnExpiringSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, body := get(t, &Health{DataDir: dir, Store: store, WarnBefore: 72 * time.Hour})
+	_, body := get(t, &Health{Accounts: one(dir, store), WarnBefore: 72 * time.Hour})
 	if body["status"] != "warn" {
 		t.Errorf("status is %q, expected warn", body["status"])
 	}
@@ -78,11 +113,11 @@ func TestHealthKeepsTheSpecificReason(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, body := get(t, &Health{DataDir: dir, Store: session.NewStore(dir)})
+	_, body := get(t, &Health{Accounts: one(dir, session.NewStore(dir))})
 	if body["status"] != "down" {
 		t.Errorf("status is %q, expected down", body["status"])
 	}
-	if got, _ := body["session"].(string); !strings.Contains(got, "no session imported") {
+	if got, _ := first(t, body)["session"].(string); !strings.Contains(got, "no session imported") {
 		t.Errorf("session reads %q, expected the session's own reason", got)
 	}
 }
@@ -99,11 +134,11 @@ func TestHealthReportsAPassThatNeedsAHuman(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, body := get(t, &Health{DataDir: dir, Store: store, WarnBefore: 72 * time.Hour})
+	_, body := get(t, &Health{Accounts: one(dir, store), WarnBefore: 72 * time.Hour})
 	if body["status"] != "down" {
 		t.Errorf("status is %q, expected down", body["status"])
 	}
-	if got, _ := body["session"].(string); !strings.Contains(got, "rejected") {
+	if got, _ := first(t, body)["session"].(string); !strings.Contains(got, "rejected") {
 		t.Errorf("session reads %q, expected the pass error", got)
 	}
 }
@@ -118,8 +153,8 @@ func TestHealthCarriesTheLastRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, body := get(t, &Health{DataDir: dir, Store: store})
-	last, ok := body["last_run"].(map[string]any)
+	_, body := get(t, &Health{Accounts: one(dir, store)})
+	last, ok := first(t, body)["last_run"].(map[string]any)
 	if !ok {
 		t.Fatalf("no last_run in %v", body)
 	}

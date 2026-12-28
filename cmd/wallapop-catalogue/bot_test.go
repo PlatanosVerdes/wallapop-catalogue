@@ -7,6 +7,7 @@ import (
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/reactivate"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
 func TestStatusOfAQuietPass(t *testing.T) {
@@ -42,5 +43,23 @@ func TestOutcomeCountsFailures(t *testing.T) {
 	res := reactivate.Result{Expired: 3, Reactivated: []string{"a", "b"}, Failures: []reactivate.Failure{{ID: "c"}}}
 	if got := outcome(res); got != "2 de 3 caducados reactivados, ⚠️ 1 fallidos" {
 		t.Errorf("outcome reads %q", got)
+	}
+}
+
+func TestListingLines(t *testing.T) {
+	yes := &wallapop.Flag{Flag: true}
+	got := listingLines([]wallapop.Item{
+		{Title: "Tent <big>", Slug: "tent-1", Price: wallapop.Price{Amount: 1100}, Reserved: yes},
+		{Title: "Boots", Slug: "boots-2", Price: wallapop.Price{Amount: 110}, Expired: yes},
+		{Title: "Lamp", Slug: "lamp-3", Price: wallapop.Price{Amount: 10}},
+	})
+	want := `<a href="https://es.wallapop.com/item/tent-1">Tent &lt;big&gt;</a>, 1100 € (reservado)
+<a href="https://es.wallapop.com/item/boots-2">Boots</a>, 110 € (caducado)
+<a href="https://es.wallapop.com/item/lamp-3">Lamp</a>, 10 €`
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if got := listingLines(make([]wallapop.Item, listingsShown+3)); !strings.HasSuffix(got, "\ny 3 más") {
+		t.Errorf("a long list ends in %q", got[len(got)-20:])
 	}
 }

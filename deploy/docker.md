@@ -27,6 +27,7 @@ Entry for its `docker-compose.yml`:
       # Shared with other services; this one is its only reader of updates.
       WALLA_TELEGRAM_TOKEN: ${TELEGRAM_BOT_SERVICES}
       WALLA_TELEGRAM_CHAT: ${WALLA_TELEGRAM_CHAT}
+      WALLA_ACCOUNTS: ${WALLA_ACCOUNTS:-}
     volumes:
       - ${APP_CONFIG_PATH}/wallapop-catalogue:/data
 ```
