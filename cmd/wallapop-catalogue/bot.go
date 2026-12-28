@@ -166,7 +166,7 @@ func (b *botState) startPass(ctx context.Context, chat string, kind passKind, dr
 	if !passing.TryLock() {
 		return errPassRunning
 	}
-	message, err := draw(panel{text: "Renovando, puede tardar media hora", keys: keyboard(menuRow())})
+	message, err := draw(panel{text: isWaiting + "Renovando, puede tardar media hora", keys: keyboard(menuRow())})
 	if err != nil {
 		passing.Unlock()
 		return err

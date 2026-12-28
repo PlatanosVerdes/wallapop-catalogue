@@ -18,15 +18,21 @@ An unknown command and its answer go away with the next command or button, or af
 What you write is never deleted unless it is in a card. Telegram only lets a bot delete for 48 hours:
 what it can no longer delete stays, without its buttons if it was a card.
 
-The menu has a line per account not hidden with its listings, those expired and those inactive, and what needs the owner: a
+The menu has a line per account not hidden with its active listings, those expired and those inactive, and what needs the owner: a
 session to sign in again, a pass that failed, or the holidays. "Renovar N caducados" shows only when there
 is something to renew. It counts neither what is left to expire nor the accounts hidden or with their renewals off,
 and a pass started from it leaves those accounts alone. A pass does not cover the screen if you moved on.
+There is a button per account with its name, or just 📦 Anuncios when only one shows.
 
 Texts are short and say nothing twice: the text says what there is, and the buttons what can be done. With
 several accounts a notice ends in "para" and the account's name; with a single one the name never shows.
 Labels, toasts and what follows a full stop or a colon begin with a capital; what a person or Wallapop wrote
 stays as it is.
+
+Each action has one icon, the same everywhere, in the table of `look.go`. There is none in the switches, which have
+✅ or ⬜, in ‹ Volver and ‹ Menú, in the links to Wallapop, in the yes of a question, or in what is chosen from a list, like
+an account or a number of days. A message has one blue button at most, the likely next step. Green accepts or pays, and red
+cannot be undone. A label that would be cut on a phone gets a row of its own.
 
 What cannot be undone, costs money or writes to somebody asks first, naming the listing, its price, the
 person and the account. Only an answer written in a card goes at once, and so does its Reintentar while it is
@@ -80,7 +86,7 @@ A session written anywhere else, to a person, to nobody or under a photo or a fi
 and never sent. The bot knows it by its looks: whole, in several lines, inside a link, or a piece of 120
 characters or more. It does not see a shorter piece, what a file has inside, or a message edited later.
 
-Quitar cuenta asks first, and changes nothing in Wallapop. It warns of offers still waiting. What the
+Quitar asks first, and changes nothing in Wallapop. It warns of offers still waiting. What the
 account has under way ends before it goes. Its messages stay without buttons, and an answer to them is
 refused. The last account cannot be removed. Buttons of a removed account, or of an older version that had
 its position, do nothing.
@@ -173,11 +179,19 @@ A price offer and a paid sale are two things, with ids that have nothing to do w
 
 ### 💶 An offer
 
-Nobody has paid yet. Its card says how much is offered of what you ask, for which listing and by whom, and
-has a button only for what Wallapop lets you do right then: Aceptar, Proponer, which is a counter-offer, and
-Rechazar. When it is not your turn, or the offer is over, it has none and ends with a line that says how it
-stands: your counter-offer waits, accepted, rejected, expired or bought. A status the bot does not know is
-shown as Wallapop writes it. If the offer cannot be read, the notice comes with the text of the chat and the
+Nobody has paid yet. The first line of its card says how it stands, and then come the listing, how much is offered
+of what you ask, and by whom:
+
+| | |
+| :--- | :--- |
+| 💶 | It waits for you |
+| ⏳ | Your answer is on its way, or it is the other person's turn |
+| ✅ ❌ ⌛ 🛒 | Accepted, rejected, expired, bought |
+| ⚠️ | Your answer was not sent |
+| ❓ | Nobody knows, or a status the bot does not know, as Wallapop writes it |
+
+It has a button only for what Wallapop lets you do right then: Aceptar, Proponer, which is a counter-offer, and
+Rechazar. If the offer cannot be read, the notice comes with the text of the chat and the
 link, and the card gets its price and buttons once it can: it is tried up to 10 times, and again with any
 news in that conversation.
 

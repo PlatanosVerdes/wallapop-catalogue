@@ -263,7 +263,7 @@ func (b *botState) pickPanel(a *account.Account, sel selection, page int) panel 
 	turns := at.turns(func(page int) string { return fmt.Sprint(viewPickPage, refOf(a.Name), ":", sel.id, ":", page) })
 	last := []telegram.Button{backTo(fmt.Sprint(viewAccount, refOf(a.Name)))}
 	if chosen := len(sel.chosen()); chosen > 0 {
-		last = append(last, styled(fmt.Sprintf("Borrar %d", chosen), fmt.Sprint(viewDeleteAsk, refOf(a.Name), ":", sel.id), red))
+		last = append(last, styled(fmt.Sprint(iconDelete, "Borrar ", chosen), fmt.Sprint(viewDeleteAsk, refOf(a.Name), ":", sel.id), red))
 	}
 	return panel{text: text, keys: keyboard(append(rows, turns, last)...)}
 }
@@ -351,7 +351,7 @@ func (b *botState) tellDamaged(ctx context.Context, a *account.Account) {
 	var err error
 	if damaged != nil {
 		_, err = b.bot.To(b.cfg.TelegramChat).Send(ctx, "⚠️ No puedo leer los ajustes"+b.ofAccount(a)+
-			". Te aviso de todo y no renuevo nada hasta que los guardes", keyboard(append(menuRow(), nav("Ajustes", settingsView(refOf(a.Name))))))
+			". Te aviso de todo y no renuevo nada hasta que los guardes", keyboard(append(menuRow(), styled(iconAccounts+"Ajustes", settingsView(refOf(a.Name)), blue))))
 	}
 	if err == nil {
 		err = b.book.SetDamaged(a.Name, damaged != nil)

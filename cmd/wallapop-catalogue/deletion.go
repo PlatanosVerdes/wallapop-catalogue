@@ -52,7 +52,7 @@ func (b *botState) startDeletion(ctx context.Context, a *account.Account, messag
 		return errors.New("no lo puedo guardar, no he borrado nada")
 	}
 	chat := b.bot.To(b.cfg.TelegramChat)
-	shown := chat.EditText(ctx, message, "Borrando "+count(len(chosen), "anuncio", "anuncios")+"…", nil)
+	shown := chat.EditText(ctx, message, isWaiting+"Borrando "+count(len(chosen), "anuncio", "anuncios")+"…", nil)
 	b.work(laneDelete, a, func() {
 		if shown == nil {
 			ctx, cancel := a.Within(ctx)
@@ -159,7 +159,7 @@ func (b *botState) finishDeletion(ctx context.Context, id string) {
 	name, keys := "", keyboard(menuRow())
 	if a, ok := b.accountNamed(d.Account); ok {
 		name = b.label(a)
-		keys = keyboard(append(menuRow(), nav("Anuncios", fmt.Sprint(viewAccount, refOf(a.Name)))))
+		keys = keyboard(append(menuRow(), nav(iconListings+"Anuncios", fmt.Sprint(viewAccount, refOf(a.Name)))))
 		b.checkTried(ctx, a, &d)
 		b.dropGone(a, d)
 	}
@@ -234,6 +234,9 @@ func deletionReport(account string, d inbox.Deletion) string {
 		done = count(gone, "anuncio borrado", "anuncios borrados")
 	}
 	text := named(account, done)
+	if gone > 0 {
+		text = iconDelete + text
+	}
 	if d.Cut {
 		text += "\n⚠️ Me he reiniciado a medias, no sigo borrando"
 	}

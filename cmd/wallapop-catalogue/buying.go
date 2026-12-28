@@ -146,8 +146,11 @@ func (b *botState) listingPanel(ctx context.Context, slug string) (panel, wallap
 			if name := b.label(a); name != "" {
 				label = "Ofrecer con " + name
 			}
-			from = append(from, nav(label, viewOf(viewBuy, refOf(a.Name))))
+			from = append(from, nav(iconOffer+label, viewOf(viewBuy, refOf(a.Name))))
 		}
+	}
+	if len(from) == 1 {
+		from[0].Style = blue
 	}
 	chat := wallapop.Conversation{ItemID: item.ID, Item: item.Title, ItemSlug: slug, Price: item.Price, WithID: item.SellerID}
 	text := listingTitle(chat) + standing + trouble
@@ -297,7 +300,7 @@ func bidProblem(asking, amount wallapop.Price) string {
 func (b *botState) bidAgain(a *account.Account, chat wallapop.Conversation, problem string) panel {
 	return panel{
 		text: "⚠️ " + problem + ". No he enviado nada\n" + itemName(chat) + b.fromLine(a, chat),
-		keys: keyboard([]telegram.Button{backTo(pressCard), nav("Otro precio", pressBid)}),
+		keys: keyboard([]telegram.Button{backTo(pressCard), styled(iconOffer+"Otro precio", pressBid, blue)}),
 	}
 }
 
@@ -444,7 +447,7 @@ func offerMade(link inbox.Link, now wallapop.Offer, failed, unread error) (deal 
 func offerRow(link inbox.Link) []telegram.Button {
 	fresh := link.Deal.Offer.ID == "" && (link.Live || link.Buy) && !link.Chat.Mine && link.Chat.ItemID != ""
 	if fresh || link.Deal.State == inbox.DealDraft {
-		return []telegram.Button{nav(makeBid, pressBid)}
+		return []telegram.Button{nav(iconOffer+makeBid, pressBid)}
 	}
 	return dealRow(link)
 }

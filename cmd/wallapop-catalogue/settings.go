@@ -60,18 +60,26 @@ func (b *botState) visible() []*account.Account { return slices.DeleteFunc(b.acc
 
 // hiddenPanel is the menu, and Mensajes, when there is no account to show.
 func (b *botState) hiddenPanel() panel {
-	text, to := "Tu cuenta está oculta", "Cuenta"
+	text, to := "Tu cuenta está oculta", b.settingsButton()
 	if b.accounts.Several() {
-		text, to = "Tus cuentas están ocultas", "Cuentas"
+		text = "Tus cuentas están ocultas"
 	}
-	return panel{text: text, keys: keyboard([]telegram.Button{nav(to, viewSettings)})}
+	to.Style = blue
+	return panel{text: text, keys: keyboard([]telegram.Button{to})}
+}
+
+func (b *botState) settingsButton() telegram.Button {
+	if b.accounts.Several() {
+		return nav(iconAccounts+"Cuentas", viewSettings)
+	}
+	return nav(iconAccounts+"Cuenta", viewSettings)
 }
 
 func shownButton(a *account.Account, chosen settings.Settings) telegram.Button {
 	if chosen.On(settings.Shown) {
-		return nav("Ocultar", settingsView(refOf(a.Name), settings.Shown, switchOff))
+		return nav(iconHide+"Ocultar", settingsView(refOf(a.Name), settings.Shown, switchOff))
 	}
-	return nav("Mostrar", settingsView(refOf(a.Name), settings.Shown, switchOn))
+	return nav(iconShow+"Mostrar", settingsView(refOf(a.Name), settings.Shown, switchOn))
 }
 
 func willRenew(a *account.Account) string {
@@ -101,7 +109,7 @@ func (b *botState) onSettings(ctx context.Context, press commands.Press, args []
 	notice := ""
 	switch {
 	case len(args) == 2 && args[1] == accountKey:
-		return "", b.askSession(ctx, press, args[0], "<b>Nueva sesión</b>"+b.ofAccount(a))
+		return "", b.askSession(ctx, press, args[0], titleOf(iconSession, "Nueva sesión")+b.ofAccount(a))
 	case len(args) > 1 && !b.accounts.Several() && (args[1] == accountRemove || slices.Equal(args[1:], []string{string(settings.Shown), switchOff})):
 		return "Es la única cuenta", show(b.settingsPanel(a, time.Now()))
 	case len(args) == 2 && args[1] == accountRemove:
@@ -134,7 +142,7 @@ func (b *botState) settingsHome(ctx context.Context) panel {
 	if !b.accounts.Several() {
 		return b.settingsPanel(b.accounts.List()[0], now)
 	}
-	lines := []string{"<b>Cuentas</b>"}
+	lines := []string{titleOf(iconAccounts, "Cuentas")}
 	var accounts []telegram.Button
 	for _, read := range b.readVacations(ctx, b.accounts.List(), menuLimit) {
 		a := read.account
@@ -145,7 +153,7 @@ func (b *botState) settingsHome(ctx context.Context) panel {
 			line = signInAgain
 		}
 		if read.now.On {
-			line += ", 🏖 " + untilLine(read.now)
+			line += ", " + iconHolidays + untilLine(read.now)
 		}
 		chosen, err := a.Settings.Load()
 		if err != nil {
@@ -157,7 +165,7 @@ func (b *botState) settingsHome(ctx context.Context) panel {
 		lines = append(lines, named(b.label(a), line))
 		accounts = append(accounts, nav(b.label(a), settingsView(refOf(a.Name))))
 	}
-	rows := append(inPairs(accounts), []telegram.Button{nav("Vacaciones", viewVacation), addButton()}, menuRow())
+	rows := append(inPairs(accounts), []telegram.Button{nav(iconHolidays+"Vacaciones", viewVacation), addButton()}, menuRow())
 	return panel{text: strings.Join(lines, "\n"), keys: keyboard(rows...)}
 }
 
@@ -177,7 +185,7 @@ func (b *botState) settingsPanel(a *account.Account, now time.Time) panel {
 	}
 	if err != nil {
 		lines = append(lines, "⚠️ No puedo leer lo que elegiste. No renuevo hasta que lo guardes.")
-		save = []telegram.Button{nav("Guardar así", settingsView(refOf(a.Name), settings.Renewals, switchOn))}
+		save = []telegram.Button{nav(iconSave+"Guardar así", settingsView(refOf(a.Name), settings.Renewals, switchOn))}
 		if !rejected {
 			save[0].Style = blue
 		}
@@ -192,7 +200,7 @@ func (b *botState) settingsPanel(a *account.Account, now time.Time) panel {
 	back, other := menuRow(), addButton()
 	if b.accounts.Several() {
 		back = accountsRow()
-		other = nav("Quitar cuenta", settingsView(refOf(a.Name), accountRemove))
+		other = nav(iconRemove+"Quitar", settingsView(refOf(a.Name), accountRemove))
 	}
 	var key []telegram.Button
 	if !rejected {
@@ -202,9 +210,9 @@ func (b *botState) settingsPanel(a *account.Account, now time.Time) panel {
 	if !b.accounts.Several() && chosen.On(settings.Shown) {
 		key, owner = nil, append(key, other)
 	}
-	return panel{text: titled(b.label(a), strings.Join(lines, "\n")), keys: keyboard(first, save,
-		[]telegram.Button{toggles[0].button(a, chosen), toggles[1].button(a, chosen)},
-		[]telegram.Button{toggles[2].button(a, chosen), nav("Vacaciones", vacationView(refOf(a.Name)))},
-		key, owner, back,
-	)}
+	rows := [][]telegram.Button{first, save,
+		{toggles[0].button(a, chosen), toggles[1].button(a, chosen)},
+		{toggles[2].button(a, chosen), nav(iconHolidays+"Vacaciones", vacationView(refOf(a.Name)))},
+		key}
+	return panel{text: titled(b.label(a), strings.Join(lines, "\n")), keys: keyboard(append(append(rows, inPairs(owner)...), back)...)}
 }

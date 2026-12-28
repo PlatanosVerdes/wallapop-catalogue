@@ -1,37 +1,39 @@
 == Menu
-**north** 4 anuncios, 2 caducados, 1 inactivo
-**south** 23 anuncios
-[Renovar 1 caducado]
+🐱 **Catapop**
+**north** 2 anuncios activos, 2 caducados, 1 inactivo
+**south** 23 anuncios activos
+[♻️ Renovar 1 caducado]{blue}
 [north] [south]
-[Mensajes] [Cuentas]
+[💬 Mensajes] [⚙️ Cuentas]
 
 == Account, listings
 **north**
-4 anuncios, 2 caducados, 1 inactivo
+2 anuncios activos, 2 caducados, 1 inactivo
 [⏰ Mesa, 40 €]
 [💤 Estantería, 30 €]
 [💤 Sofá, 90 €]
 [🔖 Silla, 15 €]
 [Lámpara, 12 €]
-[‹ Menú] [Borrar varios]
+[🗑 Borrar varios]
+[‹ Menú]
 
 == Listing, expired
-**Mesa**
+⏰ **Mesa**
 40 €, caducado
-[Renovar]{blue}
-[‹ Volver] [Wallapop]{link} [Borrar]
+[♻️ Renovar]{blue}
+[‹ Volver] [Wallapop]{link} [🗑 Borrar]
 
 == Listing, expired and let go
-**Estantería**
+💤 **Estantería**
 30 €, caducado, no se renueva
-[Renovar]
-[‹ Volver] [Wallapop]{link} [Borrar]
+[♻️ Renovar]
+[‹ Volver] [Wallapop]{link} [🗑 Borrar]
 
 == Listing, over the limit
-**Sofá**
+💤 **Sofá**
 90 €, inactivo por el límite de anuncios
-[Activar]{blue}
-[‹ Volver] [Wallapop]{link} [Borrar]
+[▶️ Activar]{blue}
+[‹ Volver] [Wallapop]{link} [🗑 Borrar]
 
 == Activate, question
 ¿Activar **Sofá**, 90 €, de **north**?
@@ -40,28 +42,29 @@
 == Activated
 **Sofá**
 90 €
-[Reservar] [✅ Se renueva]
-[‹ Volver] [Wallapop]{link} [Borrar]
+[🔖 Reservar] [✅ Se renueva]
+[‹ Volver] [Wallapop]{link} [🗑 Borrar]
 
 (toast) Activado
 
 == Listing, reserved
-**Silla**
+🔖 **Silla**
 15 €, reservado
-[Quitar reserva] [✅ Se renueva]
-[‹ Volver] [Wallapop]{link} [Borrar]
+[🔓 Quitar reserva]
+[✅ Se renueva]
+[‹ Volver] [Wallapop]{link} [🗑 Borrar]
 
 == Listing
 **Lámpara**
 12 €
-[Reservar] [✅ Se renueva]
-[‹ Volver] [Wallapop]{link} [Borrar]
+[🔖 Reservar] [✅ Se renueva]
+[‹ Volver] [Wallapop]{link} [🗑 Borrar]
 
 == Listing, not to be renewed
 **Lámpara**
 12 €
-[Reservar] [⬜ Se renueva]
-[‹ Volver] [Wallapop]{link} [Borrar]
+[🔖 Reservar] [⬜ Se renueva]
+[‹ Volver] [Wallapop]{link} [🗑 Borrar]
 
 (toast) No se renovará
 
@@ -80,7 +83,7 @@ Wallapop no deja cambiarlo ahora
 
 == Listings, first page
 **south**
-23 anuncios, página 1 de 3
+23 anuncios activos, página 1 de 3
 [Libro 1, 5 €]
 [Libro 2, 5 €]
 [Libro 3, 5 €]
@@ -91,12 +94,13 @@ Wallapop no deja cambiarlo ahora
 [Libro 8, 5 €]
 [Libro 9, 5 €]
 [Libro 10, 5 €]
-[Siguientes]
-[‹ Menú] [Borrar varios]
+[➡️ Siguientes]
+[🗑 Borrar varios]
+[‹ Menú]
 
 == Listings, second page
 **south**
-23 anuncios, página 2 de 3
+23 anuncios activos, página 2 de 3
 [Libro 11, 5 €]
 [Libro 12, 5 €]
 [Libro 13, 5 €]
@@ -107,8 +111,9 @@ Wallapop no deja cambiarlo ahora
 [Libro 18, 5 €]
 [Libro 19, 5 €]
 [Libro 20, 5 €]
-[Anteriores] [Siguientes]
-[‹ Menú] [Borrar varios]
+[⬅️ Anteriores] [➡️ Siguientes]
+[🗑 Borrar varios]
+[‹ Menú]
 
 == Delete several
 ¿Cuáles borro de **south**?
@@ -123,7 +128,7 @@ Página 1 de 3
 [⬜ Libro 8, 5 €]
 [⬜ Libro 9, 5 €]
 [⬜ Libro 10, 5 €]
-[Siguientes]
+[➡️ Siguientes]
 [‹ Volver]
 
 == Delete several, ticked in two pages
@@ -139,8 +144,8 @@ Página 2 de 3
 [⬜ Libro 18, 5 €]
 [⬜ Libro 19, 5 €]
 [⬜ Libro 20, 5 €]
-[Anteriores] [Siguientes]
-[‹ Volver] [Borrar 2]{red}
+[⬅️ Anteriores] [➡️ Siguientes]
+[‹ Volver] [🗑 Borrar 2]{red}
 
 == Delete several, question
 ¿Borrar 2 anuncios de **south**?
@@ -151,11 +156,11 @@ Libro 12, 5 €
 [‹ Volver] [Sí, borrar 2]{red}
 
 == Deleted
-**south** 1 anuncio borrado
+🗑 **south** 1 anuncio borrado
 
 ⚠️ Sin borrar:
 Libro 12, 5 €: Answered 500
-[‹ Menú] [Anuncios]
+[‹ Menú] [📦 Anuncios]
 
 == Account without listings
 **south**
@@ -164,10 +169,10 @@ Sin anuncios
 
 == Listings that cannot be read
 ⚠️ **south** Answered 500
-[‹ Menú] [Reintentar]
+[‹ Menú] [🔄 Reintentar]{blue}
 
 == Renewing
-Renovando, puede tardar media hora
+⏳ Renovando, puede tardar media hora
 [‹ Menú]
 
 == Renewed
@@ -176,11 +181,11 @@ Renovando, puede tardar media hora
 [‹ Menú]
 
 == Accounts
-**Cuentas**
+⚙️ **Cuentas**
 **north** sesión para 41 días
 **south** sesión para 23 días
 [north] [south]
-[Vacaciones] [➕ Añadir]
+[🏖 Vacaciones] [➕ Añadir]
 [‹ Menú]
 
 == Account
@@ -188,9 +193,9 @@ Renovando, puede tardar media hora
 Sesión para 41 días
 Última pasada hh:mm, 2 de 3 renovados, 1 caducado se queda así
 [✅ Mensajes] [✅ Ofertas]
-[✅ Renovar] [Vacaciones]
-[Nueva sesión]
-[Ocultar] [Quitar cuenta]
+[✅ Renovar] [🏖 Vacaciones]
+[🔑 Nueva sesión]
+[🙈 Ocultar] [🚪 Quitar]
 [‹ Volver]
 
 (toast) Sin avisos de mensajes
@@ -202,15 +207,15 @@ Sesión para 41 días
 Sesión para 41 días
 Última pasada hh:mm, 2 de 3 renovados, 1 caducado se queda así
 [⬜ Mensajes] [⬜ Ofertas]
-[⬜ Renovar] [Vacaciones]
-[Nueva sesión]
-[Ocultar] [Quitar cuenta]
+[⬜ Renovar] [🏖 Vacaciones]
+[🔑 Nueva sesión]
+[🙈 Ocultar] [🚪 Quitar]
 [‹ Volver]
 
 (toast) No renuevo nada
 
 == New session
-**Nueva sesión** de **north**
+🔑 **Nueva sesión** de **north**
 Hace falta un ordenador: Abre es.wallapop.com con esa cuenta y copia la cookie __Secure-next-auth.session-token
 [‹ Volver]
 
@@ -218,35 +223,36 @@ Hace falta un ordenador: Abre es.wallapop.com con esa cuenta y copia la cookie _
 Pega aquí la cookie, la borro al leerla
 
 == Remove account, question
-¿Quitar **north** de Catapop?
+¿Quitar **north** del bot?
 En Wallapop no se borra nada. Dejo de avisar y de renovar, y para volver hará falta la cookie.
 [‹ Volver] [Sí, quitar]{red}
 
 == Accounts, a dead session
-**Cuentas**
+⚙️ **Cuentas**
 **north** sesión para 41 días
 **south** ⚠️ hay que volver a entrar
 [north] [south]
-[Vacaciones] [➕ Añadir]
+[🏖 Vacaciones] [➕ Añadir]
 [‹ Menú]
 
 == Account, a dead session
 **south**
 ⚠️ Hay que volver a entrar
-[Nueva sesión]{blue}
+[🔑 Nueva sesión]{blue}
 [✅ Mensajes] [✅ Ofertas]
-[✅ Renovar] [Vacaciones]
-[Ocultar] [Quitar cuenta]
+[✅ Renovar] [🏖 Vacaciones]
+[🙈 Ocultar] [🚪 Quitar]
 [‹ Volver]
 
 == Menu, a dead session
-**north** 4 anuncios, 2 caducados, 1 inactivo
+🐱 **Catapop**
+**north** 2 anuncios activos, 2 caducados, 1 inactivo
 **south** ⚠️ hay que volver a entrar
 [north] [south]
-[Mensajes] [Cuentas]
+[💬 Mensajes] [⚙️ Cuentas]{blue}
 
 == Add account
-**Añadir cuenta**
+➕ **Añadir cuenta**
 Hace falta un ordenador: Abre es.wallapop.com con esa cuenta y copia la cookie __Secure-next-auth.session-token
 [‹ Volver]
 
@@ -262,27 +268,27 @@ Pega aquí la cookie, la borro al leerla
 Sesión sin renovar todavía
 Sin pasadas todavía
 [✅ Mensajes] [✅ Ofertas]
-[✅ Renovar] [Vacaciones]
-[Nueva sesión]
-[Ocultar] [Quitar cuenta]
+[✅ Renovar] [🏖 Vacaciones]
+[🔑 Nueva sesión]
+[🙈 Ocultar] [🚪 Quitar]
 [‹ Volver]
 
 (toast) Añadida
 
 == New session, of another user
 ⚠️ Ya tienes esa cuenta
-[‹ Volver] [Reintentar]
+[‹ Volver] [🔄 Reintentar]{blue}
 
 == New session, changed
-Sesión de **User <9>** cambiada
+✅ Sesión de **User <9>** cambiada
 [‹ Volver]
 
 == New session, refused by Wallapop
 ⚠️ Wallapop no acepta esa sesión
-[‹ Volver] [Reintentar]
+[‹ Volver] [🔄 Reintentar]{blue}
 
 == Account removed
-**User <9>** quitada
+✅ **User <9>** quitada
 [‹ Volver]
 
 == Holidays
@@ -297,13 +303,13 @@ Sesión de **User <9>** cambiada
 🏖 **Todas**, ¿hasta cuándo?
 [7 días, dd/mm] [14 días, dd/mm]
 [1 mes, dd/mm] [45 días, dd/mm]
-[‹ Volver] [Otra fecha]
+[‹ Volver] [📅 Otra fecha]
 
 == Holidays, another date
 🏖 **Todas**, ¿hasta cuándo?
 [7 días, dd/mm] [14 días, dd/mm]
 [1 mes, dd/mm] [45 días, dd/mm]
-[Cancelar]
+[🚫 Cancelar]
 
 == Holidays, prompt
 ¿Hasta qué día? Como 15/1
@@ -313,7 +319,7 @@ Sesión de **User <9>** cambiada
 ⚠️ «32/1» no es una fecha, escríbela como 15/1
 [7 días, dd/mm] [14 días, dd/mm]
 [1 mes, dd/mm] [45 días, dd/mm]
-[‹ Volver] [Otra fecha]
+[‹ Volver] [📅 Otra fecha]
 
 == Holidays, question
 🏖 ¿Vacaciones en **north** y **south** hasta el **dd/mm/yyyy**?
@@ -325,43 +331,44 @@ Seguirán visibles
 == Holidays, set
 🏖 **north** hasta el dd/mm
 🏖 **south** hasta el dd/mm
-[‹ Menú] [Cambiar]
+[‹ Menú] [🏖 Cambiar]
 
 == Menu, on holiday
-**north** 4 anuncios, 2 caducados, 1 inactivo
+🐱 **Catapop**
+**north** 2 anuncios activos, 2 caducados, 1 inactivo
 🏖 Hasta el dd/mm
-**south** 23 anuncios
+**south** 23 anuncios activos
 🏖 Hasta el dd/mm
-[Renovar 1 caducado]
+[♻️ Renovar 1 caducado]{blue}
 [north] [south]
-[Mensajes] [Cuentas]
-[Vacaciones]
+[💬 Mensajes] [⚙️ Cuentas]
+[🏖 Vacaciones]
 
 == Accounts, on holiday
-**Cuentas**
+⚙️ **Cuentas**
 **north** sesión para 41 días, 🏖 hasta el dd/mm
 **south** sesión para 23 días, 🏖 hasta el dd/mm
 [north] [south]
-[Vacaciones] [➕ Añadir]
+[🏖 Vacaciones] [➕ Añadir]
 [‹ Menú]
 
 == Holidays, one account
 🏖 **north**, hasta el dd/mm
 [7 días, dd/mm] [14 días, dd/mm]
 [1 mes, dd/mm] [45 días, dd/mm]
-[Acabar ahora]
-[‹ Volver] [Otra fecha]
+[🏁 Acabar ahora]
+[‹ Volver] [📅 Otra fecha]
 
 == Holidays, over
 **north** ya no está de vacaciones
-[‹ Menú] [Cambiar]
+[‹ Menú] [🏖 Cambiar]
 
 == Holidays, not changed
 **north** ⚠️ no ha cambiado: Answered 500
-[‹ Menú] [Cambiar]
+[‹ Menú] [🏖 Cambiar]
 
 == Messages
-**Mensajes**, página 1 de 2
+💬 **Mensajes**, página 1 de 2
 [💬 Ana, Mesa, north]
 [Luis 1, Libro 3, south]
 [Luis 2, Libro 3, south]
@@ -372,22 +379,22 @@ Seguirán visibles
 [Luis 7, Libro 3, south]
 [Luis 8, Libro 3, south]
 [Luis 9, Libro 3, south]
-[Siguientes]
+[➡️ Siguientes]
 [‹ Menú]
 
 == Messages, second page
-**Mensajes**, página 2 de 2
+💬 **Mensajes**, página 2 de 2
 [Luis 10, Libro 3, south]
 [Luis 11, Libro 3, south]
 [Luis 12, Libro 3, south]
-[Anteriores]
+[⬅️ Anteriores]
 [‹ Menú]
 
 == Messages, an account fails
-**Mensajes**
+💬 **Mensajes**
 ⚠️ **south** Answered 500
 [💬 Ana, Mesa, north]
-[‹ Menú] [Reintentar]
+[‹ Menú] [🔄 Reintentar]
 
 == Conversation
 💬 **Ana, para north**
@@ -398,7 +405,7 @@ Hola, son 40 €
 
 **Ana** hh:mm
 ¿Sigue disponible?
-[‹ Volver] [Responder]{blue} [Wallapop]{link}
+[‹ Volver] [↩️ Responder]{blue} [Wallapop]{link}
 
 == Conversation, answering
 💬 **Ana, para north**
@@ -409,7 +416,7 @@ Hola, son 40 €
 
 **Ana** hh:mm
 ¿Sigue disponible?
-[‹ Volver] [Cancelar] [Wallapop]{link}
+[‹ Volver] [🚫 Cancelar] [Wallapop]{link}
 
 == Conversation, prompt
 ¿Qué le digo a **Ana**?
@@ -421,7 +428,7 @@ Mesa, 40 €
 
 Hola
 ¿Sigue disponible?
-[Responder]{blue} [Chat] [Wallapop]{link}
+[↩️ Responder]{blue} [💬 Chat] [Wallapop]{link}
 
 == Message, answering
 💬 **Ana, para north**
@@ -429,7 +436,7 @@ Mesa, 40 €
 
 Hola
 ¿Sigue disponible?
-[Cancelar] [Chat] [Wallapop]{link}
+[🚫 Cancelar] [💬 Chat] [Wallapop]{link}
 
 == Message, prompt
 ¿Qué le digo a **Ana**?
@@ -444,7 +451,7 @@ Hola
 
 **Tú**
 Sí, claro ✓
-[Responder]{blue} [Chat] [Wallapop]{link}
+[↩️ Responder]{blue} [💬 Chat] [Wallapop]{link}
 
 == Message, not sent
 💬 **Ana, para north**
@@ -459,8 +466,8 @@ Sí, claro ✓
 **Tú**
 ¿Te viene bien hoy?
 ⚠️ No enviado: Answered 500
-[Reintentar]{blue} [Descartar]
-[Responder] [Chat] [Wallapop]{link}
+[🔄 Reintentar]{blue} [🧹 Descartar]
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Message, two not sent
 💬 **Ana, para north**
@@ -479,9 +486,11 @@ Sí, claro ✓
 **Tú**
 O mañana
 ⚠️ 2. No enviado: Answered 500
-[Reintentar 1]{blue} [Descartar 1]
-[Reintentar 2] [Descartar 2]
-[Responder] [Chat] [Wallapop]{link}
+[🔄 Reintentar 1]{blue}
+[🧹 Descartar 1]
+[🔄 Reintentar 2]
+[🧹 Descartar 2]
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Message, answered while the bot was off
 💬 **Bea, para south**
@@ -492,8 +501,8 @@ Hola
 **Tú**
 Te lo guardo
 ⚠️ No enviado: Me ha llegado tarde
-[Reintentar]{blue} [Descartar]
-[Responder] [Chat] [Wallapop]{link}
+[🔄 Reintentar]{blue} [🧹 Descartar]
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Late answer, question
 ¿Enviarlo igual a Bea, para south? Es de hace 3 horas
@@ -510,8 +519,8 @@ Bici, 120 €
 
 Hola
 Es tuya
-[Hacer oferta]
-[Responder]{blue} [Chat] [Wallapop]{link}
+[💶 Hacer oferta]
+[↩️ Responder]{blue} [💬 Chat] [Wallapop]{link}
 
 == Message, in doubt
 💬 **Gema (vende), para north**
@@ -525,16 +534,17 @@ Es tuya
 **Tú**
 Voy
 ❓ No sé si le ha llegado, compruébalo en Wallapop
-[Hacer oferta]
-[Descartar]
-[Responder]{blue} [Chat] [Wallapop]{link}
+[💶 Hacer oferta]
+[🧹 Descartar]
+[↩️ Responder]{blue} [💬 Chat] [Wallapop]{link}
 
 == Offer
-💶 **90 €** de 160 €
+💶 **Nueva oferta**
 Mesa
+**90 €** de 160 €
 Ana, para north
-[Aceptar]{green} [Proponer] [Rechazar]{red}
-[Responder] [Chat] [Wallapop]{link}
+[✅ Aceptar]{green} [💶 Proponer] [❌ Rechazar]{red}
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Accept, question
 ¿Aceptar **90 €** de 160 €?
@@ -544,11 +554,12 @@ Tendrá 24 h para comprar
 [‹ Volver] [Sí, aceptar]{green}
 
 == Accepted
-💶 **90 €** de 160 €
+✅ **Oferta aceptada**
 Mesa
+**90 €** de 160 €
 Ana, para north
-Aceptada, tiene 24 h para comprar
-[Responder] [Chat] [Wallapop]{link}
+Tiene 24 h para comprar
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Reject, question
 ¿Rechazar **90 €** de 160 €?
@@ -557,18 +568,19 @@ Bea, para north
 [‹ Volver] [Sí, rechazar]{red}
 
 == Rejected
-💶 **90 €** de 160 €
+❌ **Oferta rechazada**
 Mesa
+**90 €** de 160 €
 Bea, para north
-Rechazada
-[Responder] [Chat] [Wallapop]{link}
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Counter-offer, asking the price
-💶 **90 €** de 160 €
+💶 **Nueva oferta**
 Mesa
+**90 €** de 160 €
 Carla, para north
-[Aceptar]{green} [Proponer] [Rechazar]{red}
-[Cancelar] [Chat] [Wallapop]{link}
+[✅ Aceptar]{green} [💶 Proponer] [❌ Rechazar]{red}
+[🚫 Cancelar] [💬 Chat] [Wallapop]{link}
 
 == Counter-offer, prompt
 ¿Cuánto propones? Más de 90 € y hasta 160 €
@@ -579,7 +591,7 @@ Carla, para north
 ⚠️ 80 € no es más de lo que ofrece. No he enviado nada
 Mesa
 Carla, para north
-[‹ Volver] [Otro precio]
+[‹ Volver] [💶 Otro precio]{blue}
 
 == Counter-offer, question
 ¿Proponer **120 €**? Ofrece 90 €
@@ -588,47 +600,48 @@ Carla, para north
 [‹ Volver] [Sí, proponer]{green}
 
 == Counter-offer, sent
-💶 **120 €** de 160 €
+⏳ **Contraoferta enviada**
 Mesa
+**120 €** de 160 €
 Carla, para north
-⏳ Contraoferta enviada
-[Responder] [Chat] [Wallapop]{link}
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Offer, the other one has to answer
-💶 **90 €** de 160 €
+⏳ **Falta que responda**
 Desk & lamp
+**90 €** de 160 €
 Ana <3, para south
-⏳ Falta que responda
-[Responder] [Chat] [Wallapop]{link}
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Offer, expired
-💶 **90 €** de 160 €
+⌛ **Oferta caducada**
 Desk & lamp
+**90 €** de 160 €
 Ana <3, para south
-Caducada
-[Responder] [Chat] [Wallapop]{link}
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Offer, bought
-💶 **90 €** de 160 €
+🛒 **Oferta comprada**
 Desk & lamp
+**90 €** de 160 €
 Ana <3, para south
-Comprada
-[Responder] [Chat] [Wallapop]{link}
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Offer, unknown status
-💶 **90 €** de 160 €
+❓ **Wallapop dice: En revisión**
 Desk & lamp
+**90 €** de 160 €
 Ana <3, para south
-Wallapop dice: En revisión
-[Responder] [Chat] [Wallapop]{link}
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Offer, several listings and no counter-offer
-💶 **90 €** de 160 €
+💶 **Nueva oferta**
 Desk & lamp
+**90 €** de 160 €
 Ana <3, para south
 **Es por 3 anuncios**
-[Aceptar]{green} [Rechazar]{red}
-[Responder] [Chat] [Wallapop]{link}
+[✅ Aceptar]{green} [❌ Rechazar]{red}
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Offer that cannot be read
 💶 **Oferta**
@@ -637,47 +650,52 @@ Ana <3, para south
 
 Ana <3 ha hecho una oferta de 90,00€.
 Mírala en Wallapop
-[Responder] [Chat] [Wallapop]{link}
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Rejection refused by Wallapop
-💶 **90 €** de 160 €
+⚠️ **Wallapop no lo ha hecho**
 Desk & lamp
+**90 €** de 160 €
 Ana <3, para south
-⚠️ Wallapop no lo ha hecho: Answered 409
-[Aceptar]{green} [Proponer] [Rechazar]{red}
-[Responder] [Chat] [Wallapop]{link}
+Answered 409
+[✅ Aceptar]{green} [💶 Proponer] [❌ Rechazar]{red}
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Rejection in doubt
-💶 **90 €** de 160 €
+❓ **No sé si le ha llegado tu respuesta**
 Desk & lamp
+**90 €** de 160 €
 Ana <3, para south
-❓ No sé si le ha llegado tu respuesta. Compruébalo en Wallapop.
-[Responder] [Chat] [Wallapop]{link}
+Compruébalo en Wallapop.
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Offer changed before the yes
-💶 **70 €** de 160 €
+💶 **Nueva oferta**
 Desk & lamp
+**70 €** de 160 €
 Ana <3, para south
-[Aceptar]{green} [Proponer] [Rechazar]{red}
-[Responder] [Chat] [Wallapop]{link}
+[✅ Aceptar]{green} [💶 Proponer] [❌ Rechazar]{red}
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 (toast) La oferta ha cambiado, mírala
 
 == Accepted at another price
-💶 **70 €** de 160 €
+✅ **Oferta aceptada**
 Desk & lamp
+**70 €** de 160 €
 Ana <3, para south
-Aceptada, tiene 24 h para comprar
+Tiene 24 h para comprar
 ⚠️ **Aceptaste 90 € y Wallapop muestra 70 €**
-[Responder] [Chat] [Wallapop]{link}
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Sale
-🛒 **Vendido, 100 €**
+🛒 **Vendido**
 Libro 2
+**100 €**
 Dani, para south
 Elige el envío antes del **dd/mm hh:mm**
 [Elegir envío]{blue}{link}
-[Responder] [Chat]
+[↩️ Responder] [💬 Chat]
 
 == Sale that cannot be found
 🛒 **Venta**
@@ -685,7 +703,7 @@ Libro 4, 5 €
 Eva, para south
 
 ¡Has hecho una venta!
-[Responder]{blue} [Chat] [Wallapop]{link}
+[↩️ Responder]{blue} [💬 Chat] [Wallapop]{link}
 
 == Shipping
 📦 **Envío**
@@ -693,15 +711,15 @@ Libro 5, 5 €
 Fran, para south
 
 Ya puedes preparar el paquete
-[Responder]{blue} [Chat] [Wallapop]{link}
+[↩️ Responder]{blue} [💬 Chat] [Wallapop]{link}
 
 == Message of a seller
 💬 **Gema (vende), para south**
 Bici, 10 €
 
 Hola
-[Hacer oferta]
-[Responder]{blue} [Chat] [Wallapop]{link}
+[💶 Hacer oferta]
+[↩️ Responder]{blue} [💬 Chat] [Wallapop]{link}
 
 == Offer to make, prompt
 ¿Cuánto ofreces? Pide 10 €, mínimo 7 €
@@ -712,7 +730,7 @@ Gema, desde south
 ⚠️ 6 € es menos del mínimo, 7 €. No he enviado nada
 Bici
 Gema, desde south
-[‹ Volver] [Otro precio]
+[‹ Volver] [💶 Otro precio]{blue}
 
 == Offer to make, question
 ¿Ofrecer **7 €** de 10 €?
@@ -729,21 +747,21 @@ Gema, desde south
 (toast) El precio ha cambiado, míralo
 
 == Offer made
-💶 **7 €** de 9 €
+⏳ **Oferta enviada**
 Bici
+**7 €** de 9 €
 Gema (vende), desde south
-⏳ Oferta enviada
-[Responder] [Chat] [Wallapop]{link}
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 (toast) Oferta enviada
 
 == Offer made, the seller proposes
-💶 **8 €** de 9 €
+💶 **Nueva contraoferta**
 Bici
+**8 €** de 9 €
 Gema (vende), desde south
-Gema propone 8 €
-[Aceptar]{green} [Proponer] [Rechazar]{red}
-[Responder] [Chat] [Wallapop]{link}
+[✅ Aceptar]{green} [💶 Proponer] [❌ Rechazar]{red}
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Offer made, accept the counter-offer, question
 ¿Aceptar **8 €** de 9 €?
@@ -764,40 +782,43 @@ Gema (vende), para south
 [‹ Volver] [Sí, proponer]{green}
 
 == Offer made, accepted
-💶 **8 €** de 9 €
+✅ **Oferta aceptada**
 Bici
+**8 €** de 9 €
 Gema (vende), desde south
-Aceptada, tienes 24 h para comprar
+Tienes 24 h para comprar
 [Comprar]{blue}{link}
-[Responder] [Chat]
+[↩️ Responder] [💬 Chat]
 
 == Offer made, rejected
-💶 **8 €** de 9 €
+❌ **Oferta rechazada**
 Bici
+**8 €** de 9 €
 Gema (vende), desde south
-Rechazada
-[Otra oferta]
-[Responder] [Chat] [Wallapop]{link}
+[💶 Otra oferta]{blue}
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Offer to make, refused by Wallapop
-💶 **7 €** de 10 €
+⚠️ **Wallapop no la ha enviado**
 Bici
+**7 €** de 10 €
 Gema (vende), desde south
-⚠️ Wallapop no la ha enviado: Answered 409
-[Otra oferta]
-[Responder] [Chat] [Wallapop]{link}
+Answered 409
+[💶 Otra oferta]{blue}
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Offer to make, in doubt
-💶 **7 €** de 10 €
+❓ **No sé si ha llegado**
 Bici
+**7 €** de 10 €
 Gema (vende), desde south
-❓ No sé si ha llegado. Compruébalo en Wallapop.
-[Responder] [Chat] [Wallapop]{link}
+Compruébalo en Wallapop.
+[↩️ Responder] [💬 Chat] [Wallapop]{link}
 
 == Pasted listing
 **Bici**, 10 €
-[Ofrecer con north]
-[Ofrecer con south]
+[💶 Ofrecer con north]
+[💶 Ofrecer con south]
 [Wallapop]{link}
 
 == Pasted listing, prompt
@@ -812,10 +833,10 @@ Desde south
 [‹ Volver] [Sí, ofrecer]{green}
 
 == Pasted listing, offer made
-💶 **7 €** de 10 €
+⏳ **Oferta enviada**
 Bici
+**7 €** de 10 €
 Desde south
-⏳ Oferta enviada
 [Wallapop]{link}
 
 == Pasted listing with an open offer
@@ -835,7 +856,8 @@ Solo un enlace cada vez
 No enviado. ¿Para quién es?
 [Bea, Libro 1, south]
 [Ana, Mesa, north]
-[Para nadie] [Otra persona]
+[🚫 Para nadie]
+[💬 Otra persona]
 
 == Text to nobody, question
 ¿Enviar a **Ana** desde **north**?
@@ -852,7 +874,7 @@ Hola
 
 **Tú**
 Sí, a las cinco ✓
-[Responder]{blue} [Chat] [Wallapop]{link}
+[↩️ Responder]{blue} [💬 Chat] [Wallapop]{link}
 
 (toast) Enviando…
 
@@ -865,10 +887,10 @@ No conozco ese comando
 == Warning, a dead session
 ⚠️ **south: Hay que volver a entrar**
 Hasta entonces no aviso ni renuevo
-[Nueva sesión]{blue}
+[🔑 Nueva sesión]{blue}
 
 == Warning, the session is back
-**south** vuelve a funcionar
+✅ **south** vuelve a funcionar
 
 == Warning, messages may be missing
 ⚠️ Puede que me haya saltado algún mensaje o venta de **south**
@@ -882,7 +904,7 @@ Hasta entonces no aviso ni renuevo
 ⚠️ **Hay algo que no puedo leer**
 Mesa, 40 €
 Ana, para south
-[Responder]{blue} [Chat] [Wallapop]{link}
+[↩️ Responder]{blue} [💬 Chat] [Wallapop]{link}
 
 == Warning, the list was lost
 ⚠️ He perdido la lista de los que dejas caducar de **south**. Márcalos otra vez: No renuevo nada durante un día
@@ -890,32 +912,34 @@ Ana, para south
 
 == Warning, the settings were lost
 ⚠️ No puedo leer los ajustes de **south**. Te aviso de todo y no renuevo nada hasta que los guardes
-[‹ Menú] [Ajustes]
+[‹ Menú] [⚙️ Ajustes]{blue}
 
 == Account, damaged settings
 **south**
 ⚠️ Sin sesión
 Sin pasadas todavía
 ⚠️ No puedo leer lo que elegiste. No renuevo hasta que lo guardes.
-[Guardar así]{blue}
+[💾 Guardar así]{blue}
 [✅ Mensajes] [✅ Ofertas]
-[✅ Renovar] [Vacaciones]
-[Nueva sesión]
-[Ocultar] [Quitar cuenta]
+[✅ Renovar] [🏖 Vacaciones]
+[🔑 Nueva sesión]
+[🙈 Ocultar] [🚪 Quitar]
 [‹ Volver]
 
 == One account, menu
-4 anuncios, 2 caducados, 1 inactivo
-[Renovar 1 caducado]
-[Anuncios] [Mensajes]
-[Cuenta]
+🐱 **Catapop**
+2 anuncios activos, 2 caducados, 1 inactivo
+[♻️ Renovar 1 caducado]{blue}
+[📦 Anuncios]
+[💬 Mensajes] [⚙️ Cuenta]
 
 == One account, settings
 Sesión para 41 días
 Última pasada hh:mm, 2 de 3 renovados, 1 caducado se queda así
 [✅ Mensajes] [✅ Ofertas]
-[✅ Renovar] [Vacaciones]
-[Nueva sesión] [➕ Añadir]
+[✅ Renovar] [🏖 Vacaciones]
+[🔑 Nueva sesión]
+[➕ Añadir]
 [‹ Menú]
 
 == Account, hidden
@@ -924,19 +948,19 @@ Sesión para 23 días
 Última pasada hh:mm, nada caducado
 Oculta: Solo te aviso de las ventas
 [✅ Mensajes] [✅ Ofertas]
-[✅ Renovar] [Vacaciones]
-[Nueva sesión]
-[Mostrar] [Quitar cuenta]
+[✅ Renovar] [🏖 Vacaciones]
+[🔑 Nueva sesión]
+[👁 Mostrar] [🚪 Quitar]
 [‹ Volver]
 
 (toast) Cuenta oculta
 
 == Accounts, one hidden
-**Cuentas**
+⚙️ **Cuentas**
 **north** sesión para 41 días
 **south** oculta, sesión para 23 días
 [north] [south]
-[Vacaciones] [➕ Añadir]
+[🏖 Vacaciones] [➕ Añadir]
 [‹ Menú]
 
 == Holidays, one account hidden
@@ -948,28 +972,31 @@ Oculta: Solo te aviso de las ventas
 [‹ Volver]
 
 == Menu, one account hidden
-**north** 4 anuncios, 2 caducados, 1 inactivo
-[Renovar 1 caducado]
-[north]
-[Mensajes] [Cuentas]
+🐱 **Catapop**
+**north** 2 anuncios activos, 2 caducados, 1 inactivo
+[♻️ Renovar 1 caducado]{blue}
+[📦 Anuncios]
+[💬 Mensajes] [⚙️ Cuentas]
 
 == Menu, every account hidden
+🐱 **Catapop**
 Tus cuentas están ocultas
-[Cuentas]
+[⚙️ Cuentas]{blue}
 
 (toast) Cuenta visible
 
 == One account, menu while hidden
+🐱 **Catapop**
 Tu cuenta está oculta
-[Cuenta]
+[⚙️ Cuenta]{blue}
 
 == One account, hidden
 Sesión para 41 días
 Última pasada hh:mm, 2 de 3 renovados, 1 caducado se queda así
 Oculta: Solo te aviso de las ventas
 [✅ Mensajes] [✅ Ofertas]
-[✅ Renovar] [Vacaciones]
-[Nueva sesión]
-[Mostrar] [➕ Añadir]
+[✅ Renovar] [🏖 Vacaciones]
+[🔑 Nueva sesión]
+[👁 Mostrar] [➕ Añadir]
 [‹ Menú]
 

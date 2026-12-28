@@ -28,7 +28,7 @@ func TestAHiddenAccountIsOnlyInCuentas(t *testing.T) {
 		t.Errorf("it says %q", got)
 	}
 	m := d.through(t, id, "Volver", "Menú")
-	if want := []string{"Renovar 2 caducados", "north", "Mensajes | Cuentas"}; m.text != "<b>north</b> 4 anuncios, 2 caducados" || !slices.Equal(rowsOf(m), want) {
+	if want := []string{"♻️ Renovar 2 caducados", "📦 Anuncios", "💬 Mensajes | ⚙️ Cuentas"}; m.text != menuTitle+"<b>north</b> 2 anuncios activos, 2 caducados" || !slices.Equal(rowsOf(m), want) {
 		t.Errorf("the menu has %q under\n%s", rowsOf(m), m.text)
 	}
 	if got := rowsOf(d.tap(t, id, "Mensajes")); !slices.Equal(got, []string{"Ana <3, Desk & lamp, north", "‹ Menú"}) {
@@ -53,7 +53,7 @@ func TestWithEveryAccountHiddenTheMenuLeadsToCuentas(t *testing.T) {
 	wants(t, m.text, "Tus cuentas están ocultas")
 	wants(t, d.tap(t, id, "Cuentas").text, "<b>north</b> oculta, ", "<b>south</b> oculta, ")
 
-	d.through(t, id, "south", "Quitar cuenta", "Sí, quitar", "Volver")
+	d.through(t, id, "south", "Quitar", "Sí, quitar", "Volver")
 	m = d.tap(t, id, "Mostrar")
 	if d.phone.toast() != "Cuenta visible" || m.has("Ocultar") || m.has("Mostrar") {
 		t.Errorf("the last one says %q and has %q", d.phone.toast(), rowsOf(m))
@@ -115,7 +115,7 @@ func TestALooseTextIsNotForAHiddenAccount(t *testing.T) {
 	d.notice(t, 0, inbox.Notice{Kind: inbox.Message, Chat: person("c1", "Ana", "Desk", 5), Messages: texts("hi")})
 	d.turn(t, 1, settings.Shown, false)
 	d.reply(7, 0, "at five")
-	if got := rowsOf(d.phone.last(t)); !slices.Equal(got, []string{"Ana, Desk, north", "Para nadie | Otra persona"}) {
+	if got := rowsOf(d.phone.last(t)); !slices.Equal(got, []string{"Ana, Desk, north", "🚫 Para nadie", "💬 Otra persona"}) {
 		t.Errorf("it offers %q", got)
 	}
 	d.reply(8, card.id, "at six")

@@ -433,7 +433,7 @@ func TestALooseTextCanBeSent(t *testing.T) {
 	text := "Yes & <no>"
 	d.reply(7, 0, text)
 	hint := d.phone.last(t)
-	if len(hint.keys.Rows) != looseShown+1 {
+	if len(hint.keys.Rows) != looseShown+2 {
 		t.Fatalf("it offers %+v", hint.keys)
 	}
 	// Telegram sends the question with the message it hangs from.

@@ -161,7 +161,7 @@ func TestBrowsingTheListings(t *testing.T) {
 	_, l, c := newBot(t)
 	press(l, "a:"+refOf("north"))
 	text, keys := c.last()
-	wants(t, text, "N O.", "2 anuncios")
+	wants(t, text, "N O.", "1 anuncio activo, 1 caducado")
 	wants(t, keys, "🔖 Tent", "⏰ Boots, 110 €", "i:"+refOf("north")+":boots2")
 
 	press(l, "i:"+refOf("north")+":tent1")
@@ -197,7 +197,7 @@ func TestADeadSessionAndUnknownTargets(t *testing.T) {
 	}
 	press(l, "i:"+refOf("north")+":nope")
 	text, _ = c.last()
-	wants(t, text, "N O.", "2 anuncios")
+	wants(t, text, "N O.", "1 anuncio activo, 1 caducado")
 }
 
 func TestThePassReportsInThePanel(t *testing.T) {
@@ -232,10 +232,10 @@ func TestAPanelTelegramLostIsSentAgain(t *testing.T) {
 func TestTheCountsOfAnAccount(t *testing.T) {
 	t.Parallel()
 	for want, now := range map[string]tally{
-		"1 anuncio, 1 caducado":               {all: 1, expired: 1},
-		"5 anuncios, 2 caducados, 1 inactivo": {all: 6, inactive: 1, expired: 2},
-		"sin anuncios":                        {},
-		"0 anuncios, 2 inactivos":             {all: 2, inactive: 2},
+		"0 anuncios activos, 1 caducado":              {all: 1, expired: 1},
+		"3 anuncios activos, 2 caducados, 1 inactivo": {all: 6, inactive: 1, expired: 2},
+		"sin anuncios":                    {},
+		"0 anuncios activos, 2 inactivos": {all: 2, inactive: 2},
 	} {
 		if got := now.String(); got != want {
 			t.Errorf("it reads %q, want %q", got, want)

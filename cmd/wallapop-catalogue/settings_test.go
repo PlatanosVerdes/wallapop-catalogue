@@ -139,7 +139,7 @@ func TestQuietNews(t *testing.T) {
 	d.phone.set(func(p *phone) { p.frozen = false })
 	d.tellPending(t.Context())
 	d.lanes.Wait()
-	wants(t, d.phone.message(m.id).text, "Comprada")
+	wants(t, d.phone.message(m.id).text, "Oferta comprada")
 	d.expectChat(t, 1)
 }
 
@@ -154,7 +154,7 @@ func TestAnsweringWorksWithEverythingOff(t *testing.T) {
 	d.reply(7, m.id, "hello")
 	wants(t, d.phone.message(m.id).text, "hello ✓")
 	d.hit(m.id, d.question(t, m.id, "Aceptar"))
-	wants(t, d.phone.message(m.id).text, "Aceptada")
+	wants(t, d.phone.message(m.id).text, "Oferta aceptada")
 	d.expectDone(t, "send c: hello", "accept "+offerID)
 }
 
@@ -172,9 +172,9 @@ func rowsOf(m shown) []string {
 
 func TestTheCardsAreCompact(t *testing.T) {
 	t.Parallel()
-	const one = "Responder | Chat | Wallapop"
+	const one = "↩️ Responder | 💬 Chat | Wallapop"
 	d, m := withOffer(t)
-	if got := rowsOf(m); !slices.Equal(got, []string{"Aceptar | Proponer | Rechazar", one}) {
+	if got := rowsOf(m); !slices.Equal(got, []string{"✅ Aceptar | 💶 Proponer | ❌ Rechazar", one}) {
 		t.Errorf("an offer has %q", got)
 	}
 	ask := d.tap(t, m.id, "Proponer")
@@ -184,7 +184,7 @@ func TestTheCardsAreCompact(t *testing.T) {
 	d.reply(7, d.phone.last(t).id, "95")
 	d.tap(t, ask.id, "Sí")
 	m = d.phone.message(m.id)
-	if m.text != "💶 <b>95 €</b> de 160 €\nDesk &amp; lamp\nAna &lt;3, para south\n⏳ Contraoferta enviada" || !slices.Equal(rowsOf(m), []string{one}) {
+	if m.text != "⏳ <b>Contraoferta enviada</b>\nDesk &amp; lamp\n<b>95 €</b> de 160 €\nAna &lt;3, para south" || !slices.Equal(rowsOf(m), []string{one}) {
 		t.Errorf("it shows %q\n%s", rowsOf(m), m.text)
 	}
 	d.shops[1].fail["send"] = errors.New("boom")
@@ -194,7 +194,7 @@ func TestTheCardsAreCompact(t *testing.T) {
 		t.Errorf("a message has %q", rowsOf(talk))
 	}
 	d.reply(8, talk.id, "no")
-	if got := rowsOf(d.phone.last(t)); !slices.Equal(got, []string{"Reintentar | Descartar", one}) {
+	if got := rowsOf(d.phone.last(t)); !slices.Equal(got, []string{"🔄 Reintentar | 🧹 Descartar", one}) {
 		t.Errorf("a failed answer has %q", got)
 	}
 }
@@ -505,7 +505,7 @@ func TestAnOfferDeclinedInTheOldVersion(t *testing.T) {
 	link.Deal.Outcome = "❌ La has rechazado."
 	d.tie(m.id, link)
 	d.redraw(t.Context(), m.id)
-	if got := d.phone.message(m.id).text; strings.Contains(got, "❌") || !strings.HasSuffix(got, "\nRechazada") {
+	if got := d.phone.message(m.id).text; got != "❌ <b>Oferta rechazada</b>\nDesk &amp; lamp, 160 €\n<b>90 €</b>\nAna &lt;3, para south" {
 		t.Errorf("it says %q", got)
 	}
 	d.notice(t, 1, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("hi")})
@@ -537,7 +537,7 @@ func TestRenewingAgainWithTheRenewalsOff(t *testing.T) {
 
 func TestTheMenuCountsWhatThereIsToRenew(t *testing.T) {
 	t.Parallel()
-	const counts = "<b>south</b> 4 anuncios, 2 caducados"
+	const counts = "<b>south</b> 2 anuncios activos, 2 caducados"
 	expired := &wallapop.Flag{Flag: true}
 	for name, tc := range map[string]struct {
 		last  reactivate.Result
@@ -545,14 +545,14 @@ func TestTheMenuCountsWhatThereIsToRenew(t *testing.T) {
 		text  string
 		renew string
 	}{
-		"none expired":        {last: reactivate.Result{Catalogue: 4}, text: "<b>south</b> 4 anuncios"},
-		"one left to expire":  {last: reactivate.Result{Catalogue: 4, Expired: 1, LetGo: 1}, text: counts, renew: "Renovar 1 caducado"},
+		"none expired":        {last: reactivate.Result{Catalogue: 4}, text: "<b>south</b> 4 anuncios activos"},
+		"one left to expire":  {last: reactivate.Result{Catalogue: 4, Expired: 1, LetGo: 1}, text: counts, renew: "♻️ Renovar 1 caducado"},
 		"all left to expire":  {last: reactivate.Result{Catalogue: 4, LetGo: 2}, text: counts},
-		"one renewed":         {last: reactivate.Result{Catalogue: 4, Expired: 3, Reactivated: []string{"a"}}, text: counts, renew: "Renovar 2 caducados"},
+		"one renewed":         {last: reactivate.Result{Catalogue: 4, Expired: 3, Reactivated: []string{"a"}}, text: counts, renew: "♻️ Renovar 2 caducados"},
 		"renewals off":        {last: reactivate.Result{Catalogue: 4, Expired: 2}, set: func(t *testing.T, d *desk) { d.turn(t, 1, settings.Renewals, false) }, text: counts},
 		"a dead session":      {last: reactivate.Result{Expired: 2, Error: "x", NeedsHuman: true}, text: "<b>south</b> " + signInAgain},
 		"a failed pass":       {last: reactivate.Result{Error: "x"}, text: "<b>south</b> ⚠️ la última pasada falló"},
-		"a pass that stopped": {last: reactivate.Result{Catalogue: 4, Expired: 2, Error: "x"}, text: counts + "\n⚠️ La última pasada falló", renew: "Renovar 2 caducados"},
+		"a pass that stopped": {last: reactivate.Result{Catalogue: 4, Expired: 2, Error: "x"}, text: counts + "\n⚠️ La última pasada falló", renew: "♻️ Renovar 2 caducados"},
 		"the list was lost": {last: reactivate.Result{Catalogue: 4, Expired: 2}, set: func(t *testing.T, d *desk) {
 			if err := os.WriteFile(filepath.Join(d.at(1).Dir, "let_expire.json"), []byte("{"), 0o600); err != nil {
 				t.Fatal(err)
@@ -566,12 +566,12 @@ func TestTheMenuCountsWhatThereIsToRenew(t *testing.T) {
 			if _, err := d.load(t.Context(), d.at(1)); err != nil {
 				t.Fatal(err)
 			}
-		}, text: counts, renew: "Renovar 1 caducado"},
+		}, text: counts, renew: "♻️ Renovar 1 caducado"},
 		"an older list": {last: reactivate.Result{Catalogue: 4, Expired: 2, StartedAt: time.Now().Add(time.Minute)}, set: func(t *testing.T, d *desk) {
 			if _, err := d.load(t.Context(), d.at(1)); err != nil {
 				t.Fatal(err)
 			}
-		}, text: counts, renew: "Renovar 2 caducados"},
+		}, text: counts, renew: "♻️ Renovar 2 caducados"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -583,7 +583,7 @@ func TestTheMenuCountsWhatThereIsToRenew(t *testing.T) {
 				tc.set(t, d)
 			}
 			p := d.homePanel(t.Context())
-			if _, south, _ := strings.Cut(p.text, "\n"); south != tc.text {
+			if _, south, _ := strings.Cut(strings.TrimPrefix(p.text, menuTitle), "\n"); south != tc.text {
 				t.Errorf("it reads %q", p.text)
 			}
 			first := p.keys.Rows[0][0].Text

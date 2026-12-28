@@ -106,7 +106,7 @@ func (b *botState) people(a *account.Account, chat wallapop.Conversation) string
 }
 
 func (b *botState) talkTitle(a *account.Account, chat wallapop.Conversation) string {
-	return "💬 <b>" + b.whoLine(a, chat, "para") + "</b>\n" + itemLine(chat)
+	return titleOf(iconMessages, b.whoLine(a, chat, "para")) + "\n" + itemLine(chat)
 }
 
 func personOf(chat wallapop.Conversation) string { return cmp.Or(chat.With, "Alguien") }
@@ -152,9 +152,9 @@ func (b *botState) tell(ctx context.Context, a *account.Account, notice inbox.No
 		link.Text = b.paidText(a, chat, *paid)
 	} else {
 		title := map[inbox.Kind]string{
-			inbox.OfferNews: "💶 <b>Oferta</b>",
-			inbox.Sale:      "🛒 <b>Venta</b>",
-			inbox.Shipping:  "📦 <b>Envío</b>",
+			inbox.OfferNews: titleOf(isOffer, "Oferta"),
+			inbox.Sale:      titleOf(isSold, "Venta"),
+			inbox.Shipping:  titleOf(isShipping, "Envío"),
 		}[notice.Kind]
 		link.Text = title + "\n" + b.about(a, chat) + "\n\n" + telegram.Escape(cmp.Or(telegram.Cut(first.Text, bodyLimit), onlyInApp))
 	}
@@ -183,8 +183,8 @@ func (b *botState) sendCard(ctx context.Context, link inbox.Link) error {
 // tellRefused says that there is something new without its text.
 func (b *botState) tellRefused(ctx context.Context, link inbox.Link) error {
 	b.log.Error("telegram refused a notice, sending it without its text")
-	id, err := b.bot.To(b.cfg.TelegramChat).Send(ctx, "💬 Hay un mensaje que no puedo enseñar, míralo en Wallapop",
-		keyboard([]telegram.Button{styled("Responder", pressAnswer, blue)}))
+	id, err := b.bot.To(b.cfg.TelegramChat).Send(ctx, iconMessages+"Hay un mensaje que no puedo enseñar, míralo en Wallapop",
+		keyboard([]telegram.Button{styled(iconAnswer+"Responder", pressAnswer, blue)}))
 	if err == nil {
 		b.tie(id, inbox.Link{Account: link.Account, Chat: link.Chat})
 	}
@@ -453,7 +453,7 @@ func (b *botState) sessionBack(ctx context.Context, a *account.Account) {
 	if id == 0 {
 		return
 	}
-	text := named(b.label(a), "vuelve a funcionar")
+	text := isDone + named(b.label(a), "vuelve a funcionar")
 	if err := b.bot.To(b.cfg.TelegramChat).EditText(ctx, id, text, nil); err != nil {
 		b.log.Error("could not rewrite a warning", "err", err)
 	}
@@ -620,7 +620,7 @@ func (b *botState) talksPanel(ctx context.Context, page int) panel {
 					r.waits, r.at = !chat.Messages[0].Mine, chat.Messages[0].At
 				}
 				if r.waits {
-					r.label = "💬 " + r.label
+					r.label = iconMessages + r.label
 				}
 				read[i] = append(read[i], r)
 			}
@@ -646,7 +646,7 @@ func (b *botState) talksPanel(ctx context.Context, page int) panel {
 
 func (l talkList) panel(page int) panel {
 	at := pageOfList(len(l.rows), page)
-	text := "<b>Mensajes</b>"
+	text := titleOf(iconMessages, "Mensajes")
 	if note := at.note(); note != "" {
 		text += ", " + note
 	}
@@ -659,7 +659,7 @@ func (l talkList) panel(page int) panel {
 	switch {
 	case l.trouble != "":
 		text += l.trouble
-		last = append(last, nav("Reintentar", viewTalks))
+		last = append(last, nav(iconRetry+"Reintentar", viewTalks))
 	case len(l.rows) == 0:
 		text += "\nNo hay conversaciones"
 	}
@@ -689,10 +689,10 @@ func (b *botState) talkPanel(a *account.Account, chat wallapop.Conversation, pag
 	}
 	var row []telegram.Button
 	if page < len(pages)-1 {
-		row = append(row, turn("Anteriores", page+1))
+		row = append(row, turn(iconPrevious+"Anteriores", page+1))
 	}
 	if page > 0 {
-		row = append(row, turn("Siguientes", page-1))
+		row = append(row, turn(iconNext+"Siguientes", page-1))
 	}
 	keys := talkPanelKeys(a, chat, false)
 	keys = keyboard(append([][]telegram.Button{row}, keys.Rows...)...)
@@ -701,9 +701,9 @@ func (b *botState) talkPanel(a *account.Account, chat wallapop.Conversation, pag
 
 // talkPanelKeys cancels by opening the conversation again: moving in the menu closes its prompt.
 func talkPanelKeys(a *account.Account, chat wallapop.Conversation, asking bool) *telegram.Keyboard {
-	talk := styled("Responder", fmt.Sprint(viewWrite, refOf(a.Name), ":", refOf(chat.ID)), blue)
+	talk := styled(iconAnswer+"Responder", fmt.Sprint(viewWrite, refOf(a.Name), ":", refOf(chat.ID)), blue)
 	if asking {
-		talk = nav("Cancelar", talkView(a, chat))
+		talk = nav(iconCancel+"Cancelar", talkView(a, chat))
 	}
 	url := chatsURL
 	if chat.ItemSlug != "" {
@@ -711,7 +711,7 @@ func talkPanelKeys(a *account.Account, chat wallapop.Conversation, asking bool) 
 	}
 	var bid []telegram.Button
 	if !chat.Mine && chat.ItemID != "" {
-		bid = []telegram.Button{nav(makeBid, fmt.Sprint(viewBid, refOf(a.Name), ":", refOf(chat.ID)))}
+		bid = []telegram.Button{nav(iconOffer+makeBid, fmt.Sprint(viewBid, refOf(a.Name), ":", refOf(chat.ID)))}
 	}
 	return keyboard(bid, []telegram.Button{backTo(viewTalks), talk, openWallapop(url)})
 }

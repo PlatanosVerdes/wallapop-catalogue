@@ -385,7 +385,7 @@ func TestAnInactiveListing(t *testing.T) {
 			d.shops[1].items[1].LimitStatus = "listing_limit_exceeded"
 			d.shops[1].overLimit, d.shops[1].fail["activate"] = tc.over, tc.fail
 			list := d.reload(id)
-			wants(t, list.text, "2 anuncios, 1 inactivo")
+			wants(t, list.text, "2 anuncios activos, 1 inactivo")
 			if !list.has("💤 Thing <1>") {
 				t.Errorf("the list is %+v", list.keys)
 			}
