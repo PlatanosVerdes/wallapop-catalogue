@@ -32,15 +32,13 @@ type film struct {
 }
 
 var (
-	boldTags = regexp.MustCompile(`</?b>`)
-	years    = regexp.MustCompile(`\d{2}/\d{2}/\d{4}`)
-	dates    = regexp.MustCompile(`\d{2}/\d{2}`)
-	hours    = regexp.MustCompile(`((hoy|ayer) )?\d{2}:\d{2}`)
-	// notLetters are what a line may have before its first word.
-	notLetters = "⚠️⏳❓💬💶🛒📦🏖✅⬜➕⏰💤🔖‹¿ \ufe0f"
-	firstWord  = regexp.MustCompile(`^[` + notLetters + `]*\p{Ll}+`)
-	afterStop  = regexp.MustCompile(`[:.] +\p{Ll}`)
-	colours    = map[string]string{green: "{green}", red: "{red}", blue: "{blue}"}
+	boldTags  = regexp.MustCompile(`</?b>`)
+	years     = regexp.MustCompile(`\d{2}/\d{2}/\d{4}`)
+	dates     = regexp.MustCompile(`\d{2}/\d{2}`)
+	hours     = regexp.MustCompile(`((hoy|ayer) )?\d{2}:\d{2}`)
+	firstWord = regexp.MustCompile(`^[^\p{L}\p{N}]*(\p{Ll}+)`)
+	afterStop = regexp.MustCompile(`[:.] +\p{Ll}`)
+	colours   = map[string]string{green: "{green}", red: "{red}", blue: "{blue}"}
 )
 
 func (f *film) shot(name string, m shown) {
@@ -48,6 +46,7 @@ func (f *film) shot(name string, m shown) {
 	if text := lowercase(m); text != "" {
 		f.Errorf("%s has no capital in %q", name, text)
 	}
+	f.fits(name, m)
 	text := html.UnescapeString(tags.ReplaceAllString(boldTags.ReplaceAllString(m.text, "**"), ""))
 	for _, row := range m.keys.Rows {
 		text += "\n"
@@ -65,6 +64,28 @@ func (f *film) shot(name string, m shown) {
 	fmt.Fprintf(f, "== %s\n%s\n\n", name, hours.ReplaceAllString(text, "hh:mm"))
 }
 
+// thirdRow is how wide a label can be in a third of a row, see halfRow.
+const thirdRow = 12
+
+// fits checks that no label is cut on a phone, and that there is one blue button at most.
+func (f *film) fits(name string, m shown) {
+	f.Helper()
+	blues := 0
+	for _, row := range m.keys.Rows {
+		for _, b := range row {
+			if b.Style == blue {
+				blues++
+			}
+			if limit := map[int]int{2: halfRow, 3: thirdRow}[len(row)]; len(row) > 1 && width(b.Text) > limit {
+				f.Errorf("%s cuts %q", name, b.Text)
+			}
+		}
+	}
+	if blues > 1 {
+		f.Errorf("%s has %d blue buttons", name, blues)
+	}
+}
+
 // lowercase finds a sentence, a label or a toast that does not begin with a capital. The names of the test
 // accounts are the owner's.
 func lowercase(m shown) string {
@@ -79,7 +100,7 @@ func lowercase(m shown) string {
 	}
 	starts = append(starts, strings.Split(starts[0], "\n")...)
 	for _, text := range starts {
-		if first := firstWord.FindString(text); first != "" && !slices.Contains([]string{"north", "south"}, strings.TrimLeft(first, notLetters)) {
+		if first := firstWord.FindStringSubmatch(text); first != nil && !slices.Contains([]string{"north", "south"}, first[1]) {
 			return text
 		}
 		if afterStop.MatchString(text) {
@@ -243,7 +264,7 @@ func filmAccounts(t *testing.T, f *film) {
 	f.shot("New session", d.tap(t, id, "Nueva sesión"))
 	f.shot("New session, prompt", d.phone.last(t))
 	d.tap(t, id, "Volver")
-	f.shot("Remove account, question", d.tap(t, id, "Quitar cuenta"))
+	f.shot("Remove account, question", d.tap(t, id, "Quitar"))
 	d.tap(t, id, "Volver")
 	if err := d.book.SetAlert("south", 7); err != nil {
 		t.Fatal(err)
@@ -273,7 +294,7 @@ func filmNewAccount(t *testing.T, f *film) {
 	d.paste(t, 8, pasted("dead"))
 	f.shot("New session, refused by Wallapop", d.phone.message(id))
 	d.tap(t, id, "Volver")
-	d.tap(t, id, "Quitar cuenta")
+	d.tap(t, id, "Quitar")
 	f.shot("Account removed", d.tap(t, id, "Sí, quitar"))
 }
 

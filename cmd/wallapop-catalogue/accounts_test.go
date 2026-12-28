@@ -421,7 +421,7 @@ func TestRemovingAnAccount(t *testing.T) {
 
 	d.press(id, settingsView(refOf("north")))
 	d.lanes.Wait()
-	wants(t, d.tap(t, id, "Quitar cuenta").text, "¿Quitar <b>north</b> de Catapop?\nEn Wallapop no se borra nada.")
+	wants(t, d.tap(t, id, "Quitar").text, "¿Quitar <b>north</b> del bot?\nEn Wallapop no se borra nada.")
 	wants(t, d.tap(t, id, "Sí, quitar").text, "<b>north</b> quitada")
 
 	for _, m := range []shown{card, alert} {
@@ -450,7 +450,7 @@ func TestRemovingAnAccount(t *testing.T) {
 	if raw, err := os.ReadFile(filepath.Join(d.cfg.DataDir, "chat.json")); err != nil || !bytes.Contains(raw, []byte("south")) {
 		t.Errorf("the chat was lost: %v", err)
 	}
-	if m := d.tap(t, id, "Cuenta"); m.has("Quitar cuenta") || !m.has("Añadir") {
+	if m := d.tap(t, id, "Cuenta"); m.has("Quitar") || !m.has("Añadir") {
 		t.Errorf("the last account offers %v", m.keys)
 	}
 	d.press(id, settingsView(refOf("south"), accountRemove, pressYes))

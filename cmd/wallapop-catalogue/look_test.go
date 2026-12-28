@@ -104,7 +104,7 @@ func TestAYesOfTheAccountsDoesNotCountAtFirst(t *testing.T) {
 	d.tap(t, id, "Añadir")
 	d.paste(t, 5, pasted("9"))
 	counts("Sí, añadir", 3)
-	d.tap(t, id, "Quitar cuenta")
+	d.tap(t, id, "Quitar")
 	counts("Sí, quitar", 2)
 }
 
@@ -159,13 +159,13 @@ func TestThePagesOfAnAccount(t *testing.T) {
 	t.Parallel()
 	d, id := withItems(t, 2*perPage+3)
 	first := d.phone.message(id)
-	wants(t, first.text, "23 anuncios, página 1 de 3")
-	if first.has("Anteriores") || !first.has("Siguientes") || len(first.keys.Rows) != perPage+2 {
+	wants(t, first.text, "23 anuncios activos, página 1 de 3")
+	if first.has("Anteriores") || !first.has("Siguientes") || len(first.keys.Rows) != perPage+3 {
 		t.Errorf("the first page has %q", rowsOf(first))
 	}
 	d.tap(t, id, "Siguientes")
 	last := d.tap(t, id, "Siguientes")
-	if last.has("Siguientes") || !last.has("Anteriores") || len(last.keys.Rows) != 3+2 {
+	if last.has("Siguientes") || !last.has("Anteriores") || len(last.keys.Rows) != 3+3 {
 		t.Errorf("the last page has %q", rowsOf(last))
 	}
 	d.tap(t, id, "Thing <21>")

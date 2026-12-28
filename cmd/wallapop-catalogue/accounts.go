@@ -78,10 +78,10 @@ func (b *botState) use(name string) (a *account.Account, done func(), ok bool) {
 }
 
 func keyButton(a *account.Account, style string) telegram.Button {
-	return styled("Nueva sesión", settingsView(refOf(a.Name), accountKey), style)
+	return styled(iconSession+"Nueva sesión", settingsView(refOf(a.Name), accountKey), style)
 }
 
-func addButton() telegram.Button { return nav("➕ Añadir", settingsView(newAccount)) }
+func addButton() telegram.Button { return nav(iconAdd+"Añadir", settingsView(newAccount)) }
 
 func accountsRow() []telegram.Button { return []telegram.Button{backTo(viewSettings)} }
 
@@ -117,7 +117,7 @@ func (b *botState) askSession(ctx context.Context, press commands.Press, who, ti
 func (b *botState) onNewAccount(ctx context.Context, press commands.Press, args []string) (string, error) {
 	show := func(p panel) error { return b.show(ctx, press.Chat, press.Message.MessageID, p) }
 	if len(args) == 0 {
-		return "", b.askSession(ctx, press, newAccount, "<b>Añadir cuenta</b>")
+		return "", b.askSession(ctx, press, newAccount, titleOf(iconAdd, "Añadir cuenta"))
 	}
 	id := ""
 	if len(args) == 2 {
@@ -236,7 +236,7 @@ func (b *botState) onSession(ctx context.Context, text string, replyTo int64, de
 		show(sessionPanel(who, "Eso no es una sesión"))
 		return
 	}
-	show(panel{text: "Comprobando…", keys: keyboard(accountsRow())})
+	show(panel{text: isWaiting + "Comprobando…", keys: keyboard(accountsRow())})
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
 	if who == newAccount {
@@ -308,7 +308,7 @@ func (b *botState) changeSession(ctx context.Context, a *account.Account, sess *
 		b.passSoon(a)
 	}
 	b.wake()
-	return panel{text: "Sesión" + b.ofAccount(a) + " cambiada", keys: keyboard([]telegram.Button{backTo(settingsView(refOf(a.Name)))})}
+	return panel{text: isDone + "Sesión" + b.ofAccount(a) + " cambiada", keys: keyboard([]telegram.Button{backTo(settingsView(refOf(a.Name)))})}
 }
 
 func sessionPanel(who, problem string) panel {
@@ -316,7 +316,7 @@ func sessionPanel(who, problem string) panel {
 	if who != newAccount {
 		again = settingsView(who, accountKey)
 	}
-	return panel{text: "⚠️ " + problem, keys: keyboard([]telegram.Button{backTo(whereFor(who)), nav("Reintentar", again)})}
+	return panel{text: "⚠️ " + problem, keys: keyboard([]telegram.Button{backTo(whereFor(who)), styled(iconRetry+"Reintentar", again, blue)})}
 }
 
 // sessionProblem never has the text of the error, which is about a session.
@@ -335,7 +335,7 @@ func sessionProblem(err error) string {
 }
 
 func (b *botState) confirmRemoval(a *account.Account) panel {
-	text := "¿Quitar " + bold(b.label(a)) + " de Catapop?\n" +
+	text := "¿Quitar " + bold(b.label(a)) + " del bot?\n" +
 		"En Wallapop no se borra nada. Dejo de avisar y de renovar, y para volver hará falta la cookie."
 	waiting := 0
 	for _, link := range b.book.Cards() {
@@ -359,7 +359,7 @@ func (b *botState) confirmRemoval(a *account.Account) panel {
 func (b *botState) startRemoval(ctx context.Context, press commands.Press, a *account.Account) error {
 	message := press.Message.MessageID
 	name := b.label(a)
-	if err := b.show(ctx, press.Chat, message, panel{text: "Quitando " + bold(name) + "…", keys: keyboard(menuRow())}); err != nil {
+	if err := b.show(ctx, press.Chat, message, panel{text: isWaiting + "Quitando " + bold(name) + "…", keys: keyboard(menuRow())}); err != nil {
 		return err
 	}
 	b.lanes.Do("remove "+a.Name, func() {
@@ -373,7 +373,7 @@ func (b *botState) startRemoval(ctx context.Context, press commands.Press, a *ac
 
 func (b *botState) removeAccount(ctx context.Context, a *account.Account, name string) panel {
 	done, err := b.accounts.Remove(ctx, a)
-	text := bold(name) + " quitada"
+	text := isDone + bold(name) + " quitada"
 	switch {
 	case errors.Is(err, account.ErrLast):
 		text = "⚠️ Es la única cuenta, no la puedo quitar"

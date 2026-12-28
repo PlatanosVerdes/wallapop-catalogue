@@ -70,7 +70,9 @@ func (b *botState) loosePanel() panel {
 			keys.Rows = append(keys.Rows, []telegram.Button{nav(b.talkLabel(a, link.Chat), looseView(looseTo, link.Message))})
 		}
 	}
-	keys.Rows = append(keys.Rows, []telegram.Button{nav("Para nadie", looseView(looseNone)), nav("Otra persona", looseView(looseTalks))})
+	keys.Rows = append(keys.Rows, inPairs([]telegram.Button{
+		nav(iconCancel+"Para nadie", looseView(looseNone)), nav(iconMessages+"Otra persona", looseView(looseTalks)),
+	})...)
 	return panel{text: looseText, keys: keys}
 }
 

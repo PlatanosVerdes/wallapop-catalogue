@@ -57,7 +57,7 @@ func TestAnExpiredListingLeftAlone(t *testing.T) {
 	}
 	delete(d.shops[1].fail, "reactivate")
 	list := d.tap(t, id, "Reintentar")
-	wants(t, list.text, "2 anuncios, 1 caducado")
+	wants(t, list.text, "1 anuncio activo, 1 caducado")
 	if !list.has("💤 Thing <1>") {
 		t.Errorf("the list is %+v", list.keys)
 	}

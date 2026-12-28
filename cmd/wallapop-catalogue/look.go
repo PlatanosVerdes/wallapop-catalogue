@@ -16,6 +16,48 @@ const (
 	blue  = "primary"
 )
 
+// The icon of each action, the same in every screen.
+const (
+	iconListings    = "📦 "
+	iconMessages    = "💬 "
+	iconAccounts    = "⚙️ "
+	iconHolidays    = "🏖 "
+	iconEndHolidays = "🏁 "
+	iconDate        = "📅 "
+	iconAnswer      = "↩️ "
+	iconRetry       = "🔄 "
+	iconDiscard     = "🧹 "
+	iconCancel      = "🚫 "
+	iconOffer       = "💶 "
+	iconAccept      = "✅ "
+	iconReject      = "❌ "
+	iconRenew       = "♻️ "
+	iconActivate    = "▶️ "
+	iconReserve     = "🔖 "
+	iconUnreserve   = "🔓 "
+	iconDelete      = "🗑 "
+	iconSession     = "🔑 "
+	iconSave        = "💾 "
+	iconAdd         = "➕ "
+	iconRemove      = "🚪 "
+	iconHide        = "🙈 "
+	iconShow        = "👁 "
+	iconPrevious    = "⬅️ "
+	iconNext        = "➡️ "
+)
+
+// The icon of how something stands.
+const (
+	isWaiting  = "⏳ "
+	isOffer    = "💶 "
+	isDone     = "✅ "
+	isRejected = "❌ "
+	isExpired  = "⌛ "
+	isSold     = "🛒 "
+	isShipping = "📦 "
+	isUnknown  = "❓ "
+)
+
 const (
 	// halfRow is how wide a label can be in half a row on a phone, with an emoji counted as two.
 	halfRow = 14
@@ -34,6 +76,9 @@ func nav(label, view string) telegram.Button { return telegram.Button{Text: labe
 func styled(label, view, style string) telegram.Button {
 	return telegram.Button{Text: label, Data: view, Style: style}
 }
+
+// titleOf heads a screen or a card. The text is HTML.
+func titleOf(icon, text string) string { return icon + "<b>" + text + "</b>" }
 
 func ticked(on bool, label string) string {
 	if on {
@@ -77,7 +122,7 @@ func width(label string) int {
 	for _, r := range label {
 		switch {
 		case r == '\ufe0f' || r == '\u200d':
-		case r >= '\u2300':
+		case r >= '\u2190':
 			size += 2
 		default:
 			size++
@@ -122,10 +167,10 @@ func (p paged) note() string {
 func (p paged) turns(view func(page int) string) []telegram.Button {
 	var row []telegram.Button
 	if p.page > 0 {
-		row = append(row, nav("Anteriores", view(p.page-1)))
+		row = append(row, nav(iconPrevious+"Anteriores", view(p.page-1)))
 	}
 	if p.page < p.pages-1 {
-		row = append(row, nav("Siguientes", view(p.page+1)))
+		row = append(row, nav(iconNext+"Siguientes", view(p.page+1)))
 	}
 	return row
 }

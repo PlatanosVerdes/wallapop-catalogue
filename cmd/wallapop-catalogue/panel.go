@@ -40,7 +40,7 @@ const (
 	listedFor = time.Minute
 )
 
-var loadingPanel = panel{text: "Cargando…"}
+var loadingPanel = panel{text: isWaiting + "Cargando…"}
 
 // fresh deletes the person's message and the old panel, and sends the panel anew at the bottom.
 func (b *botState) fresh(ctx context.Context, chat string, theirs int64, p panel) (int64, error) {
@@ -377,15 +377,19 @@ const (
 	settingsGone = "⚠️ No puedo leer sus ajustes"
 )
 
+const menuTitle = "🐱 <b>Catapop</b>\n"
+
 // homePanel leaves the holidays out when Wallapop does not answer in time.
 func (b *botState) homePanel(ctx context.Context) panel {
 	visible := b.visible()
 	if len(visible) == 0 {
-		return b.hiddenPanel()
+		p := b.hiddenPanel()
+		p.text = menuTitle + p.text
+		return p
 	}
 	var lines []string
 	var accounts, away []telegram.Button
-	renewable := 0
+	renewable, locked := 0, false
 	for _, read := range b.readVacations(ctx, visible, menuLimit) {
 		a := read.account
 		last, passed := reactivate.LoadResult(a.Dir)
@@ -397,7 +401,7 @@ func (b *botState) homePanel(ctx context.Context) panel {
 		line, problem := "sin revisar todavía", ""
 		switch {
 		case rejected:
-			line = signInAgain
+			line, locked = signInAgain, true
 		case last.Error != "" && now.all == 0:
 			line = "⚠️ la última pasada falló"
 		case passed || now.listed:
@@ -413,24 +417,31 @@ func (b *botState) homePanel(ctx context.Context) panel {
 		if read.err != nil {
 			b.log.Warn("could not read the holiday mode", "account", a.Name, "err", read.err)
 		} else if read.now.On {
-			line += "\n🏖 " + sentence(untilLine(read.now))
-			away = []telegram.Button{nav("Vacaciones", viewVacation)}
+			line += "\n" + iconHolidays + sentence(untilLine(read.now))
+			away = []telegram.Button{nav(iconHolidays+"Vacaciones", viewVacation)}
 		}
 		lines = append(lines, line)
 		accounts = append(accounts, nav(b.label(a), fmt.Sprint(viewAccount, refOf(a.Name))))
 	}
-	var rows [][]telegram.Button
+	settings := b.settingsButton()
+	var renew []telegram.Button
 	if renewable > 0 {
-		rows = append(rows, []telegram.Button{nav("Renovar "+count(renewable, "caducado", "caducados"), viewRenew)})
+		renew = []telegram.Button{nav(iconRenew+"Renovar "+count(renewable, "caducado", "caducados"), viewRenew)}
 	}
-	talks := nav("Mensajes", viewTalks)
-	if b.accounts.Several() {
-		rows = append(append(rows, inPairs(accounts)...), []telegram.Button{talks, nav("Cuentas", viewSettings)})
-	} else {
-		accounts[0].Text = "Anuncios"
-		rows = append(rows, []telegram.Button{accounts[0], talks}, []telegram.Button{nav("Cuenta", viewSettings)})
+	if len(accounts) == 1 {
+		accounts[0].Text = iconListings + "Anuncios"
 	}
-	return panel{text: strings.Join(lines, "\n"), keys: keyboard(append(rows, away)...)}
+	switch {
+	case locked:
+		settings.Style = blue
+	case renew != nil:
+		renew[0].Style = blue
+	case len(accounts) == 1:
+		accounts[0].Style = blue
+	}
+	rows := append([][]telegram.Button{renew}, inPairs(accounts)...)
+	rows = append(rows, []telegram.Button{nav(iconMessages+"Mensajes", viewTalks), settings}, away)
+	return panel{text: menuTitle + strings.Join(lines, "\n"), keys: keyboard(rows...)}
 }
 
 // tally counts the listings of an account. Expired has all of them, and renewable those a pass would renew.
@@ -444,7 +455,7 @@ func (t tally) String() string {
 	if t.all == 0 {
 		return "sin anuncios"
 	}
-	line := count(t.all-t.inactive, "anuncio", "anuncios")
+	line := count(t.all-t.inactive-t.expired, "anuncio activo", "anuncios activos")
 	if t.expired > 0 {
 		line += ", " + count(t.expired, "caducado", "caducados")
 	}
@@ -503,15 +514,15 @@ func (b *botState) accountPanel(a *account.Account, items []wallapop.Item, page 
 		rows = append(rows, []telegram.Button{nav(itemLabel(item, letGo[item.ID]), itemView(a, item.ID))})
 	}
 	turns := at.turns(func(page int) string { return fmt.Sprint(viewAccount, refOf(a.Name), ":", page) })
-	last := menuRow()
+	var several []telegram.Button
 	if len(items) > 0 {
-		last = append(last, nav("Borrar varios", fmt.Sprint(viewPick, refOf(a.Name))))
+		several = []telegram.Button{nav(iconDelete+"Borrar varios", fmt.Sprint(viewPick, refOf(a.Name)))}
 	}
 	line := tallyOf(items, letGo).String()
 	if note := at.note(); note != "" {
 		line += ", " + note
 	}
-	return panel{text: titled(b.label(a), line), keys: keyboard(append(rows, turns, last)...)}
+	return panel{text: titled(b.label(a), line), keys: keyboard(append(rows, turns, several, menuRow())...)}
 }
 
 // accountPanelAt opens the page with a listing, or the first one if it is no longer there.
@@ -524,7 +535,7 @@ func (b *botState) accountPanelAt(a *account.Account, items []wallapop.Item, id 
 const (
 	markExpired  = "⏰ "
 	markUnseen   = "💤 "
-	markReserved = "🔖 "
+	markReserved = iconReserve
 )
 
 var marks = []string{markExpired, markUnseen, markReserved, ""}
@@ -565,30 +576,30 @@ func itemPanel(a *account.Account, item wallapop.Item, letGo bool, actions walla
 	switch {
 	case item.Inactive():
 		state = ", inactivo por el límite de anuncios"
-		change = []telegram.Button{button("Activar", viewActivate, blue)}
+		change = []telegram.Button{button(iconActivate+"Activar", viewActivate, blue)}
 	case item.NeedsReactivation() && letGo:
 		state = ", caducado, no se renueva"
-		change = []telegram.Button{button("Renovar", viewRevive, "")}
+		change = []telegram.Button{button(iconRenew+"Renovar", viewRevive, "")}
 	case item.NeedsReactivation():
 		state = ", caducado"
-		change = []telegram.Button{button("Renovar", viewRevive, blue)}
+		change = []telegram.Button{button(iconRenew+"Renovar", viewRevive, blue)}
 	case item.IsReserved():
 		state = ", reservado"
-		change = []telegram.Button{button("Quitar reserva", viewUnreserve, ""), renewed}
+		change = []telegram.Button{button(iconUnreserve+"Quitar reserva", viewUnreserve, ""), renewed}
 	case actions.Refused(wallapop.ActionReserve):
 		change = []telegram.Button{renewed}
 	default:
-		change = []telegram.Button{button("Reservar", viewReserve, ""), renewed}
+		change = []telegram.Button{button(iconReserve+"Reservar", viewReserve, ""), renewed}
 	}
-	text := bold(item.Title) + "\n" + telegram.Escape(euros(item.Price)) + state
+	text := markOf(item, letGo) + bold(item.Title) + "\n" + telegram.Escape(euros(item.Price)) + state
 	last := []telegram.Button{backTo(pageView(a, item.ID)), openWallapop(itemURL(item.Slug))}
 	if actions.Locked() {
 		return panel{text: text + "\nWallapop no deja cambiarlo ahora", keys: keyboard(last)}
 	}
 	if !actions.Refused(wallapop.ActionDelete) {
-		last = append(last, button("Borrar", viewDeleteOne, ""))
+		last = append(last, button(iconDelete+"Borrar", viewDeleteOne, ""))
 	}
-	return panel{text: text, keys: keyboard(change, last)}
+	return panel{text: text, keys: keyboard(append(inPairs(change), last)...)}
 }
 
 // notReloaded tells what was done to a listing although the list could not be read after it.
@@ -604,5 +615,5 @@ func (b *botState) errorPanel(a *account.Account, err error, again string) panel
 }
 
 func retryKeys(again string) *telegram.Keyboard {
-	return keyboard(append(menuRow(), nav("Reintentar", again)))
+	return keyboard(append(menuRow(), styled(iconRetry+"Reintentar", again, blue)))
 }

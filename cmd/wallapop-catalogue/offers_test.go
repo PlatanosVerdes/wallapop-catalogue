@@ -92,20 +92,20 @@ func TestAnOfferShowsWhatCanBeDone(t *testing.T) {
 		want                      []string
 		accept, counter, declines bool
 	}{
-		"to answer": {want: []string{"💶 <b>90 €</b> de 160 €\nDesk &amp; lamp\nAna &lt;3, para south"},
+		"to answer": {want: []string{"💶 <b>Nueva oferta</b>\nDesk &amp; lamp\n<b>90 €</b> de 160 €\nAna &lt;3, para south"},
 			accept: true, counter: true, declines: true},
 		"only to decline":  {change: func(o *wallapop.Offer) { o.Accept, o.Counter = false, false }, declines: true},
 		"asking from chat": {change: func(o *wallapop.Offer) { o.Asking = wallapop.Price{} }, want: []string{"<b>90 €</b> de 160 €"}, accept: true, counter: true, declines: true},
 		"several listings": {change: func(o *wallapop.Offer) { o.Items = 3 }, want: []string{"Es por 3 anuncios"}, accept: true, counter: true, declines: true},
-		"a buyer's own":    {change: func(o *wallapop.Offer) { o.Accept, o.Decline = false, false }, want: []string{"⏳ Falta que responda"}},
+		"a buyer's own":    {change: func(o *wallapop.Offer) { o.Accept, o.Decline = false, false }, want: []string{"⏳ <b>Falta que responda</b>"}},
 		"a status nobody knows": {change: func(o *wallapop.Offer) { o.Accept, o.Decline, o.Counter, o.Status = false, false, false, "<New>" },
-			want: []string{"Wallapop dice: &lt;New&gt;"}},
+			want: []string{"❓ <b>Wallapop dice: &lt;New&gt;</b>"}},
 		"accepted by its status": {change: func(o *wallapop.Offer) {
 			o.Accept, o.Decline, o.Counter, o.Status = false, false, false, "Oferta aceptada"
 		},
-			want: []string{"Aceptada, tiene 24 h para comprar"}},
+			want: []string{"✅ <b>Oferta aceptada</b>", "\nTiene 24 h para comprar"}},
 		"accepted by the chat": {change: func(o *wallapop.Offer) { o.Accept, o.Decline, o.Counter = false, false, false },
-			text: "¡Oferta aceptada! El comprador tiene 24h para comprar", want: []string{"Aceptada, tiene 24 h para comprar"}},
+			text: "¡Oferta aceptada! El comprador tiene 24h para comprar", want: []string{"✅ <b>Oferta aceptada</b>", "\nTiene 24 h para comprar"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -167,9 +167,9 @@ func TestAnsweringAnOffer(t *testing.T) {
 		ask, want          []string
 	}{
 		"accept": {"Aceptar", "accept " + offerID, "Oferta aceptada",
-			[]string{"¿Aceptar <b>90 €</b> de 160 €?\nDesk &amp; lamp\nAna &lt;3, para south\nTendrá 24 h para comprar"}, []string{"Aceptada, tiene 24 h para comprar"}},
+			[]string{"¿Aceptar <b>90 €</b> de 160 €?\nDesk &amp; lamp\nAna &lt;3, para south\nTendrá 24 h para comprar"}, []string{"✅ <b>Oferta aceptada</b>", "\nTiene 24 h para comprar"}},
 		"decline": {"Rechazar", "decline " + offerID, "Oferta rechazada",
-			[]string{"¿Rechazar <b>90 €</b> de 160 €?\nDesk &amp; lamp\nAna &lt;3, para south"}, []string{"Rechazada"}},
+			[]string{"¿Rechazar <b>90 €</b> de 160 €?\nDesk &amp; lamp\nAna &lt;3, para south"}, []string{"❌ <b>Oferta rechazada</b>"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -210,7 +210,7 @@ func TestACounterOffer(t *testing.T) {
 			d.lanes.Wait()
 			d.expectDone(t, "counter "+offerID+" "+want)
 			after := d.phone.message(m.id)
-			wants(t, after.text, "💶 <b>"+want, "Contraoferta enviada")
+			wants(t, after.text, "⏳ <b>Contraoferta enviada</b>", "\n<b>"+want)
 			expectButtons(t, after, false, false, false)
 		})
 	}
@@ -300,13 +300,13 @@ func TestAnAnswerThatFails(t *testing.T) {
 		want        string
 		again       bool
 	}{
-		"refused":                  {fail: errors.New("answered <409>"), want: "Wallapop no lo ha hecho: Answered &lt;409&gt;", again: true},
+		"refused":                  {fail: errors.New("answered <409>"), want: "⚠️ <b>Wallapop no lo ha hecho</b>\nDesk &amp; lamp\n<b>90 €</b> de 160 €\nAna &lt;3, para south\nAnswered &lt;409&gt;", again: true},
 		"refused and unread":       {fail: errors.New("answered 409"), unread: true, want: "Wallapop no lo ha hecho", again: true},
 		"in doubt":                 {fail: doubt, want: "No sé si le ha llegado tu respuesta"},
 		"in doubt and unread":      {fail: doubt, unread: true, want: "No sé si le ha llegado tu respuesta"},
 		"done but not shown":       {deaf: true, want: "Wallapop no muestra tu respuesta"},
 		"done but unread":          {unread: true, want: "no he podido ver cómo ha quedado"},
-		"in doubt and it was done": {fail: doubt, lands: true, want: "Rechazada"},
+		"in doubt and it was done": {fail: doubt, lands: true, want: "❌ <b>Oferta rechazada</b>"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -327,7 +327,7 @@ func TestAnAnswerThatFails(t *testing.T) {
 			if tc.again {
 				delete(s.fail, "decline")
 				d.tap(t, m.id, "Rechazar")
-				wants(t, d.tap(t, m.id, "Sí").text, "Rechazada")
+				wants(t, d.tap(t, m.id, "Sí").text, "❌ <b>Oferta rechazada</b>")
 				return
 			}
 			d.hit(m.id, yes)
@@ -347,7 +347,7 @@ func TestAnAcceptanceInDoubt(t *testing.T) {
 	after := d.tap(t, m.id, "Sí")
 	wants(t, after.text, "No sé si le ha llegado", "Wallapop dice: Pendiente de compra")
 	d.offerSays(t, "¡Oferta aceptada! El comprador tiene 24h")
-	wants(t, d.phone.last(t).text, "Aceptada, tiene")
+	wants(t, d.phone.last(t).text, "Oferta aceptada", "Tiene 24 h")
 	d.expectChat(t, 1)
 }
 
@@ -414,7 +414,7 @@ func TestAnAnswerIsToldOnceTelegramIsBack(t *testing.T) {
 	d.hit(m.id, yes)
 	d.tellPending(t.Context())
 	d.lanes.Wait()
-	wants(t, d.phone.last(t).text, "Aceptada")
+	wants(t, d.phone.last(t).text, "✅ <b>Oferta aceptada</b>")
 	d.expectChat(t, 1)
 	d.expectDone(t, "accept "+offerID)
 }
@@ -451,7 +451,7 @@ func TestAnOfferKeepsOneCard(t *testing.T) {
 		*o = wallapop.Offer{ID: o.ID, Price: o.Price, Items: 1, Status: "Oferta caducada"}
 	})
 	d.offerSays(t, "La oferta ha caducado")
-	wants(t, d.phone.message(loud.id).text, "Caducada")
+	wants(t, d.phone.message(loud.id).text, "⌛ <b>Oferta caducada</b>")
 	d.expectChat(t, 1, 7)
 }
 
@@ -716,7 +716,7 @@ func TestAFailedReadKeepsHowAnAnswerWent(t *testing.T) {
 		want    string
 		buttons bool
 	}{
-		"done":                   {price: 90, want: "Aceptada"},
+		"done":                   {price: 90, want: "✅ <b>Oferta aceptada</b>"},
 		"in doubt":               {fail: wallapop.ErrOutcomeUnknown, price: 90, want: "No sé si le ha llegado"},
 		"in doubt, dearer since": {fail: wallapop.ErrOutcomeUnknown, price: 120, want: "<b>120 €</b> de 160 €", buttons: true},
 	} {
@@ -837,8 +837,8 @@ func TestAPaidSale(t *testing.T) {
 			m := d.notice(t, 1, inbox.Notice{Kind: inbox.Sale, Chat: talkOf("c"), Messages: texts("¡Has hecho una venta!")})
 			wants(t, m.text, append(tc.want, "Ana &lt;3, para south")...)
 			if tc.paid {
-				wants(t, m.text, "🛒 <b>Vendido, 100 €</b>\nDesk &amp; lamp\nAna &lt;3", "Elige el envío")
-				if rows := rowsOf(m); !slices.Equal(rows, []string{"Elegir envío", "Responder | Chat"}) {
+				wants(t, m.text, "🛒 <b>Vendido</b>\nDesk &amp; lamp\n<b>100 €</b>\nAna &lt;3", "Elige el envío")
+				if rows := rowsOf(m); !slices.Equal(rows, []string{"Elegir envío", "↩️ Responder | 💬 Chat"}) {
 					t.Errorf("the buttons are %s", rows)
 				}
 			} else if wants(t, m.text, "¡Has hecho una venta!"); strings.Contains(m.text, "Vendido") {
@@ -859,7 +859,7 @@ func TestASaleSettlesItsOffer(t *testing.T) {
 	})
 	d.notice(t, 1, sale)
 	after := d.phone.message(m.id)
-	wants(t, after.text, "Comprada")
+	wants(t, after.text, "🛒 <b>Oferta comprada</b>")
 	expectButtons(t, after, false, false, false)
 }
 
@@ -922,5 +922,58 @@ func TestOfferLinks(t *testing.T) {
 		if got := offerURL(link); got != want {
 			t.Errorf("%q opens %q", link, got)
 		}
+	}
+}
+
+func TestHowAnOfferStands(t *testing.T) {
+	t.Parallel()
+	const warning = "⚠️ <b>Aceptaste 90 € y Wallapop muestra 70 €</b>"
+	open := openOffer()
+	shows := func(status string) wallapop.Offer {
+		return wallapop.Offer{ID: offerID, Price: open.Price, Status: status}
+	}
+	for name, tc := range map[string]struct {
+		deal        inbox.Deal
+		title, rest string
+	}{
+		"waits for the owner":     {inbox.Deal{Offer: open}, "💶 <b>Nueva oferta</b>", ""},
+		"under way":               {inbox.Deal{Offer: open, State: inbox.DealAnswering}, "⏳ <b>Enviando…</b>", ""},
+		"accepted, another price": {inbox.Deal{Offer: shows("Oferta aceptada"), Accepted: true, Outcome: warning}, "✅ <b>Oferta aceptada</b>", "\nTiene 24 h para comprar\n" + warning},
+		"rejected, still unseen":  {inbox.Deal{Offer: shows("Otra cosa"), Outcome: "Rechazada"}, "❌ <b>Oferta rechazada</b>", ""},
+		"rejected long ago":       {inbox.Deal{Offer: shows("Oferta rechazada"), Outcome: "❌ La has rechazado."}, "❌ <b>Oferta rechazada</b>", ""},
+		"proposed, still unseen":  {inbox.Deal{Offer: shows(""), Outcome: "Has propuesto 95 €"}, "⏳ <b>Contraoferta enviada</b>", ""},
+		"proposed, a new status":  {inbox.Deal{Offer: shows("Otra cosa"), Outcome: "Has propuesto 95 €"}, "❓ <b>Wallapop dice: Otra cosa</b>", "\nHas propuesto 95 €"},
+		"gone":                    {inbox.Deal{Offer: shows(""), Outcome: "Ya no está en Wallapop."}, "❓ <b>Ya no está en Wallapop</b>", ""},
+		"unread":                  {inbox.Deal{Offer: open, Outcome: "⚠️ No he podido leer la oferta, no he enviado nada."}, "⚠️ <b>No he podido leer la oferta, no he enviado nada</b>", ""},
+		"cut by a restart": {inbox.Deal{Offer: open, State: inbox.DealUnsure, Outcome: "❓ Me he reiniciado mientras contestaba. Compruébalo en Wallapop."},
+			"❓ <b>Me he reiniciado mientras contestaba</b>", "\nCompruébalo en Wallapop."},
+		"in doubt, another price": {inbox.Deal{Offer: open, State: inbox.DealUnsure, Outcome: "❓ Wallapop no muestra tu respuesta. Compruébalo en Wallapop.\n" + warning},
+			"❓ <b>Wallapop no muestra tu respuesta</b>", "\nCompruébalo en Wallapop.\n" + warning},
+		"refused, their turn": {inbox.Deal{Offer: shows("Pendiente de respuesta"), Outcome: "⚠️ Wallapop no lo ha hecho: Answered 409"},
+			"⚠️ <b>Wallapop no lo ha hecho</b>", "\nAnswered 409\nFalta que responda"},
+		"refused, expired": {inbox.Deal{Offer: shows("Oferta caducada"), Outcome: "⚠️ Wallapop no lo ha hecho: Answered 409"},
+			"⌛ <b>Oferta caducada</b>", "\n⚠️ Wallapop no lo ha hecho: Answered 409"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			title, rest := dealState(inbox.Link{Chat: talkOf("c"), Deal: tc.deal})
+			if title != tc.title || rest != tc.rest {
+				t.Errorf("it says %q and %q, want %q and %q", title, rest, tc.title, tc.rest)
+			}
+		})
+	}
+}
+
+func TestASaleOfTheVersionBefore(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	d.shops[1].purchases = []wallapop.Purchase{pendingPurchase()}
+	m := d.notice(t, 1, inbox.Notice{Kind: inbox.Sale, Chat: talkOf("c"), Messages: texts("¡Has hecho una venta!")})
+	link, _ := d.book.Card(m.id)
+	link.Text = "🛒 <b>Vendido, 100 €</b>\nDesk &amp; lamp\nAna &lt;3, para south\nElige el envío en Wallapop"
+	d.tie(m.id, link)
+	d.redraw(t.Context(), m.id)
+	if now := d.phone.message(m.id); now.text != m.text || !slices.Equal(rowsOf(now), []string{"Elegir envío", "↩️ Responder | 💬 Chat"}) {
+		t.Errorf("it is drawn as %q\n%s", rowsOf(now), now.text)
 	}
 }

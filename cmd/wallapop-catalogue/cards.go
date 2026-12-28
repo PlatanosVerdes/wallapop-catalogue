@@ -58,7 +58,7 @@ func (b *botState) contentOf(link inbox.Link) string {
 	case link.Live && ok:
 		return b.talkTitle(a, link.Chat)
 	case link.Live:
-		return "💬 " + bold(personOf(link.Chat))
+		return iconMessages + bold(personOf(link.Chat))
 	case link.Deal.Read() && ok:
 		return b.dealText(a, link)
 	case link.Buy && ok:
@@ -66,7 +66,7 @@ func (b *botState) contentOf(link inbox.Link) string {
 	case link.Text == "" && cmp.Or(link.Deal.Said, link.Notice) != "" && ok:
 		return b.unreadOfferText(a, link)
 	}
-	return link.Text
+	return oldSale.ReplaceAllString(link.Text, titleOf(isSold, "Vendido")+"\n${2}\n<b>${1}</b>")
 }
 
 // answerBlock numbers an answer when several wait for the owner, as its buttons do.
@@ -153,29 +153,15 @@ func visibleSize(text string) int {
 }
 
 func (b *botState) cardKeys(link inbox.Link, unsent []inbox.Reply) *telegram.Keyboard {
-	sold := strings.HasPrefix(link.Text, soldTitle)
-	failed := slices.ContainsFunc(unsent, func(r inbox.Reply) bool { return r.State == inbox.Failed })
+	free := blue
+	// next gives the only blue to the first that asks for it.
+	next := func() string {
+		style := free
+		free = ""
+		return style
+	}
 
-	talk := nav("Responder", pressAnswer)
-	if link.Deal.Offer.ID == "" && !sold && !failed {
-		talk.Style = blue
-	}
-	if asking, ok := b.book.Card(b.book.OpenPrompt()); ok && asking.Message == link.Message {
-		talk = nav("Cancelar", pressStop)
-	}
-	last := []telegram.Button{talk, nav("Chat", pressTalk)}
-	if link.Chat.ID == "" {
-		last = nil
-		if talk.Data == pressStop {
-			last = []telegram.Button{talk}
-		}
-	}
-	url := link.URL
-	if url == "" && link.Chat.ItemSlug != "" {
-		url = itemURL(link.Chat.ItemSlug)
-	}
-	rows := [][]telegram.Button{offerRow(link)}
-	next := blue
+	var answers [][]telegram.Button
 	for i, r := range unsent {
 		number := ""
 		if len(unsent) > 1 {
@@ -183,21 +169,51 @@ func (b *botState) cardKeys(link inbox.Link, unsent []inbox.Reply) *telegram.Key
 		}
 		var row []telegram.Button
 		if r.State == inbox.Failed {
-			row = append(row, styled("Reintentar"+number, fmt.Sprint(pressAgain, " ", r.Message), next))
-			next = ""
+			row = append(row, styled(iconRetry+"Reintentar"+number, fmt.Sprint(pressAgain, " ", r.Message), next()))
 		}
-		rows = append(rows, append(row, nav("Descartar"+number, fmt.Sprint(pressDrop, " ", r.Message))))
+		row = append(row, nav(iconDiscard+"Descartar"+number, fmt.Sprint(pressDrop, " ", r.Message)))
+		answers = append(answers, inPairs(row)...)
 	}
+
+	url := link.URL
+	if url == "" && link.Chat.ItemSlug != "" {
+		url = itemURL(link.Chat.ItemSlug)
+	}
+	sold := strings.HasPrefix(link.Text, soldTitle)
+	var outside, site []telegram.Button
 	switch {
 	case url == "":
 	case sold:
-		rows = append(rows, []telegram.Button{{Text: "Elegir envío", URL: url, Style: next}})
+		outside = []telegram.Button{{Text: "Elegir envío", URL: url, Style: next()}}
 	case !link.Chat.Mine && link.Deal.Accepted && link.Deal.State == inbox.DealOpen:
-		rows = append(rows, []telegram.Button{{Text: "Comprar", URL: url, Style: next}})
+		outside = []telegram.Button{{Text: "Comprar", URL: url, Style: next()}}
 	default:
-		last = append(last, openWallapop(url))
+		site = []telegram.Button{openWallapop(url)}
 	}
-	return keyboard(append(rows, last)...)
+
+	asking, ok := b.book.Card(b.book.OpenPrompt())
+	open := ok && asking.Message == link.Message
+	offer := offerRow(link)
+	// In a conversation the usual next step is to answer.
+	if len(offer) == 1 && offer[0].Data == pressBid && !link.Live && !open {
+		offer[0].Style = next()
+	}
+
+	var last []telegram.Button
+	switch {
+	case open:
+		last = []telegram.Button{nav(iconCancel+"Cancelar", pressStop)}
+	case link.Chat.ID == "":
+	case link.Deal.Offer.ID == "" && !sold:
+		last = []telegram.Button{styled(iconAnswer+"Responder", pressAnswer, next())}
+	default:
+		last = []telegram.Button{nav(iconAnswer+"Responder", pressAnswer)}
+	}
+	if link.Chat.ID != "" {
+		last = append(last, nav(iconMessages+"Chat", pressTalk))
+	}
+	rows := append([][]telegram.Button{offer}, answers...)
+	return keyboard(append(rows, outside, append(last, site...))...)
 }
 
 // putCard draws a card and answers its message, which is another one if it had to be sent anew.
