@@ -144,7 +144,7 @@ func (b *botState) listingPanel(ctx context.Context, slug string) (panel, wallap
 			item.Price = terms[i].Price
 			label := makeBid
 			if name := b.label(a); name != "" {
-				label = "Con " + name
+				label = "Ofrecer con " + name
 			}
 			from = append(from, nav(label, viewOf(viewBuy, refOf(a.Name))))
 		}

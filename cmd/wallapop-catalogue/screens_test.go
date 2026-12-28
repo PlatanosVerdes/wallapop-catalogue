@@ -487,7 +487,7 @@ func filmBuying(t *testing.T, f *film) {
 	d.lanes.Wait()
 	m = d.phone.last(t)
 	f.shot("Pasted listing", m)
-	d.tap(t, m.id, "Con south")
+	d.tap(t, m.id, "Ofrecer con south")
 	f.shot("Pasted listing, prompt", d.phone.last(t))
 	d.reply(4, d.phone.last(t).id, "7")
 	f.shot("Pasted listing, question", d.phone.message(m.id))

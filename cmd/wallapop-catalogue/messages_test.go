@@ -307,6 +307,8 @@ type phone struct {
 	toasts  []string
 	status  int
 	refuses string
+	// empty counts what Telegram refuses for having no text.
+	empty int
 	// frozen fails every edit, and stuck every delete.
 	frozen, stuck bool
 	// deleted are the owner's messages removed from the chat.
@@ -340,6 +342,11 @@ func (p *phone) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	text := r.Form.Get("text")
 	if p.frozen && method == "editMessageText" {
 		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	if text == "" && (method == "sendMessage" || method == "editMessageText") {
+		p.empty++
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	if p.status != 0 || (p.refuses != "" && strings.Contains(text, p.refuses)) {

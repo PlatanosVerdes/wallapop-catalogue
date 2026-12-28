@@ -519,10 +519,12 @@ func (b *botState) redraw(ctx context.Context, message int64) {
 	b.cards.Lock()
 	defer b.cards.Unlock()
 	card, ok := b.book.Card(message)
-	if !ok {
+	answers := b.book.Answers(message)
+	// A pasted listing has nothing of its own until an account is chosen.
+	if !ok || (len(answers) == 0 && b.contentOf(card) == "") {
 		return
 	}
-	if _, err := b.putCard(ctx, card, b.book.Answers(card.Message), firmly, 0); err != nil {
+	if _, err := b.putCard(ctx, card, answers, firmly, 0); err != nil {
 		b.log.Error("could not redraw a card", "err", err)
 	}
 }
@@ -545,7 +547,7 @@ func (b *botState) askAgain(ctx context.Context, message int64, r inbox.Reply) e
 	}
 	who := telegram.Escape(personOf(r.Chat))
 	if a, ok := b.accountNamed(r.Account); ok {
-		who = b.whoLine(a, r.Chat)
+		who = b.whoLine(a, r.Chat, "para")
 	}
 	return b.cover(ctx, card, question(
 		"¿Enviarlo igual a "+who+"? "+old+"\n"+itemLine(r.Chat)+"\n\n"+telegram.Escape(telegram.Cut(r.Text, bodyLimit)),

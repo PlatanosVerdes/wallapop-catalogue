@@ -210,7 +210,7 @@ func TestACounterOffer(t *testing.T) {
 			d.lanes.Wait()
 			d.expectDone(t, "counter "+offerID+" "+want)
 			after := d.phone.message(m.id)
-			wants(t, after.text, "Has propuesto "+want)
+			wants(t, after.text, "💶 <b>"+want, "Contraoferta enviada")
 			expectButtons(t, after, false, false, false)
 		})
 	}
@@ -615,7 +615,7 @@ func TestTheOwnersPriceDoesNotRing(t *testing.T) {
 	d.hit(m.id, d.question(t, m.id, "Proponer"))
 	d.offerNotice(t, talkOf("c"), wallapop.ChatMessage{Mine: true, Text: "Has hecho una contraoferta", OfferURL: offerLink})
 	d.offerSays(t, "Ana <3 is thinking")
-	wants(t, d.phone.message(m.id).text, "Has propuesto 95 €")
+	wants(t, d.phone.message(m.id).text, "Contraoferta enviada")
 	d.offerSays(t, "¡Oferta aceptada!")
 	if card, _ := d.book.Offer("south", offerID); card.Message == m.id || !card.Deal.Accepted {
 		t.Errorf("the acceptance did not ring: %+v", card.Deal)
