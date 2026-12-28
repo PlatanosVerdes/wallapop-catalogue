@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -104,8 +103,8 @@ func newBot(t *testing.T) (*botState, *commands.Listener, *chat) {
 	}
 	cfg := config.Config{DataDir: dir, BaseURL: srv.URL, WebURL: srv.URL, Scheme: "none", TelegramChat: "42"}
 	l := &commands.Listener{Bot: bot, Log: log}
-	b := newBotState(cfg, accounts, l, book, func(string) time.Time { return time.Time{} })
-	b.pause = 0
+	b := newBotState(cfg, accounts, l, book)
+	b.pause, b.readFirst = 0, 0
 	return b, l, c
 }
 
@@ -150,8 +149,8 @@ func TestTheMenuReplacesTheOldOne(t *testing.T) {
 	handle(l, menu)
 
 	text, keys := c.last()
-	wants(t, text, "Mis anuncios", "<b>N O.</b>", "<b>south</b>")
-	wants(t, keys, "a:"+refOf("north"), "a:"+refOf("south"), "pass", "state")
+	wants(t, text, "<b>N O.</b> sin revisar todavía\n<b>south</b> sin revisar todavía")
+	wants(t, keys, "a:"+refOf("north"), "a:"+refOf("south"), viewSettings)
 	want := "deleteMessage 5,sendMessage ,deleteMessage 5,deleteMessage 77,sendMessage "
 	if got := strings.Join(c.calls, ","); got != want {
 		t.Errorf("calls were %s, want %s", got, want)
@@ -167,7 +166,7 @@ func TestBrowsingTheListings(t *testing.T) {
 
 	press(l, "i:"+refOf("north")+":tent1")
 	text, keys = c.last()
-	wants(t, text, "Tent &lt;big&gt;", "1100 €", "Reservado")
+	wants(t, text, "Tent &lt;big&gt;", "1100 €, reservado")
 	wants(t, keys, "https://es.wallapop.com/item/tent-1", "a:"+refOf("north"))
 	if strings.Contains(keys, "r:") {
 		t.Error("a live listing offers to be reactivated")
@@ -188,13 +187,13 @@ func TestADeadSessionAndUnknownTargets(t *testing.T) {
 	_, l, c := newBot(t)
 	press(l, "a:"+refOf("south"))
 	text, keys := c.last()
-	wants(t, text, "south", "⚠️", "la sesión no vale")
+	wants(t, text, "south", "⚠️", "La sesión no vale")
 	wants(t, keys, "u:"+refOf("south"))
 
 	for _, data := range []string{"a:0", "a:1", "a:9", "a:-1", "a:x", "a:"} {
 		press(l, data)
 		text, _ = c.last()
-		wants(t, text, "Mis anuncios")
+		wants(t, text, "<b>south</b> sin revisar todavía")
 	}
 	press(l, "i:"+refOf("north")+":nope")
 	text, _ = c.last()
@@ -212,11 +211,11 @@ func TestThePassReportsInThePanel(t *testing.T) {
 
 	press(l, "pass")
 	text, _ := c.last()
-	wants(t, text, "1 de 1 caducado reactivado", "volver a entrar")
+	wants(t, text, "1 de 1 renovado", "volver a entrar")
 
 	handle(l, telegram.Update{Message: &telegram.Message{MessageID: 5, Text: "/reactivar", Chat: telegram.Chat{ID: 42}}})
 	text, _ = c.last()
-	wants(t, text, "ninguno caducado", "volver a entrar")
+	wants(t, text, "nada caducado", "volver a entrar")
 }
 
 func TestAPanelTelegramLostIsSentAgain(t *testing.T) {
@@ -224,27 +223,27 @@ func TestAPanelTelegramLostIsSentAgain(t *testing.T) {
 	c.gone = true
 	press(l, "state")
 	text, _ := c.last()
-	wants(t, text, "Sesiones", "Última pasada: ninguna")
+	wants(t, text, "<b>Cuentas</b>\n<b>N O.</b> sesión para")
 	if got := c.calls[len(c.calls)-2]; got != "sendMessage " {
 		t.Errorf("the panel was not sent again: %v", c.calls)
 	}
 }
 
-func TestTotals(t *testing.T) {
-	for want, res := range map[string]reactivate.Result{
-		"8 anuncios, 3 reservados":   {Catalogue: 8, Reserved: 3},
-		"1 anuncio, 1 caducado":      {Catalogue: 1, Expired: 1},
-		"2 anuncios":                 {Catalogue: 2, Expired: 1, Reactivated: []string{"a"}},
-		"Sin anuncios":               {},
-		"⚠️ Hay que volver a entrar": {Error: "x", NeedsHuman: true},
+func TestTheCountsOfAnAccount(t *testing.T) {
+	t.Parallel()
+	for want, now := range map[string]tally{
+		"1 anuncio, 1 caducado":               {all: 1, expired: 1},
+		"5 anuncios, 2 caducados, 1 inactivo": {all: 6, inactive: 1, expired: 2},
+		"sin anuncios":                        {},
+		"0 anuncios, 2 inactivos":             {all: 2, inactive: 2},
 	} {
-		if got := totals(res); got != want {
-			t.Errorf("totals reads %q, want %q", got, want)
+		if got := now.String(); got != want {
+			t.Errorf("it reads %q, want %q", got, want)
 		}
 	}
 }
 
-func TestStatePanel(t *testing.T) {
+func TestTheLastPassInAnAccount(t *testing.T) {
 	b, _, _ := newBot(t)
 	now := time.Date(2026, 10, 18, 10, 0, 0, 0, time.Local)
 	sess := session.New("a.b.c.d.e")
@@ -252,13 +251,28 @@ func TestStatePanel(t *testing.T) {
 	if err := b.at(0).Store.Save(sess); err != nil {
 		t.Fatal(err)
 	}
+	wants(t, b.settingsPanel(b.at(0), now).text, "Sin pasadas todavía")
 	if err := reactivate.SaveResult(b.at(0).Dir, reactivate.Result{StartedAt: now.Add(-11 * time.Hour), Catalogue: 6}); err != nil {
 		t.Fatal(err)
 	}
-	b.nextRun = func(string) time.Time { return now.Add(13 * time.Hour) }
-	p := b.statePanel(now)
-	wants(t, p.text, "ayer 23:00, 6 anuncios, ninguno caducado", "Próxima: hoy 23:00", "quedan 27 días")
-	if raw, _ := json.Marshal(p.keys); !strings.Contains(string(raw), "home") {
-		t.Errorf("no way back: %s", raw)
+	wants(t, b.settingsPanel(b.at(0), now).text, "Sesión para 27 días\nÚltima pasada ayer 23:00, nada caducado")
+}
+
+func TestTheSessionInAFewWords(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	for want, left := range map[string]time.Duration{
+		"⚠️ la sesión ha caducado":      -time.Hour,
+		"⚠️ la sesión caduca hoy":       5 * time.Hour,
+		"⚠️ la sesión caduca en 1 día":  25 * time.Hour,
+		"⚠️ la sesión caduca en 3 días": 73 * time.Hour,
+		"sesión para 4 días":            97 * time.Hour,
+	} {
+		sess := session.New("a.b.c.d.e")
+		sess.Expires = now.Add(left)
+		if got := sessionLine(sess, now); got != want {
+			t.Errorf("with %s left it reads %q, want %q", left, got, want)
+		}
 	}
+	wants(t, sessionLine(nil, now), "⚠️ sin sesión")
 }

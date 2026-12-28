@@ -39,21 +39,25 @@ func TestTheSwitchesOfAnAccount(t *testing.T) {
 	if err := reactivate.SaveResult(d.at(1).Dir, reactivate.Result{Error: "x", NeedsHuman: true}); err != nil {
 		t.Fatal(err)
 	}
-	wants(t, d.tap(t, id, "Cuentas").text, "<b>north</b>\n🔑 Sesión: quedan 23 días", "<b>south</b>\n"+signInAgain)
+	wants(t, d.tap(t, id, "Cuentas").text, "<b>north</b> sesión para 23 días\n<b>south</b> "+signInAgain)
 
-	wants(t, d.tap(t, id, "north").text, "💬 Mensajes: sí\n💶 Ofertas y ventas: sí\n🔄 Renovar anuncios: sí")
-	m := d.tap(t, id, "💬 Apagar")
-	wants(t, m.text, "💬 Mensajes: no, los ves en la app\n💶 Ofertas y ventas: sí")
-	if !m.has("💬 Encender") || d.isOn(t, 0, settings.Messages) || !d.isOn(t, 0, settings.Offers) || !d.isOn(t, 1, settings.Messages) {
+	before := d.tap(t, id, "north")
+	m := d.tap(t, id, "✅ Mensajes")
+	wants(t, d.phone.toast(), "Sin avisos de mensajes")
+	if m.text != before.text {
+		t.Errorf("the text changed to %q", m.text)
+	}
+	if !m.has("⬜ Mensajes") || d.isOn(t, 0, settings.Messages) || !d.isOn(t, 0, settings.Offers) || !d.isOn(t, 1, settings.Messages) {
 		t.Errorf("the panel offers %+v", m.keys)
 	}
-	d.tap(t, id, "🔄 Apagar")
-	wants(t, d.tap(t, id, "‹ Cuentas").text, "🔕 Apagado: mensajes, renovar anuncios")
-	wants(t, d.tap(t, id, "‹ Menú").text, "🔕 Apagado: mensajes, renovar anuncios")
-	d.tap(t, id, "Cuentas")
-	d.tap(t, id, "north")
-	if d.tap(t, id, "💬 Encender"); !d.isOn(t, 0, settings.Messages) {
-		t.Error("it stayed off")
+	for _, tc := range []struct{ press, toast string }{
+		{"✅ Renovar", "No renuevo nada"}, {"⬜ Renovar", "Renuevo cada día"},
+		{"✅ Ofertas", "Sin avisos de ofertas, de las ventas sí"}, {"⬜ Ofertas", "Te aviso de las ofertas"},
+		{"⬜ Mensajes", "Te aviso de los mensajes"},
+	} {
+		if d.tap(t, id, tc.press); d.phone.toast() != tc.toast {
+			t.Errorf("%s says %q", tc.press, d.phone.toast())
+		}
 	}
 	north := refOf("north")
 	for _, forged := range []string{"set 0 messages off", "set 9", "set x messages off", "set " + north + " other off", "set " + north + " messages maybe", "set all"} {
@@ -71,7 +75,7 @@ func TestDamagedSettingsInThePanel(t *testing.T) {
 		t.Fatal(err)
 	}
 	wants(t, d.tap(t, id, "Cuentas").text, "No puedo leer sus ajustes")
-	wants(t, d.tap(t, id, "north").text, "no renuevo hasta que lo guardes")
+	wants(t, d.tap(t, id, "north").text, "No renuevo hasta que lo guardes")
 	m := d.tap(t, id, "Guardar así")
 	if strings.Contains(m.text, "No puedo leer") || m.has("Guardar") || !d.isOn(t, 0, settings.Renewals) {
 		t.Errorf("it shows %s", m.text)
@@ -86,11 +90,11 @@ func TestASingleAccountIsNeverNamed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := d.phone.message(id).text + d.tap(t, id, "Cuentas").text
+	seen := d.phone.message(id).text + d.tap(t, id, "Cuenta").text
 	for _, kind := range []inbox.Kind{inbox.Message, inbox.Sale} {
 		seen += d.notice(t, 0, inbox.Notice{Kind: kind, Chat: talkOf("c"), Messages: texts("hi")}).text
 	}
-	if strings.Contains(seen, "north") || strings.Contains(seen, "para") {
+	if strings.Contains(seen, "north") || strings.Contains(seen, "para north") {
 		t.Errorf("it names the account:\n%s", seen)
 	}
 }
@@ -135,7 +139,7 @@ func TestQuietNews(t *testing.T) {
 	d.phone.set(func(p *phone) { p.frozen = false })
 	d.tellPending(t.Context())
 	d.lanes.Wait()
-	wants(t, d.phone.message(m.id).text, "✅ Comprada")
+	wants(t, d.phone.message(m.id).text, "Comprada")
 	d.expectChat(t, 1)
 }
 
@@ -148,9 +152,9 @@ func TestAnsweringWorksWithEverythingOff(t *testing.T) {
 		}
 	}
 	d.reply(7, m.id, "hello")
-	wants(t, d.phone.message(m.id).text, "hello\n✅ Enviado")
+	wants(t, d.phone.message(m.id).text, "hello ✓")
 	d.hit(m.id, d.question(t, m.id, "Aceptar"))
-	wants(t, d.phone.message(m.id).text, "🤝 Aceptada")
+	wants(t, d.phone.message(m.id).text, "Aceptada")
 	d.expectDone(t, "send c: hello", "accept "+offerID)
 }
 
@@ -168,13 +172,13 @@ func rowsOf(m shown) []string {
 
 func TestTheCardsAreCompact(t *testing.T) {
 	t.Parallel()
-	const one = "✏️ Responder | 📜 Chat | 🔗 Wallapop"
+	const one = "Responder | Chat | Wallapop"
 	d, m := withOffer(t)
-	if got := rowsOf(m); !slices.Equal(got, []string{"✅ Aceptar | ❌ Rechazar", "💬 Contraofertar | ✏️ Responder", "📜 Chat | 🔗 Wallapop"}) {
+	if got := rowsOf(m); !slices.Equal(got, []string{"Aceptar | Proponer | Rechazar", one}) {
 		t.Errorf("an offer has %q", got)
 	}
-	ask := d.tap(t, m.id, "Contraofertar")
-	if got := d.phone.last(t).text; got != "¿Cuánto propones? Entre 90 € y 160 €\nDesk &amp; lamp\nAna &lt;3, para south" {
+	ask := d.tap(t, m.id, "Proponer")
+	if got := d.phone.last(t).text; got != "¿Cuánto propones? Más de 90 € y hasta 160 €\nDesk &amp; lamp\nAna &lt;3, para south" {
 		t.Errorf("asks %q", got)
 	}
 	d.reply(7, d.phone.last(t).id, "95")
@@ -190,7 +194,7 @@ func TestTheCardsAreCompact(t *testing.T) {
 		t.Errorf("a message has %q", rowsOf(talk))
 	}
 	d.reply(8, talk.id, "no")
-	if got := rowsOf(d.phone.last(t)); !slices.Equal(got, []string{"🔁 Enviar ahora | ✖️ Descartar", one}) {
+	if got := rowsOf(d.phone.last(t)); !slices.Equal(got, []string{"Reintentar | Descartar", one}) {
 		t.Errorf("a failed answer has %q", got)
 	}
 }
@@ -269,14 +273,14 @@ func TestADroppedCardCanStillBeAnswered(t *testing.T) {
 	d.notice(t, 1, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("hi")})
 	d.reply(7, m.id, "hello")
 	d.expectDone(t, "send c: hello")
-	wants(t, d.phone.last(t).text, "hi", "hello\n✅ Enviado")
+	wants(t, d.phone.last(t).text, "hi", "hello ✓")
 	d.expectChat(t, 1, 7)
 }
 
 func TestThePassSaysItCannotReadTheSettings(t *testing.T) {
 	t.Parallel()
-	wants(t, outcome(reactivate.Result{Catalogue: 6, Expired: 1, SettingsLost: true}), "Nada renovado: no puedo leer los ajustes")
-	wants(t, outcome(reactivate.Result{Catalogue: 6, LetGo: 3}), "6 anuncios, 💤 3 caducados sin renovar")
+	wants(t, outcome(reactivate.Result{Catalogue: 6, Expired: 1, SettingsLost: true}), "nada renovado: No puedo leer los ajustes")
+	wants(t, outcome(reactivate.Result{Catalogue: 6, LetGo: 3}), "nada renovado, 3 caducados se quedan así")
 }
 
 // offerIn tells an offer of its own in a conversation of somebody else.
@@ -300,10 +304,11 @@ func (d *desk) offerIn(t *testing.T, n int, chat, who, item, id string) shown {
 func TestTheQuestionsSayWhoTheyAreAbout(t *testing.T) {
 	t.Parallel()
 	const one, two = "\nTable\nAna, para north", "\nBike\nBea, para south"
+	const buys = "\nTendrá 24 h para comprar"
 	for button, question := range map[string]string{
-		"Aceptar":       "¿Aceptar <b>90 €</b>? Tendrá 24 h para comprar",
-		"Rechazar":      "¿Rechazar <b>90 €</b>?",
-		"Contraofertar": "¿Proponer <b>95 €</b>?",
+		"Aceptar":  "¿Aceptar <b>90 €</b> de 160 €?",
+		"Rechazar": "¿Rechazar <b>90 €</b> de 160 €?",
+		"Proponer": "¿Proponer <b>95 €</b>? Ofrece 90 €",
 	} {
 		t.Run(button, func(t *testing.T) {
 			t.Parallel()
@@ -311,15 +316,19 @@ func TestTheQuestionsSayWhoTheyAreAbout(t *testing.T) {
 			first := d.offerIn(t, 0, "c1", "Ana", "Table", offerID)
 			second := d.offerIn(t, 1, "c2", "Bea", "Bike", otherOffer)
 			d.question(t, first.id, button)
-			if button == "Contraofertar" {
+			if button == "Proponer" {
 				d.proposes(t, second.id, 8, "95")
 			} else {
 				d.question(t, second.id, button)
 			}
-			if got := d.phone.message(first.id).text; got != question+one {
+			end := ""
+			if button == "Aceptar" {
+				end = buys
+			}
+			if got := d.phone.message(first.id).text; got != question+one+end {
 				t.Errorf("the first asks %q", got)
 			}
-			if got := d.phone.message(second.id).text; got != question+two {
+			if got := d.phone.message(second.id).text; got != question+two+end {
 				t.Errorf("the second asks %q", got)
 			}
 		})
@@ -327,11 +336,11 @@ func TestTheQuestionsSayWhoTheyAreAbout(t *testing.T) {
 
 	d := newDesk(t)
 	m := d.offerIn(t, 0, "c1", "Ana", "Table", offerID)
-	if got := d.proposes(t, m.id, 7, "80").text; got != "⚠️ 80 € no es más de lo que ofrece. No he enviado nada."+one {
+	if got := d.proposes(t, m.id, 7, "80").text; got != "⚠️ 80 € no es más de lo que ofrece. No he enviado nada"+one {
 		t.Errorf("a low price answers %q", got)
 	}
 	d.tap(t, m.id, "Volver")
-	wants(t, d.proposes(t, m.id, 8, "much").text, "no es un precio. No he enviado nada."+one)
+	wants(t, d.proposes(t, m.id, 8, "much").text, "no es un precio. No he enviado nada"+one)
 	d.tap(t, m.id, "Volver")
 	d.tap(t, m.id, "Responder")
 	if got := d.phone.last(t).text; got != "¿Qué le digo a <b>Ana</b>?\nTable" {
@@ -348,17 +357,17 @@ func TestAnAnswerApartNamesThePerson(t *testing.T) {
 	apart := d.phone.last(t)
 	wants(t, apart.text, "⚠️ No enviado a <b>Ana &lt;3</b>: ")
 	d.shops[1].fail["send"] = wallapop.ErrOutcomeUnknown
-	d.tap(t, apart.id, "Enviar")
+	d.tap(t, apart.id, "Reintentar")
 	wants(t, d.phone.last(t).text, "❓ No sé si le ha llegado a <b>Ana &lt;3</b>, compruébalo")
 }
 
 func TestActivatingNamesTheAccount(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
-	item := wallapop.Item{ID: "x", Title: "Shop"}
-	wants(t, d.confirmActivate(d.at(0), item).text, "¿Activar <b>Shop</b> de north?")
+	item := wallapop.Item{ID: "x", Title: "Shop", Price: wallapop.Price{Amount: 5}}
+	wants(t, d.confirmActivate(d.at(0), item).text, "¿Activar <b>Shop</b>, 5 €, de <b>north</b>?")
 	d.accounts = only(t, d.botState)
-	wants(t, d.confirmActivate(d.at(0), item).text, "¿Activar <b>Shop</b>?")
+	wants(t, d.confirmActivate(d.at(0), item).text, "¿Activar <b>Shop</b>, 5 €?")
 }
 
 func said(id string, at time.Time, offer string) wallapop.ChatMessage {
@@ -451,7 +460,7 @@ func TestDamagedSettingsAreToldOnce(t *testing.T) {
 		t.Fatalf("told %d times", d.phone.count())
 	}
 	m := d.phone.last(t)
-	wants(t, m.text, "No puedo leer los ajustes de south")
+	wants(t, m.text, "No puedo leer los ajustes de <b>south</b>")
 
 	again.tap(t, m.id, "Ajustes")
 	again.tap(t, m.id, "Guardar así")
@@ -496,7 +505,7 @@ func TestAnOfferDeclinedInTheOldVersion(t *testing.T) {
 	link.Deal.Outcome = "❌ La has rechazado."
 	d.tie(m.id, link)
 	d.redraw(t.Context(), m.id)
-	if got := d.phone.message(m.id).text; strings.Count(got, "❌") != 1 || !strings.HasSuffix(got, "\n❌ Rechazada") {
+	if got := d.phone.message(m.id).text; strings.Contains(got, "❌") || !strings.HasSuffix(got, "\nRechazada") {
 		t.Errorf("it says %q", got)
 	}
 	d.notice(t, 1, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("hi")})
@@ -510,14 +519,14 @@ func TestRenewingAgainWithTheRenewalsOff(t *testing.T) {
 	d, id := withItems(t, 2)
 	d.turn(t, 1, settings.Renewals, false)
 	d.shops[1].items[1].Expired = &wallapop.Flag{Flag: true}
-	for n, want := range []string{"🔕 Las renovaciones están apagadas en south", "♻️ Reactivado. 🔕 Las renovaciones están apagadas en south"} {
+	for n, want := range []string{"Se renovará cuando enciendas Renovar", "Renovado, pero tienes Renovar apagado"} {
 		item := fmt.Sprint("item", n)
 		if err := d.at(1).LetGo.Set(item, true); err != nil {
 			t.Fatal(err)
 		}
-		d.tap(t, id, "Actualizar")
+		d.reload(id)
 		d.tap(t, id, fmt.Sprintf("Thing <%d>", n))
-		d.tap(t, id, "Volver a renovar")
+		d.tap(t, id, renewButton(n))
 		if got := d.phone.toast(); got != want || d.letGo(d.at(1))[item] {
 			t.Errorf("%s: says %q", item, got)
 		}
@@ -526,29 +535,68 @@ func TestRenewingAgainWithTheRenewalsOff(t *testing.T) {
 	}
 }
 
-func TestTheMenuCountsLikeTheAccount(t *testing.T) {
+func TestTheMenuCountsWhatThereIsToRenew(t *testing.T) {
 	t.Parallel()
-	d, _ := withItems(t, 4)
-	items := d.shops[1].items
-	items[0].Expired, items[1].Expired = &wallapop.Flag{Flag: true}, &wallapop.Flag{Flag: true}
-	if err := d.at(1).LetGo.Set("item0", true); err != nil {
-		t.Fatal(err)
-	}
-	const want = "4 anuncios, 2 caducados"
-	wants(t, d.accountPanel(d.at(1), items).text, want)
-	for name, res := range map[string]reactivate.Result{
-		"renewals on, not yet renewed": {Catalogue: 4, Expired: 1, LetGo: 1},
-		"renewals off":                 {Catalogue: 4, LetGo: 2},
+	const counts = "<b>south</b> 4 anuncios, 2 caducados"
+	expired := &wallapop.Flag{Flag: true}
+	for name, tc := range map[string]struct {
+		last  reactivate.Result
+		set   func(*testing.T, *desk)
+		text  string
+		renew string
+	}{
+		"none expired":        {last: reactivate.Result{Catalogue: 4}, text: "<b>south</b> 4 anuncios"},
+		"one left to expire":  {last: reactivate.Result{Catalogue: 4, Expired: 1, LetGo: 1}, text: counts, renew: "Renovar 1 caducado"},
+		"all left to expire":  {last: reactivate.Result{Catalogue: 4, LetGo: 2}, text: counts},
+		"one renewed":         {last: reactivate.Result{Catalogue: 4, Expired: 3, Reactivated: []string{"a"}}, text: counts, renew: "Renovar 2 caducados"},
+		"renewals off":        {last: reactivate.Result{Catalogue: 4, Expired: 2}, set: func(t *testing.T, d *desk) { d.turn(t, 1, settings.Renewals, false) }, text: counts},
+		"a dead session":      {last: reactivate.Result{Expired: 2, Error: "x", NeedsHuman: true}, text: "<b>south</b> " + signInAgain},
+		"a failed pass":       {last: reactivate.Result{Error: "x"}, text: "<b>south</b> ⚠️ la última pasada falló"},
+		"a pass that stopped": {last: reactivate.Result{Catalogue: 4, Expired: 2, Error: "x"}, text: counts + "\n⚠️ La última pasada falló", renew: "Renovar 2 caducados"},
+		"the list was lost": {last: reactivate.Result{Catalogue: 4, Expired: 2}, set: func(t *testing.T, d *desk) {
+			if err := os.WriteFile(filepath.Join(d.at(1).Dir, "let_expire.json"), []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, text: counts},
+		"a newer list": {last: reactivate.Result{Catalogue: 9, StartedAt: time.Now().Add(-time.Minute)}, set: func(t *testing.T, d *desk) {
+			d.shops[1].items = []wallapop.Item{{ID: "a", Expired: expired}, {ID: "b", Expired: expired}, {ID: "c"}, {ID: "d"}}
+			if err := d.at(1).LetGo.Set("a", true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := d.load(t.Context(), d.at(1)); err != nil {
+				t.Fatal(err)
+			}
+		}, text: counts, renew: "Renovar 1 caducado"},
+		"an older list": {last: reactivate.Result{Catalogue: 4, Expired: 2, StartedAt: time.Now().Add(time.Minute)}, set: func(t *testing.T, d *desk) {
+			if _, err := d.load(t.Context(), d.at(1)); err != nil {
+				t.Fatal(err)
+			}
+		}, text: counts, renew: "Renovar 2 caducados"},
 	} {
-		if got := totals(res); got != want {
-			t.Errorf("%s: the menu says %q", name, got)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := newDesk(t)
+			if err := reactivate.SaveResult(d.at(1).Dir, tc.last); err != nil {
+				t.Fatal(err)
+			}
+			if tc.set != nil {
+				tc.set(t, d)
+			}
+			p := d.homePanel(t.Context())
+			if _, south, _ := strings.Cut(p.text, "\n"); south != tc.text {
+				t.Errorf("it reads %q", p.text)
+			}
+			first := p.keys.Rows[0][0].Text
+			if tc.renew == "" && first != "north" || tc.renew != "" && first != tc.renew {
+				t.Errorf("it begins with %q", first)
+			}
+		})
 	}
 }
 
 func TestAQuestionKeepsItsButtons(t *testing.T) {
 	t.Parallel()
-	for _, open := range []string{"Contraofertar", "Responder"} {
+	for _, open := range []string{"Proponer", "Responder"} {
 		t.Run(open, func(t *testing.T) {
 			t.Parallel()
 			d := newDesk(t)
@@ -559,7 +607,7 @@ func TestAQuestionKeepsItsButtons(t *testing.T) {
 			d.expectChat(t, 2)
 			d.tap(t, second.id, "Responder")
 			m := d.phone.message(first.id)
-			if got := rowsOf(m); !strings.HasPrefix(m.text, "¿Aceptar") || !slices.Equal(got, []string{"✅ Sí, aceptar | ‹ Volver"}) {
+			if got := rowsOf(m); !strings.HasPrefix(m.text, "¿Aceptar") || !slices.Equal(got, []string{"‹ Volver | Sí, aceptar"}) {
 				t.Errorf("it has %q under\n%s", got, m.text)
 			}
 		})

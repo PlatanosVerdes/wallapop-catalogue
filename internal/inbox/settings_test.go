@@ -132,8 +132,8 @@ func TestEachSwitchLeavesTheOtherAlone(t *testing.T) {
 		off         settings.Switch
 		heard, soft []string
 	}{
-		"messages off": {settings.Messages, []string{"a offer 2", "b sale 3"}, nil},
-		"offers off":   {settings.Offers, []string{"a message 1"}, []string{"a offer 2", "b sale 3"}},
+		"messages off": {settings.Messages, []string{"a offer 2", "b sale 3", "c shipping 4"}, nil},
+		"offers off":   {settings.Offers, []string{"a message 1", "b sale 3", "c shipping 4"}, []string{"a offer 2"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -143,6 +143,7 @@ func TestEachSwitchLeavesTheOtherAlone(t *testing.T) {
 			turn(t, w, tc.off, false)
 			s.add("a", text("1", 10), delivery("2", 11, "Ana ha hecho una oferta", "x"))
 			s.add("b", delivery("3", 12, "¡Has hecho una venta!", ""))
+			s.add("c", delivery("4", 13, "Ya puedes preparar el paquete", ""))
 			round(t, w)
 			e.expect(t, tc.heard...)
 			e.quiet.expect(t, tc.soft...)

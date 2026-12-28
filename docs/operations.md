@@ -27,7 +27,7 @@ is there counts as losing it again.
 
 A `settings.json` that cannot be read stays where it is, is logged and told once in the chat. Meanwhile
 everything is told and nothing is renewed (`settings_lost` in `last_run`), until a switch is pressed in
-⚙️ Cuentas or the file is mended or deleted. Nothing from before a switch was turned on again is told, by
+Cuentas or the file is mended or deleted. Nothing from before a switch was turned on again is told, by
 the clock of the machine less a minute.
 
 Going back to v2026.12.28.3 or older: those versions ignore `settings.json`, so they tell and renew
@@ -47,7 +47,7 @@ and every other one has a folder with its name. Changing which one is first ther
 sessions: move the files too. These names are only for the folders and the CLI: the bot, the alerts
 and the metrics show the name on the Wallapop profile, read on each pass and when a session is imported.
 
-Accounts are also added and removed in ⚙️ Cuentas. The first time, `accounts.json` is written from
+Accounts are also added and removed in Cuentas. The first time, `accounts.json` is written from
 `WALLA_ACCOUNTS`, which no longer counts from then on. If it cannot be read, neither the service nor
 the CLI start. An account added gets a folder `acc-` and 8 random characters, never used again. The files
 of a removed one go to `removed/<name>` (`removed/no.name` for the account without a name), without its session, which

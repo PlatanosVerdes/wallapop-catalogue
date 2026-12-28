@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -23,62 +22,45 @@ const (
 	switchOff    = "off"
 )
 
-// toggle is a switch as people read it. Off says what it means while it is off.
+// toggle is a switch as people read it, with what to say as it is turned on and off.
 type toggle struct {
-	which           settings.Switch
-	icon, name, off string
+	which         settings.Switch
+	name, on, off string
 }
 
 var toggles = []toggle{
-	{settings.Messages, "💬", "Mensajes", "los ves en la app"},
-	{settings.Offers, "💶", "Ofertas y ventas", "las ves en la app"},
-	{settings.Renewals, "🔄", "Renovar anuncios", "los renuevas tú"},
+	{settings.Messages, "Mensajes", "Te aviso de los mensajes", "Sin avisos de mensajes"},
+	{settings.Offers, "Ofertas", "Te aviso de las ofertas", "Sin avisos de ofertas, de las ventas sí"},
+	{settings.Renewals, "Renovar", "Renuevo cada día", "No renuevo nada"},
 }
 
-func (t toggle) state(chosen settings.Settings) string {
-	line := t.icon + " " + t.name + ": "
+func (t toggle) button(a *account.Account, chosen settings.Settings) telegram.Button {
+	to := switchOn
 	if chosen.On(t.which) {
-		return line + "sí"
+		to = switchOff
 	}
-	return line + "no, " + t.off
+	return nav(ticked(chosen.On(t.which), t.name), settingsView(refOf(a.Name), t.which, to))
 }
 
 func settingsView(parts ...any) string { return viewOf(viewSettings, parts...) }
 
-// offLine is empty when everything is on.
-func offLine(a *account.Account) string {
+// renews says whether the daily pass renews in an account.
+func renews(a *account.Account) bool {
 	chosen, err := a.Settings.Load()
-	if err != nil {
-		return "\n⚠️ No puedo leer sus ajustes"
-	}
-	var off []string
-	for _, t := range toggles {
-		if !chosen.On(t.which) {
-			off = append(off, strings.ToLower(t.name))
-		}
-	}
-	if len(off) == 0 {
-		return ""
-	}
-	return "\n🔕 Apagado: " + strings.Join(off, ", ")
+	return err == nil && chosen.On(settings.Renewals)
 }
 
-// renewalsOff is empty when they are on.
-func (b *botState) renewalsOff(a *account.Account) string {
-	if chosen, _ := a.Settings.Load(); chosen.On(settings.Renewals) {
-		return ""
+func willRenew(a *account.Account) string {
+	if renews(a) {
+		return "Se renovará"
 	}
-	text := "🔕 Las renovaciones están apagadas"
-	if label := b.label(a); label != "" {
-		text += " en " + telegram.Cut(label, nameLimit)
-	}
-	return text
+	return "Se renovará cuando enciendas Renovar"
 }
 
 func (b *botState) onSettings(ctx context.Context, press commands.Press, args []string) (string, error) {
 	show := func(p panel) error { return b.show(ctx, press.Chat, press.Message.MessageID, p) }
 	if len(args) == 0 {
-		return "", show(b.settingsHome(time.Now()))
+		return "", show(b.settingsHome(ctx))
 	}
 	if args[0] == newAccount {
 		return b.onNewAccount(ctx, press, args[1:])
@@ -95,75 +77,99 @@ func (b *botState) onSettings(ctx context.Context, press commands.Press, args []
 	notice := ""
 	switch {
 	case len(args) == 2 && args[1] == accountKey:
-		return "", b.askSession(ctx, press, args[0], "🔑 <b>Cambiar sesión"+b.ofAccount(a)+"</b>")
+		return "", b.askSession(ctx, press, args[0], "<b>Nueva sesión</b>"+b.ofAccount(a))
 	case len(args) > 1 && args[1] == accountRemove && !b.accounts.Several():
 		return "Es la única cuenta", show(b.settingsPanel(a, time.Now()))
 	case len(args) == 2 && args[1] == accountRemove:
 		return "", show(b.confirmRemoval(a))
-	case len(args) == 3 && args[1] == accountRemove && args[2] == accountYes:
+	case len(args) == 3 && args[1] == accountRemove && args[2] == pressYes:
 		return "", b.startRemoval(ctx, press, a)
 	case len(args) == 3:
 		at := slices.IndexFunc(toggles, func(t toggle) bool { return string(t.which) == args[1] })
 		if at >= 0 && (args[2] == switchOn || args[2] == switchOff) {
-			if err := a.Settings.Set(toggles[at].which, args[2] == switchOn); err != nil {
+			on := args[2] == switchOn
+			if err := a.Settings.Set(toggles[at].which, on); err != nil {
 				return "", fmt.Errorf("no lo puedo guardar: %w", err)
 			}
-			notice = "Guardado"
+			if notice = toggles[at].off; on {
+				notice = toggles[at].on
+			}
 		}
 	}
 	return notice, show(b.settingsPanel(a, time.Now()))
 }
 
-func (b *botState) sessionState(a *account.Account, now time.Time) string {
-	last, _ := reactivate.LoadResult(a.Dir)
-	if last.NeedsHuman || b.book.Alert(a.Name) != 0 {
-		return signInAgain
-	}
-	sess, _ := a.Store.Load()
-	return "🔑 Sesión: " + sessionLine(sess, now)
+// rejected says whether only a new session can bring an account back.
+func (b *botState) rejected(a *account.Account, last reactivate.Result) bool {
+	return last.NeedsHuman || b.book.Alert(a.Name) != 0
 }
 
 // settingsHome is the account itself when there is only one.
-func (b *botState) settingsHome(now time.Time) panel {
+func (b *botState) settingsHome(ctx context.Context) panel {
+	now := time.Now()
 	if !b.accounts.Several() {
 		return b.settingsPanel(b.accounts.List()[0], now)
 	}
-	blocks := []string{"⚙️ <b>Cuentas</b>"}
-	keys := &telegram.Keyboard{}
-	for _, a := range b.accounts.List() {
-		blocks = append(blocks, titled(b.label(a), b.sessionState(a, now)+offLine(a)))
-		keys.Rows = append(keys.Rows, []telegram.Button{nav("⚙️ "+b.accountName(a), settingsView(refOf(a.Name)))})
+	lines := []string{"<b>Cuentas</b>"}
+	var accounts []telegram.Button
+	for _, read := range b.readVacations(ctx, b.accounts.List(), menuLimit) {
+		a := read.account
+		last, _ := reactivate.LoadResult(a.Dir)
+		sess, _ := a.Store.Load()
+		line := sessionLine(sess, now)
+		if b.rejected(a, last) {
+			line = signInAgain
+		}
+		if read.now.On {
+			line += ", 🏖 " + untilLine(read.now)
+		}
+		if _, err := a.Settings.Load(); err != nil {
+			line += "\n" + settingsGone
+		}
+		lines = append(lines, named(b.label(a), line))
+		accounts = append(accounts, nav(b.label(a), settingsView(refOf(a.Name))))
 	}
-	keys.Rows = append(keys.Rows, []telegram.Button{addButton()}, menuRow())
-	return panel{text: strings.Join(blocks, "\n\n"), keys: keys}
+	rows := append(inPairs(accounts), []telegram.Button{nav("Vacaciones", viewVacation), addButton()}, menuRow())
+	return panel{text: strings.Join(lines, "\n"), keys: keyboard(rows...)}
 }
 
 func (b *botState) settingsPanel(a *account.Account, now time.Time) panel {
+	last, passed := reactivate.LoadResult(a.Dir)
+	sess, _ := a.Store.Load()
 	chosen, err := a.Settings.Load()
-	var lines []string
-	var row []telegram.Button
-	for _, t := range toggles {
-		lines = append(lines, t.state(chosen))
-		label, to := " Apagar", switchOff
-		if !chosen.On(t.which) {
-			label, to = " Encender", switchOn
-		}
-		row = append(row, nav(t.icon+label, settingsView(refOf(a.Name), t.which, to)))
+	rejected := b.rejected(a, last)
+
+	lines := []string{sessionLine(sess, now), "Sin pasadas todavía"}
+	if passed {
+		lines[1] = "Última pasada " + when(last.StartedAt, now) + ", " + outcome(last)
 	}
-	text := "⚙️ " + bold(cmp.Or(b.label(a), "Ajustes")) + "\n" + b.sessionState(a, now) + "\n\n" + strings.Join(lines, "\n")
-	keys := keyboard(row)
+	var first, save []telegram.Button
+	if rejected {
+		lines, first = []string{signInAgain}, []telegram.Button{keyButton(a, blue)}
+	}
 	if err != nil {
-		text += "\n\n⚠️ No puedo leer lo que elegiste: está todo encendido, y no renuevo hasta que lo guardes."
-		keys.Rows = append(keys.Rows, []telegram.Button{nav("💾 Guardar así", settingsView(refOf(a.Name), settings.Renewals, switchOn))})
+		lines = append(lines, "⚠️ No puedo leer lo que elegiste. No renuevo hasta que lo guardes.")
+		save = []telegram.Button{nav("Guardar así", settingsView(refOf(a.Name), settings.Renewals, switchOn))}
+		if !rejected {
+			save[0].Style = blue
+		}
 	}
 	if !b.cfg.Inbox {
-		text += "\n\n⚠️ El servicio no está leyendo los mensajes."
+		lines = append(lines, "⚠️ No estoy leyendo los mensajes")
 	}
+
+	back, other := menuRow(), addButton()
 	if b.accounts.Several() {
-		remove := nav("🗑 Quitar cuenta", settingsView(refOf(a.Name), accountRemove))
-		keys.Rows = append(keys.Rows, []telegram.Button{keyButton(a), remove}, accountsRow())
-	} else {
-		keys.Rows = append(keys.Rows, []telegram.Button{keyButton(a), addButton()}, menuRow())
+		back = accountsRow()
+		other = nav("Quitar cuenta", settingsView(refOf(a.Name), accountRemove))
 	}
-	return panel{text: text, keys: keys}
+	owner := []telegram.Button{other}
+	if !rejected {
+		owner = []telegram.Button{keyButton(a, ""), other}
+	}
+	return panel{text: titled(b.label(a), strings.Join(lines, "\n")), keys: keyboard(first, save,
+		[]telegram.Button{toggles[0].button(a, chosen), toggles[1].button(a, chosen)},
+		[]telegram.Button{toggles[2].button(a, chosen), nav("Vacaciones", vacationView(refOf(a.Name)))},
+		owner, back,
+	)}
 }

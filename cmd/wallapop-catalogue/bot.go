@@ -1,12 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
@@ -19,7 +21,7 @@ import (
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
-var errPassRunning = errors.New("Hay una pasada en marcha, prueba en un momento")
+var errPassRunning = errors.New("Ya estoy renovando")
 
 // shop is what the bot does in Wallapop, for one account.
 type shop interface {
@@ -47,7 +49,6 @@ type botState struct {
 	bot      *telegram.Bot
 	book     *inbox.Book
 	lanes    *commands.Lanes
-	nextRun  func(account string) time.Time
 	// wake has the watchers try now: Telegram refuses the notices until the owner presses Start.
 	wake func()
 	// passSoon brings an account's pass forward.
@@ -59,7 +60,7 @@ type botState struct {
 
 	// unasked are the texts to nobody that Telegram did not let the bot ask about. Only the tidy lane
 	// uses it.
-	unasked []unasked
+	unasked []commands.Request
 	// cards is held while a card is drawn, so two changes at once do not undo each other.
 	cards sync.Mutex
 	// start sets off what an account does by itself, until its removal.
@@ -73,15 +74,24 @@ type botState struct {
 	// would be drawn over with what was read before it. They are taken before cards.
 	deals map[*account.Account]*sync.Mutex
 
+	// readFirst is how long a question has to be on the screen for its yes to count.
+	readFirst time.Duration
+	now       func() time.Time
+	// screens counts those drawn in the menu, so what took long does not cover the one the owner went on to.
+	screens atomic.Int64
+
 	mu sync.Mutex
+	// asked is the question each message shows.
+	asked map[int64]asked
 	// items is what each account listed last, so moving around the panel does not ask again.
-	items      map[*account.Account][]wallapop.Item
+	items      map[*account.Account]listing
 	selections map[*account.Account]*selection
+	talkList   talkList
 	// deleting is the last deletion confirmed in each account.
 	deleting map[*account.Account]running
 }
 
-func newBotState(cfg config.Config, accounts *account.Set, listener *commands.Listener, book *inbox.Book, nextRun func(string) time.Time) *botState {
+func newBotState(cfg config.Config, accounts *account.Set, listener *commands.Listener, book *inbox.Book) *botState {
 	b := &botState{
 		cfg:        cfg,
 		accounts:   accounts,
@@ -89,11 +99,13 @@ func newBotState(cfg config.Config, accounts *account.Set, listener *commands.Li
 		bot:        listener.Bot,
 		book:       book,
 		lanes:      &listener.Lanes,
-		nextRun:    nextRun,
 		wake:       func() {},
 		passSoon:   func(*account.Account) {},
 		pause:      2 * time.Second,
-		items:      map[*account.Account][]wallapop.Item{},
+		items:      map[*account.Account]listing{},
+		readFirst:  time.Second,
+		now:        time.Now,
+		asked:      map[int64]asked{},
 		selections: map[*account.Account]*selection{},
 		deleting:   map[*account.Account]running{},
 		deals:      map[*account.Account]*sync.Mutex{},
@@ -105,7 +117,7 @@ func newBotState(cfg config.Config, accounts *account.Set, listener *commands.Li
 	listener.Commands = b.commands()
 	listener.OnText = b.onText
 	listener.OnUnknown = func(ctx context.Context, req commands.Request) {
-		b.hint(ctx, req.MessageID, "No conozco ese comando.")
+		b.hint(ctx, req.MessageID, "No conozco ese comando")
 	}
 	listener.OnButton = b.onButton
 	return b
@@ -123,23 +135,18 @@ func (b *botState) commands() []commands.Command {
 			b.wake()
 			return open(b.homePanel)(ctx, req)
 		}},
-		{Name: "menu", Help: "Mis anuncios y mensajes", Run: open(b.homePanel)},
-		{Name: "mensajes", Help: "Las últimas conversaciones", Run: b.openTalks},
-		{Name: "estado", Help: "Sesiones y última pasada", Run: open(func(context.Context) panel { return b.statePanel(time.Now()) })},
+		{Name: "menu", Help: "Anuncios, mensajes y cuentas", Run: open(b.homePanel)},
+		{Name: "mensajes", Help: "Las últimas conversaciones", Run: func(ctx context.Context, req commands.Request) (commands.Reply, error) {
+			return commands.Reply{}, b.openTalks(ctx, req.ChatID(), req.MessageID)
+		}},
+		{Name: "estado", Help: "Cuentas y sesiones", Run: open(b.settingsHome)},
 		{
 			Name: "reactivar",
-			Help: "Reactivar lo caducado ahora",
+			Help: "Renovar lo caducado ahora",
 			Run: func(ctx context.Context, req commands.Request) (commands.Reply, error) {
-				if !passing.TryLock() {
-					return commands.Reply{}, errPassRunning
-				}
-				message, err := b.fresh(ctx, req.ChatID(), req.MessageID, passPanel)
-				if err != nil {
-					passing.Unlock()
-					return commands.Reply{}, err
-				}
-				b.lanes.Do(lanePass, func() { b.pass(ctx, req.ChatID(), message) })
-				return commands.Reply{}, nil
+				return commands.Reply{}, b.startPass(ctx, req.ChatID(), byHand, func(p panel) (int64, error) {
+					return b.fresh(ctx, req.ChatID(), req.MessageID, p)
+				})
 			},
 		},
 	}
@@ -147,18 +154,34 @@ func (b *botState) commands() []commands.Command {
 
 const lanePass = "pass"
 
+func (b *botState) startPass(ctx context.Context, chat string, kind passKind, draw func(panel) (int64, error)) error {
+	if !passing.TryLock() {
+		return errPassRunning
+	}
+	message, err := draw(panel{text: "Renovando, puede tardar media hora", keys: keyboard(menuRow())})
+	if err != nil {
+		passing.Unlock()
+		return err
+	}
+	b.showLater(ctx, lanePass, chat, message, func() panel { return b.pass(ctx, kind) })
+	return nil
+}
+
 // pass runs with the passing lock held and releases it. It can take half an hour, because of the
 // pauses between listings.
-func (b *botState) pass(ctx context.Context, chat string, message int64) {
+func (b *botState) pass(ctx context.Context, kind passKind) panel {
 	defer passing.Unlock()
-	var blocks []string
+	var lines []string
 	for _, a := range b.accounts.List() {
+		if kind == daily && !renews(a) {
+			continue
+		}
 		done, ok := a.Use()
 		if !ok {
 			continue
 		}
 		within, cancel := a.Within(ctx)
-		res := onePass(within, b.cfg, b.accounts, a, b.log, byHand)
+		res := onePass(within, b.cfg, b.accounts, a, b.log, kind)
 		removing := within.Err() != nil && ctx.Err() == nil
 		cancel()
 		done()
@@ -166,20 +189,17 @@ func (b *botState) pass(ctx context.Context, chat string, message int64) {
 			continue
 		}
 		// The name is read after the pass, which may have just learned it.
-		blocks = append(blocks, titled(b.label(a), outcome(res)))
+		lines = append(lines, named(b.label(a), outcome(res)))
 	}
 	b.mu.Lock()
 	clear(b.items)
 	b.mu.Unlock()
-	p := panel{text: "♻️ <b>Reactivar</b>\n\n" + strings.Join(blocks, "\n\n"), keys: keyboard(menuRow())}
-	if err := b.show(context.WithoutCancel(ctx), chat, message, p); err != nil {
-		b.log.Error("could not send the pass", "err", err)
-	}
+	return panel{text: cmp.Or(strings.Join(lines, "\n"), "Nada renovado: Tienes Renovar apagado"), keys: keyboard(menuRow())}
 }
 
 const (
-	listLost     = "he perdido la lista de los que dejas caducar"
-	settingsLost = "no puedo leer los ajustes de la cuenta"
+	listLost     = "He perdido la lista de los que dejas caducar"
+	settingsLost = "No puedo leer los ajustes de la cuenta"
 )
 
 func outcome(res reactivate.Result) string {
@@ -187,20 +207,19 @@ func outcome(res reactivate.Result) string {
 	case res.NeedsHuman:
 		return signInAgain
 	case res.Error != "":
-		return "⚠️ " + telegram.Escape(res.Error)
+		return "⚠️ " + telegram.Escape(telegram.Capitals(res.Error))
 	case res.Held && len(res.Reactivated) == 0:
-		return "⚠️ Nada renovado: " + listLost
+		return "⚠️ nada renovado: " + listLost
 	case res.SettingsLost && len(res.Reactivated) == 0:
-		return "⚠️ Nada renovado: " + settingsLost
+		return "⚠️ nada renovado: " + settingsLost
+	case res.Expired == 0 && res.LetGo == 0:
+		return "nada caducado"
 	case res.Expired == 0:
-		if res.LetGo > 0 {
-			return count(res.Catalogue, "anuncio", "anuncios") + letGoLine(res)
-		}
-		return count(res.Catalogue, "anuncio", "anuncios") + ", ninguno caducado"
+		return "nada renovado" + letGoLine(res)
 	}
-	line := fmt.Sprintf("%d de %s", len(res.Reactivated), count(res.Expired, "caducado reactivado", "caducados reactivados"))
+	line := fmt.Sprintf("%d de %s", len(res.Reactivated), count(res.Expired, "renovado", "renovados"))
 	if len(res.Failures) > 0 {
-		line += fmt.Sprintf(", ⚠️ %s", count(len(res.Failures), "fallido", "fallidos"))
+		line += ", ⚠️ " + count(len(res.Failures), "fallido", "fallidos")
 	}
 	if res.Held {
 		line += ", ⚠️ he parado: " + listLost
@@ -215,50 +234,28 @@ func letGoLine(res reactivate.Result) string {
 	if res.LetGo == 0 {
 		return ""
 	}
-	return ", 💤 " + count(res.LetGo, "caducado sin renovar", "caducados sin renovar")
+	return ", " + count(res.LetGo, "caducado se queda así", "caducados se quedan así")
 }
+
+// sessionSoon is how many days before its end a session is worth a warning.
+const sessionSoon = 3
 
 func sessionLine(sess *session.Session, now time.Time) string {
 	if sess == nil || sess.CookieValue == "" {
-		return "⚠️ no hay ninguna"
+		return "⚠️ sin sesión"
 	}
 	if sess.Expires.IsZero() {
-		return "sin renovar todavía"
+		return "sesión sin renovar todavía"
 	}
 	left := sess.Expires.Sub(now)
-	if left <= 0 {
-		return "⚠️ caducada"
-	}
 	days := int(left.Hours() / 24)
-	if days < 1 {
-		return "⚠️ caduca hoy"
+	switch {
+	case left <= 0:
+		return "⚠️ la sesión ha caducado"
+	case days < 1:
+		return "⚠️ la sesión caduca hoy"
+	case days <= sessionSoon:
+		return "⚠️ la sesión caduca en " + count(days, "día", "días")
 	}
-	return "quedan " + count(days, "día", "días")
-}
-
-func when(t, now time.Time) string {
-	t, now = t.Local(), now.Local()
-	switch t.Format("2006-01-02") {
-	case now.Format("2006-01-02"):
-		return "hoy " + t.Format("15:04")
-	case now.AddDate(0, 0, 1).Format("2006-01-02"):
-		return "mañana " + t.Format("15:04")
-	case now.AddDate(0, 0, -1).Format("2006-01-02"):
-		return "ayer " + t.Format("15:04")
-	}
-	return t.Format("2/1 15:04")
-}
-
-func titled(name, body string) string {
-	if name == "" {
-		return body
-	}
-	return "<b>" + telegram.Escape(name) + "</b>\n" + body
-}
-
-func count(n int, one, many string) string {
-	if n == 1 {
-		return "1 " + one
-	}
-	return fmt.Sprintf("%d %s", n, many)
+	return "sesión para " + count(days, "día", "días")
 }

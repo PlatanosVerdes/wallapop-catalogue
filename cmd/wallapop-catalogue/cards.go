@@ -8,6 +8,7 @@ import (
 	"html"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
@@ -66,27 +67,64 @@ func (b *botState) contentOf(link inbox.Link) string {
 	return link.Text
 }
 
-func answerBlock(r inbox.Reply) string {
-	state := r.Outcome
+// answerBlock numbers an answer when several wait for the owner, as its buttons do.
+func answerBlock(r inbox.Reply, number int) string {
+	text := "\n\n<b>Tú</b>\n" + telegram.Escape(r.Text)
 	switch r.State {
 	case inbox.Queued, inbox.Sending:
-		state = "⏳ Enviando…"
+		return text + "\n⏳ Enviando…"
 	case inbox.Sent:
-		state = "✅ Enviado"
+		return text + " ✓"
 	}
-	return "\n\n↩️ <b>Tú</b>\n" + telegram.Escape(r.Text) + "\n" + state
+	return text + "\n" + numbered(r.Outcome, number)
+}
+
+// numbered puts a number after the emoji a line begins with, unless it is 0.
+func numbered(line string, number int) string {
+	icon, rest, ok := strings.Cut(line, " ")
+	if number == 0 || !ok {
+		return line
+	}
+	return fmt.Sprintf("%s %d. %s", icon, number, rest)
+}
+
+// unsent are the answers of a card that wait for the owner, in the order it shows them.
+func (b *botState) unsent(link inbox.Link, answers []inbox.Reply) []inbox.Reply {
+	waits := func(r inbox.Reply) bool { return r.State == inbox.Failed || r.State == inbox.Unsure }
+	var list []inbox.Reply
+	if r, ok := b.book.Reply(link.Reply); ok && !r.Past && waits(r) {
+		list = append(list, r)
+	}
+	for _, e := range entriesOf(link, answers) {
+		if e.reply != nil && waits(*e.reply) {
+			list = append(list, *e.reply)
+		}
+	}
+	return list
+}
+
+// numberOf is the place of an answer among several, or 0.
+func numberOf(message int64, unsent []inbox.Reply) int {
+	if len(unsent) < 2 {
+		return 0
+	}
+	return 1 + slices.IndexFunc(unsent, func(r inbox.Reply) bool { return r.Message == message })
 }
 
 // render answers also which answers the card shows, and whether it fits in a message.
 func (b *botState) render(link inbox.Link, answers []inbox.Reply) (p panel, shown []inbox.Reply, fits bool) {
 	content, earlier := b.contentOf(link), link.Earlier
 	entries := entriesOf(link, answers)
+	unsent := b.unsent(link, answers)
+	if link.Reply != 0 {
+		content = numbered(content, numberOf(link.Reply, unsent))
+	}
 	for {
 		text, room := content, 0
 		if earlier {
-			text += "\n\n<i>Hay mensajes anteriores</i>"
+			text += "\n\n…"
 		}
-		text += exchange(personOf(link.Chat), entries)
+		text += exchange(personOf(link.Chat), entries, unsent)
 		shown = nil
 		for _, e := range entries {
 			if e.reply == nil {
@@ -100,7 +138,7 @@ func (b *botState) render(link inbox.Link, answers []inbox.Reply) (p panel, show
 		fits = visibleSize(text)+room <= telegram.TextLimit
 		oldest := slices.IndexFunc(entries, func(e entry) bool { return !e.must() && (!fits || !e.line.Due) })
 		if (fits && len(entries) <= cardMessages) || oldest < 0 || oldest == len(entries)-1 {
-			return panel{text: text, keys: b.cardKeys(link, shown)}, shown, fits
+			return panel{text: text, keys: b.cardKeys(link, unsent)}, shown, fits
 		}
 		entries, earlier = slices.Delete(entries, oldest, oldest+1), true
 	}
@@ -112,48 +150,44 @@ func visibleSize(text string) int {
 	return telegram.Size(html.UnescapeString(tags.ReplaceAllString(text, "")))
 }
 
-func (b *botState) cardKeys(link inbox.Link, answers []inbox.Reply) *telegram.Keyboard {
-	talk := nav("✏️ Responder", pressAnswer)
-	if asking, ok := b.book.Card(b.book.OpenPrompt()); ok && asking.Message == link.Message {
-		talk = nav("✖️ Cancelar", pressStop)
+func (b *botState) cardKeys(link inbox.Link, unsent []inbox.Reply) *telegram.Keyboard {
+	sold := strings.HasPrefix(link.Text, soldTitle)
+	failed := slices.ContainsFunc(unsent, func(r inbox.Reply) bool { return r.State == inbox.Failed })
+
+	talk := nav("Responder", pressAnswer)
+	if link.Deal.Offer.ID == "" && !sold && !failed {
+		talk.Style = blue
 	}
-	last := []telegram.Button{nav("📜 Chat", pressTalk)}
+	if asking, ok := b.book.Card(b.book.OpenPrompt()); ok && asking.Message == link.Message {
+		talk = nav("Cancelar", pressStop)
+	}
+	last := []telegram.Button{talk, nav("Chat", pressTalk)}
 	url := link.URL
 	if url == "" && link.Chat.ItemSlug != "" {
 		url = itemURL(link.Chat.ItemSlug)
 	}
-	if url != "" {
-		last = append(last, telegram.Button{Text: "🔗 Wallapop", URL: url})
-	}
-
-	keys := &telegram.Keyboard{}
-	if answer := dealRow(link.Deal); len(answer) > 0 {
-		keys.Rows = append(keys.Rows, answer)
-	}
-	if link.Deal.State == inbox.DealOpen && canPress(link.Deal.Offer, pressCounter) {
-		keys.Rows = append(keys.Rows, []telegram.Button{nav("💬 Contraofertar", pressCounter), talk})
-	} else {
-		last = append([]telegram.Button{talk}, last...)
-	}
-
-	if r, ok := b.book.Reply(link.Reply); ok && !r.Past {
-		answers = append(slices.Clone(answers), r)
-	}
-	unsent := slices.DeleteFunc(slices.Clone(answers), func(r inbox.Reply) bool { return r.State != inbox.Failed && r.State != inbox.Unsure })
-	for _, r := range unsent {
-		which := ""
+	rows := [][]telegram.Button{dealRow(link.Deal)}
+	next := blue
+	for i, r := range unsent {
+		number := ""
 		if len(unsent) > 1 {
-			which = ": " + telegram.Cut(r.Text, nameLimit/4)
+			number = fmt.Sprint(" ", i+1)
 		}
 		var row []telegram.Button
 		if r.State == inbox.Failed {
-			row = append(row, nav("🔁 Enviar ahora"+which, fmt.Sprint(pressAgain, " ", r.Message)))
+			row = append(row, styled("Reintentar"+number, fmt.Sprint(pressAgain, " ", r.Message), next))
+			next = ""
 		}
-		keys.Rows = append(keys.Rows, append(row, nav("✖️ Descartar"+which, fmt.Sprint(pressDrop, " ", r.Message))))
+		rows = append(rows, append(row, nav("Descartar"+number, fmt.Sprint(pressDrop, " ", r.Message))))
 	}
-
-	keys.Rows = append(keys.Rows, last)
-	return keys
+	switch {
+	case url == "":
+	case sold:
+		rows = append(rows, []telegram.Button{{Text: "Elegir envío", URL: url, Style: next}})
+	default:
+		last = append(last, openWallapop(url))
+	}
+	return keyboard(append(rows, last)...)
 }
 
 // putCard draws a card and answers its message, which is another one if it had to be sent anew.
@@ -171,7 +205,7 @@ func (b *botState) putCard(ctx context.Context, link inbox.Link, answers []inbox
 	case old == 0 || how == loudly:
 		id, err = b.place(ctx, 0, hangFrom, p)
 	case how == softly:
-		err = bot.EditText(ctx, old, p.text, p.keys)
+		err = b.edit(ctx, b.cfg.TelegramChat, old, p)
 	default:
 		id, err = b.place(ctx, old, hangFrom, p)
 	}
@@ -291,7 +325,7 @@ func (b *botState) redrawKeys(ctx context.Context, prompt int64) {
 		return
 	}
 	if link.Vacation != "" {
-		_ = bot.EditKeys(ctx, b.panelID(), vacationKeys(link.Vacation, false, open, time.Now()))
+		_ = bot.EditKeys(ctx, b.panelID(), vacationKeys(link.Vacation, b.isAll(link.Vacation), false, open, time.Now()))
 		return
 	}
 	if link.Card == 0 {
@@ -415,22 +449,18 @@ func (b *botState) tellApart(ctx context.Context, r inbox.Reply) (int64, error) 
 // works even when the service is stopping.
 func (b *botState) place(ctx context.Context, message, hangFrom int64, p panel) (int64, error) {
 	ctx = context.WithoutCancel(ctx)
-	bot := b.bot.To(b.cfg.TelegramChat)
 	if message != 0 {
-		err := bot.EditText(ctx, message, p.text, p.keys)
+		err := b.edit(ctx, b.cfg.TelegramChat, message, p)
 		if err != nil && !errors.Is(err, telegram.ErrGone) && !errors.Is(err, telegram.ErrRefused) {
 			time.Sleep(b.pause)
-			err = bot.EditText(ctx, message, p.text, p.keys)
+			err = b.edit(ctx, b.cfg.TelegramChat, message, p)
 		}
 		if err == nil {
 			return message, nil
 		}
 		b.log.Error("could not rewrite a message, sending it anew", "err", err)
 	}
-	if hangFrom != 0 {
-		return bot.Reply(ctx, hangFrom, p.text, p.keys)
-	}
-	return bot.Send(ctx, p.text, p.keys)
+	return b.post(ctx, b.cfg.TelegramChat, hangFrom, p)
 }
 
 // tie only logs a failure: the message is already in the chat, and answering it will say so.
@@ -494,18 +524,17 @@ func (b *botState) askAgain(ctx context.Context, message int64, r inbox.Reply) e
 	if b.contentOf(card) == "" {
 		card.Text = r.Outcome
 	}
-	old := "Es antiguo."
+	old := "Es antiguo"
 	if !r.At.IsZero() {
-		old = "Es de hace " + agoText(time.Since(r.At)) + "."
+		old = "Es de hace " + agoText(time.Since(r.At))
 	}
 	who := telegram.Escape(personOf(r.Chat))
 	if a, ok := b.accountNamed(r.Account); ok {
 		who = b.whoLine(a, r.Chat)
 	}
-	return b.cover(ctx, card, panel{
-		text: "¿Enviarlo igual a " + who + "? " + old + "\n\n" + telegram.Escape(telegram.Cut(r.Text, bodyLimit)),
-		keys: keyboard([]telegram.Button{nav("🔁 Sí, enviar", fmt.Sprint(pressAgainYes, " ", r.Message)), nav("‹ Volver", pressCard)}),
-	})
+	return b.cover(ctx, card, question(
+		"¿Enviarlo igual a "+who+"? "+old+"\n"+itemLine(r.Chat)+"\n\n"+telegram.Escape(telegram.Cut(r.Text, bodyLimit)),
+		pressCard, styled("Sí, enviar", fmt.Sprint(pressAgainYes, " ", r.Message), blue)))
 }
 
 // cover shows a question in a card for a moment. The lock on the cards must be held.

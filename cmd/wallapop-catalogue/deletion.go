@@ -40,9 +40,9 @@ func (b *botState) setDeleting(a *account.Account, r running) {
 
 // startDeletion writes the confirmed list down before touching anything, so a stop halfway can still
 // be explained.
-func (b *botState) startDeletion(ctx context.Context, a *account.Account, message int64, sel selection) error {
-	d := inbox.Deletion{ID: sel.id, Account: a.Name, Message: message}
-	for _, item := range sel.items {
+func (b *botState) startDeletion(ctx context.Context, a *account.Account, message int64, id string, chosen []wallapop.Item) error {
+	d := inbox.Deletion{ID: id, Account: a.Name, Message: message}
+	for _, item := range chosen {
 		d.Items = append(d.Items, inbox.Deleted{ID: item.ID, Title: telegram.Cut(item.Title, titleLimit), Price: item.Price})
 	}
 	b.setDeleting(a, running{id: d.ID, now: true})
@@ -52,12 +52,12 @@ func (b *botState) startDeletion(ctx context.Context, a *account.Account, messag
 		return errors.New("no lo puedo guardar, no he borrado nada")
 	}
 	chat := b.bot.To(b.cfg.TelegramChat)
-	shown := chat.EditText(ctx, message, "🗑 Borrando "+count(len(sel.items), "anuncio", "anuncios")+"…", nil)
+	shown := chat.EditText(ctx, message, "Borrando "+count(len(chosen), "anuncio", "anuncios")+"…", nil)
 	b.work(laneDelete, a, func() {
 		if shown == nil {
 			ctx, cancel := a.Within(ctx)
 			defer cancel()
-			b.deleteAll(ctx, a, d, sel.items)
+			b.deleteAll(ctx, a, d, chosen)
 		}
 		b.finishDeletion(ctx, d.ID)
 		b.setDeleting(a, running{id: d.ID})
@@ -159,9 +159,9 @@ func (b *botState) finishDeletion(ctx context.Context, id string) {
 	name, keys := "", keyboard(menuRow())
 	if a, ok := b.accountNamed(d.Account); ok {
 		name = b.label(a)
-		keys = keyboard([]telegram.Button{nav("📦 Anuncios", fmt.Sprint(viewAccount, refOf(a.Name))), nav("‹ Menú", viewHome)})
+		keys = keyboard(append(menuRow(), nav("Anuncios", fmt.Sprint(viewAccount, refOf(a.Name)))))
 		b.checkTried(ctx, a, &d)
-		b.forgetItems(a)
+		b.dropGone(a, d)
 	}
 	if _, err := b.place(ctx, d.Message, 0, panel{text: deletionReport(name, d), keys: keys}); err != nil {
 		b.log.Error("could not tell how a deletion went, it will be tried again", "err", err)
@@ -170,6 +170,17 @@ func (b *botState) finishDeletion(ctx context.Context, id string) {
 	if err := b.book.DropDeletion(id); err != nil {
 		b.log.Error("could not forget a deletion already told", "err", err)
 	}
+}
+
+// dropGone keeps the rest of the list, or the menu would go back to the counts of the last pass.
+func (b *botState) dropGone(a *account.Account, d inbox.Deletion) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	list := b.items[a]
+	list.items = slices.DeleteFunc(slices.Clone(list.items), func(item wallapop.Item) bool {
+		return slices.ContainsFunc(d.Items, func(i inbox.Deleted) bool { return i.ID == item.ID && i.State == inbox.Gone })
+	})
+	b.items[a] = list
 }
 
 // checkTried looks for the listings whose call did not end well: it may have worked all the same.
@@ -202,7 +213,7 @@ func (b *botState) checkTried(ctx context.Context, a *account.Account, d *inbox.
 func deletionReport(account string, d inbox.Deletion) string {
 	gone, left, unknown := 0, "", ""
 	for _, item := range d.Items {
-		line := "\n- " + telegram.Escape(item.Title) + ", " + telegram.Escape(euros(item.Price))
+		line := "\n" + listingLine(wallapop.Item{Title: item.Title, Price: item.Price})
 		switch item.State {
 		case inbox.Gone:
 			gone++
@@ -214,13 +225,17 @@ func deletionReport(account string, d inbox.Deletion) string {
 			item.Why = "sin intentar"
 		}
 		if item.Why != "" {
-			line += ": " + telegram.Escape(item.Why)
+			line += ": " + sentence(telegram.Escape(item.Why))
 		}
 		left += line
 	}
-	text := "🗑 " + titled(account, count(gone, "anuncio borrado", "anuncios borrados"))
+	done := "nada borrado"
+	if gone > 0 {
+		done = count(gone, "anuncio borrado", "anuncios borrados")
+	}
+	text := named(account, done)
 	if d.Cut {
-		text += "\n\n⏳ Me he reiniciado a medias, no sigo borrando."
+		text += "\n⚠️ Me he reiniciado a medias, no sigo borrando"
 	}
 	if left != "" {
 		text += "\n\n⚠️ Sin borrar:" + left

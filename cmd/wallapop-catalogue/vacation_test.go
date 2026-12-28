@@ -13,6 +13,13 @@ import (
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
+// openHolidays goes there as the owner does.
+func (d *desk) openHolidays(t *testing.T, id int64) shown {
+	t.Helper()
+	d.tap(t, id, "Cuentas")
+	return d.tap(t, id, "Vacaciones")
+}
+
 func openMenu(t *testing.T) (*desk, int64) {
 	t.Helper()
 	d := newDesk(t)
@@ -27,17 +34,16 @@ func TestHolidaysInBothAccounts(t *testing.T) {
 	t.Parallel()
 	d, id := openMenu(t)
 	until := midnight(time.Now()).AddDate(0, 0, 14)
-	wants(t, d.tap(t, id, "Vacaciones").text, "north", "south", "Sin vacaciones")
-	d.tap(t, id, "Las dos")
-	ask := d.tap(t, id, "2 semanas, el "+until.Format("02/01"))
-	wants(t, ask.text, "en las 2 cuentas", until.Format("02/01/2006"), "- No se podrán &lt;comprar&gt;\n- Seguirán visibles")
+	wants(t, d.openHolidays(t, id).text, "<b>north</b> no\n<b>south</b> no")
+	d.tap(t, id, "Todas")
+	ask := d.tap(t, id, "14 días, "+until.Format("02/01"))
+	wants(t, ask.text, "en <b>north</b> y <b>south</b> hasta el <b>"+until.Format("02/01/2006"), "No se podrán &lt;comprar&gt;\nSeguirán visibles")
 	if strings.Count(ask.text, "Seguirán visibles") != 1 || len(d.shops[0].done()) != 0 {
 		t.Errorf("asks %s", ask.text)
 	}
 	d.shops[1].fail["set vacation"] = errors.New("answered <500>")
 	m := d.tap(t, id, "Sí")
-	wants(t, m.text, "<b>north</b>\n✅ 🏖 Hasta el "+until.Format("02/01"),
-		"<b>south</b>\n⚠️ Wallapop no lo ha cambiado: answered &lt;500&gt;\nAhora: Sin vacaciones")
+	wants(t, m.text, "🏖 <b>north</b> hasta el "+until.Format("02/01"), "<b>south</b> ⚠️ no ha cambiado: Answered &lt;500&gt;")
 	for _, shop := range d.shops {
 		if got := shop.done(); !slices.Equal(got, []string{"set vacation " + until.Format(dayLayout)}) {
 			t.Errorf("did %v", got)
@@ -46,10 +52,12 @@ func TestHolidaysInBothAccounts(t *testing.T) {
 
 	menu := d.tap(t, id, "Menú")
 	wants(t, menu.text, "🏖 Hasta el "+until.Format("02/01"))
-	if !menu.has("Cambiar fecha: north") || menu.has("Acabar: south") {
+	if !menu.has("Vacaciones") {
 		t.Errorf("the menu offers %+v", menu.keys)
 	}
-	wants(t, d.tap(t, id, "Acabar: north").text, "<b>north</b>\n✅ Sin vacaciones")
+	d.tap(t, id, "Vacaciones")
+	wants(t, d.tap(t, id, "north").text, "🏖 <b>north</b>, hasta el "+until.Format("02/01"))
+	wants(t, d.tap(t, id, "Acabar ahora").text, "<b>north</b> ya no está de vacaciones")
 	if got := d.shops[0].done(); got[len(got)-1] != "set vacation 0001-01-01" || len(d.shops[1].done()) != 1 {
 		t.Errorf("did %v", got)
 	}
@@ -62,14 +70,14 @@ func TestHolidaysTellWhatWallapopShows(t *testing.T) {
 	d.shops[0].fail["vacation"] = errors.New("answered 502")
 	wants(t, d.setVacations(t.Context(), refOf("north"), d.accounts.List()[:1], until).text, "❓", "no lo he podido comprobar", "502")
 	d.shops[0].fail["set vacation"] = errors.New("boom")
-	wants(t, d.setVacations(t.Context(), refOf("north"), d.accounts.List()[:1], until).text, "ni comprobar: boom")
+	wants(t, d.setVacations(t.Context(), refOf("north"), d.accounts.List()[:1], until).text, "ni comprobar: Boom")
 	// The call fails but Wallapop did it.
 	delete(d.shops[0].fail, "vacation")
 	d.shops[0].vacation = wallapop.Vacation{On: true, Until: until}
-	wants(t, d.setVacations(t.Context(), refOf("north"), d.accounts.List()[:1], until).text, "✅ 🏖 Hasta el")
+	wants(t, d.setVacations(t.Context(), refOf("north"), d.accounts.List()[:1], until).text, "🏖 <b>north</b> hasta el")
 	delete(d.shops[0].fail, "set vacation")
 	d.shops[0].undated = true
-	wants(t, d.setVacations(t.Context(), refOf("north"), d.accounts.List()[:1], until).text, "⚠️ Wallapop no muestra el cambio\nAhora: 🏖 De vacaciones")
+	wants(t, d.setVacations(t.Context(), refOf("north"), d.accounts.List()[:1], until).text, "⚠️ Wallapop no muestra el cambio, sigue de vacaciones")
 	d.shops[0].fail["vacation"] = errors.New("answered 502")
 	p := d.confirmVacation(t.Context(), refOf("north"), d.accounts.List()[:1], until)
 	wants(t, p.text, "así que no sigo")
@@ -83,10 +91,10 @@ func TestTheMenuOpensWithoutTheHolidays(t *testing.T) {
 	d, id := openMenu(t)
 	d.shops[0].fail["vacation"] = errors.New("answered 502")
 	d.shops[1].vacation = wallapop.Vacation{On: true}
-	m := d.tap(t, id, "Sesiones")
+	m := d.tap(t, id, "Cuentas")
 	m = d.tap(t, m.id, "Menú")
-	wants(t, m.text, "Mis anuncios", "🏖 De vacaciones")
-	if !m.has("Vacaciones") || m.has("Acabar: north") || !m.has("Acabar: south") {
+	wants(t, m.text, "<b>north</b> sin revisar todavía\n<b>south</b> sin revisar todavía\n🏖 De vacaciones")
+	if !m.has("Vacaciones") {
 		t.Errorf("the menu is %+v", m.keys)
 	}
 }
@@ -94,7 +102,7 @@ func TestTheMenuOpensWithoutTheHolidays(t *testing.T) {
 func TestWritingTheDate(t *testing.T) {
 	t.Parallel()
 	d, id := openMenu(t)
-	d.tap(t, id, "Vacaciones")
+	d.openHolidays(t, id)
 	d.tap(t, id, "north")
 	if m := d.tap(t, id, "Otra fecha"); !m.has("Cancelar") || !d.phone.last(t).asks {
 		t.Fatalf("the chat is %+v", d.phone.alive())
@@ -120,7 +128,7 @@ func TestWritingTheDate(t *testing.T) {
 	if got := d.shops[0].done(); !slices.Equal(got, []string{"set vacation " + until.Format(dayLayout)}) {
 		t.Errorf("did %v", got)
 	}
-	d.press(id, vacationView(0, midnight(time.Now()).AddDate(0, 0, -1).Format(dayLayout), vacationYes))
+	d.press(id, vacationView(0, midnight(time.Now()).AddDate(0, 0, -1).Format(dayLayout), pressYes))
 	d.lanes.Wait()
 	wants(t, d.phone.toast(), "ya no vale")
 	if len(d.shops[0].done()) != 1 {
@@ -144,9 +152,9 @@ func TestParseDay(t *testing.T) {
 
 func TestVacationButtonsFit(t *testing.T) {
 	t.Parallel()
-	for _, row := range vacationKeys(everyAccount, true, false, time.Now()).Rows {
+	for _, row := range vacationKeys(allOf(nil), true, true, false, time.Now()).Rows {
 		for _, button := range row {
-			if data := button.Data + " " + vacationYes; len(data) > telegram.DataLimit {
+			if data := button.Data + " " + pressYes; len(data) > telegram.DataLimit {
 				t.Errorf("%q is too long", data)
 			}
 		}

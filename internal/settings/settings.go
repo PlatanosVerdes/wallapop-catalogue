@@ -17,7 +17,7 @@ type Switch string
 
 const (
 	Messages Switch = "messages"
-	// Offers covers the sales too.
+	// Offers leaves the paid sales alone, which are always told.
 	Offers   Switch = "offers"
 	Renewals Switch = "renewals"
 )

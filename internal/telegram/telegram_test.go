@@ -98,3 +98,17 @@ func TestARefusedMessageIsToldApart(t *testing.T) {
 		srv.Close()
 	}
 }
+
+func TestCapitals(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]string{
+		"":                                     "",
+		"no lo puedo guardar: open /x: él. sí": "No lo puedo guardar: Open /x: Él. Sí",
+		"answered 500 by es.wallapop.com":      "Answered 500 by es.wallapop.com",
+		"A 9: 30":                              "A 9: 30",
+	} {
+		if got := Capitals(text); got != want {
+			t.Errorf("%q becomes %q, want %q", text, got, want)
+		}
+	}
+}

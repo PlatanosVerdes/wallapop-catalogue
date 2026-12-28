@@ -405,8 +405,8 @@ func openDesk(t *testing.T, dir string, p *phone) *desk {
 	bot.APIURL = srv.URL + "/bot"
 	d := &desk{phone: p, shops: []*fakeShop{{fail: map[string]error{}}, {fail: map[string]error{}}}}
 	d.l = &commands.Listener{Bot: bot, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	d.botState = newBotState(config.Config{DataDir: dir, TelegramChat: "42"}, accounts, d.l, book, func(string) time.Time { return time.Time{} })
-	d.pause = 0
+	d.botState = newBotState(config.Config{DataDir: dir, TelegramChat: "42"}, accounts, d.l, book)
+	d.pause, d.readFirst = 0, 0
 	d.open = func(_ context.Context, a *account.Account) (shop, error) {
 		at := slices.Index([]string{"north", "south"}, a.Name)
 		if at < 0 {
@@ -499,7 +499,7 @@ func TestLongMessagesFitTelegram(t *testing.T) {
 	if size := visibleSize(m.text); size > telegram.TextLimit {
 		t.Errorf("a notice of %d", size)
 	}
-	wants(t, m.text, "😀…", "\nsecond\n", "x…\ny\n", "z…\n<i>Sigue en la conversación</i>")
+	wants(t, m.text, "😀…", "\nsecond\n", "x…\ny\n", "z…")
 	if got := strings.Count(m.text, "z…"); got != 26 {
 		t.Errorf("%d of the 26 last ones", got)
 	}
@@ -529,7 +529,7 @@ func TestAReplyGoesToItsConversationFromItsAccount(t *testing.T) {
 	south := d.notice(t, 1, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c2"), Messages: texts("hi")})
 
 	d.reply(1, south.id, "from the south")
-	wants(t, d.phone.message(south.id).text, "from the south\n✅ Enviado")
+	wants(t, d.phone.message(south.id).text, "from the south ✓")
 
 	d.tap(t, north.id, "Responder")
 	ask := d.phone.last(t)
@@ -598,8 +598,8 @@ func TestTextForNobodyIsNotSent(t *testing.T) {
 		text    string
 		want    string
 	}{
-		"loose text":       {0, "hello", "No lo he enviado a nadie"},
-		"unknown message":  {5555, "hello", "No sé para quién es"},
+		"loose text":       {0, "hello", looseText},
+		"unknown message":  {5555, "hello", looseText},
 		"a photo to a man": {m.id, "", "Solo puedo enviar texto"},
 	} {
 		d.reply(100+tc.replyTo, tc.replyTo, tc.text)
@@ -624,14 +624,14 @@ func TestAReplyThatFails(t *testing.T) {
 	d.shops[0].fail["send"] = errors.New("refused <x>")
 	d.reply(1, m.id, "hello")
 	failed := d.phone.last(t)
-	wants(t, failed.text, "No enviado", "refused &lt;x&gt;")
+	wants(t, failed.text, "No enviado", "Refused &lt;x&gt;")
 
 	delete(d.shops[0].fail, "send")
-	again := failed.button(t, "Enviar ahora")
+	again := failed.button(t, "Reintentar")
 	d.press(failed.id, again)
 	d.press(failed.id, again)
 	d.lanes.Wait()
-	wants(t, d.phone.message(failed.id).text, "✅ Enviado")
+	wants(t, d.phone.message(failed.id).text, "hello ✓")
 	if got := d.shops[0].done(); !slices.Equal(got, []string{"send c: hello", "send c: hello"}) {
 		t.Errorf("sent %v, want one failure and one success", got)
 	}
@@ -640,7 +640,7 @@ func TestAReplyThatFails(t *testing.T) {
 	d.reply(2, m.id, "maybe")
 	unsure := d.phone.last(t)
 	wants(t, unsure.text, "No sé si le ha llegado")
-	if unsure.has("Enviar ahora") {
+	if unsure.has("Reintentar") {
 		t.Error("a message that may have been sent offers to be sent again")
 	}
 
@@ -658,7 +658,7 @@ func TestAnOutcomeIsToldOnceTelegramIsBack(t *testing.T) {
 		want   string
 		again  bool
 	}{
-		"sent":     {want: "✅ Enviado"},
+		"sent":     {want: "hello ✓"},
 		"unsure":   {"send", wallapop.ErrOutcomeUnknown, "No sé si le ha llegado", false},
 		"refused":  {"send", errors.New("refused"), "No enviado", true},
 		"not open": {"open", errors.New("no route"), "No enviado", true},
@@ -687,12 +687,12 @@ func TestAnOutcomeIsToldOnceTelegramIsBack(t *testing.T) {
 			if moved := told.id != m.id; moved == (name == "sent") {
 				t.Errorf("told in %d, and the card was %d", told.id, m.id)
 			}
-			if told.has("Enviar ahora") != tc.again {
+			if told.has("Reintentar") != tc.again {
 				t.Errorf("the buttons are %+v", told.keys)
 			}
 			if tc.again {
 				delete(d.shops[0].fail, tc.method)
-				wants(t, d.tap(t, told.id, "Enviar ahora").text, "✅ Enviado")
+				wants(t, d.tap(t, told.id, "Reintentar").text, "hello ✓")
 			}
 		})
 	}
@@ -707,7 +707,7 @@ func TestSendingAgainNeverGetsStuck(t *testing.T) {
 	failed := d.phone.last(t)
 
 	d.phone.set(func(p *phone) { p.status = http.StatusBadGateway })
-	again := failed.button(t, "Enviar ahora")
+	again := failed.button(t, "Reintentar")
 	d.press(failed.id, again)
 	d.lanes.Wait()
 	d.phone.set(func(p *phone) { p.status = 0 })
@@ -715,7 +715,7 @@ func TestSendingAgainNeverGetsStuck(t *testing.T) {
 	d.phone.set(func(p *phone) { p.frozen, p.stuck = true, true })
 	d.press(failed.id, again)
 	d.lanes.Wait()
-	wants(t, d.phone.last(t).text, "✅ Enviado")
+	wants(t, d.phone.last(t).text, "hello ✓")
 	if got := d.shops[0].done(); len(got) != 3 {
 		t.Errorf("tried %v", got)
 	}
@@ -768,9 +768,9 @@ func TestWarnings(t *testing.T) {
 		chat    *wallapop.Conversation
 		want    []string
 	}{
-		{inbox.SessionRejected, nil, []string{"La sesión de south ya no vale", "volver a entrar"}},
-		{inbox.MemoryLost, nil, []string{"Puede que no te haya avisado", "de south"}},
-		{inbox.NotReadable, nil, []string{"algo de south que no puedo leer"}},
+		{inbox.SessionRejected, nil, []string{"⚠️ <b>south: Hay que volver a entrar</b>\nHasta entonces no aviso ni renuevo"}},
+		{inbox.MemoryLost, nil, []string{"Puede que me haya saltado algún mensaje de <b>south</b>"}},
+		{inbox.NotReadable, nil, []string{"algo de <b>south</b> que no puedo leer"}},
 		{inbox.NotReadable, &chat, []string{"algo que no puedo leer", "Ana &lt;3, para south"}},
 	} {
 		if err := d.warn(t.Context(), d.at(1), tc.trouble, tc.chat); err != nil {
@@ -803,14 +803,14 @@ func TestALateReplyAsksFirst(t *testing.T) {
 	if got := d.shops[0].done(); len(got) != 1 {
 		t.Fatalf("a late reply was sent blindly: %v", got)
 	}
-	ask := d.tap(t, late.id, "Enviar ahora")
-	wants(t, ask.text, "¿Enviarlo igual a Ana &lt;3, para north? Es de hace 3 horas.\n\nhours")
-	wants(t, d.tap(t, late.id, "Volver").text, "hi", "hours\n⏳ No enviado: me ha llegado tarde")
+	ask := d.tap(t, late.id, "Reintentar")
+	wants(t, ask.text, "¿Enviarlo igual a Ana &lt;3, para north? Es de hace 3 horas\nDesk &amp; lamp, 160 €\n\nhours")
+	wants(t, d.tap(t, late.id, "Volver").text, "hi", "hours\n⚠️ No enviado: Me ha llegado tarde")
 	if got := d.shops[0].done(); len(got) != 1 {
 		t.Fatalf("it was sent without a yes: %v", got)
 	}
-	d.tap(t, late.id, "Enviar ahora")
-	wants(t, d.tap(t, late.id, "Sí").text, "hi", "hours\n✅ Enviado")
+	d.tap(t, late.id, "Reintentar")
+	wants(t, d.tap(t, late.id, "Sí").text, "hi", "hours ✓")
 	if got := d.shops[0].done(); len(got) != 2 || got[1] != "send c: hours" {
 		t.Errorf("sent %v", got)
 	}
@@ -821,7 +821,7 @@ func TestRepliesCutShortByAStop(t *testing.T) {
 	dir, p := t.TempDir(), &phone{}
 	d := openDesk(t, dir, p)
 	for id, state := range map[int64]inbox.ReplyState{1: inbox.Queued, 2: inbox.Sending} {
-		if _, err := d.book.Take(inbox.Reply{Message: id, Account: "north", Chat: talkOf("c"), Text: fmt.Sprint("text ", id), State: state, At: time.Now()}); err != nil {
+		if _, err := d.book.Take(inbox.Reply{Message: id, Account: "north", Chat: talkOf("c"), Text: fmt.Sprint("text ", id), State: state, At: time.Now().Add(time.Duration(id) * time.Second)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -833,10 +833,10 @@ func TestRepliesCutShortByAStop(t *testing.T) {
 		t.Fatalf("told %d, did %v", p.count(), d.shops[0].done())
 	}
 	m := p.last(t)
-	wants(t, m.text, "text 1\n⏳ No enviado: me he reiniciado", "text 2\n❓", "No sé si le ha llegado")
+	wants(t, m.text, "text 1\n⚠️ 1. No enviado: Me he reiniciado", "text 2\n❓", "No sé si le ha llegado")
 	// Only what was not sent can be repeated.
-	d.tap(t, m.id, "Enviar ahora")
-	if d.phone.last(t).has("Enviar ahora") {
+	d.tap(t, m.id, "Reintentar")
+	if d.phone.last(t).has("Reintentar") {
 		t.Error("offers to repeat what may have been sent")
 	}
 	if got := d.shops[0].done(); !slices.Equal(got, []string{"send c: text 1"}) {
@@ -860,8 +860,8 @@ func TestTheMessagesPanel(t *testing.T) {
 	d.l.Handle(context.Background(), telegram.Update{Message: &telegram.Message{MessageID: 1, Text: "/mensajes", Chat: telegram.Chat{ID: 42}}})
 	d.lanes.Wait()
 	id := d.phone.last(t).id
-	list := d.tap(t, id, "south")
-	if !list.has("💬 Ana <3, Desk & lamp") {
+	list := d.phone.last(t)
+	if !list.has("💬 Ana <3, Desk & lamp, south") {
 		t.Errorf("the list shows %+v", list.keys)
 	}
 	talk := d.tap(t, id, "Ana")

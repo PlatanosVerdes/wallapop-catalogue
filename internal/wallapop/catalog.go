@@ -57,8 +57,6 @@ func (i Item) Inactive() bool {
 	return i.LimitStatus == "listing_limit_exceeded" || i.LimitStatus == "listing_quota_exceeded"
 }
 
-func (i Item) Modified() time.Time { return timeFromMillis(i.ModifiedDate) }
-
 func timeFromMillis(ms int64) time.Time {
 	if ms == 0 {
 		return time.Time{}
