@@ -6,21 +6,27 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/reactivate"
-	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
 )
 
 type Health struct {
 	Version    string
-	DataDir    string
-	Store      *session.Store
+	Accounts   []*account.Account
 	WarnBefore time.Duration
-	NextRun    func() time.Time
+	NextRun    func(account string) time.Time
 }
 
 type payload struct {
+	// Status is the worst of the accounts.
+	Status   string  `json:"status"`
+	Version  string  `json:"version"`
+	Accounts []state `json:"accounts"`
+}
+
+type state struct {
+	Account string `json:"account,omitempty"`
 	Status  string `json:"status"`
-	Version string `json:"version"`
 	Session string `json:"session"`
 	// The access token lasts minutes; what matters is how long the session can mint them.
 	RenewableDays *float64           `json:"renewable_days_left,omitempty"`
@@ -33,48 +39,13 @@ func (h *Health) Handler() http.Handler {
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		// Always 200: the blackbox probe reads anything else as down. The session alert
 		// comes from wallapop_last_run_status.
-		body := payload{Status: "ok", Version: h.Version, Session: "ok"}
-		down := func(why string) {
-			body.Session = why
-			body.Status = "down"
-		}
-
-		sess, err := h.Store.Load()
-		switch {
-		case err != nil:
-			down(err.Error())
-		case sess.CookieValue == "":
-			down("no session cookie stored")
-		default:
-			if left, ok := sess.Renewable(); ok {
-				days := left.Hours() / 24
-				body.RenewableDays = &days
-				switch {
-				case left <= 0:
-					down("the session cookie has expired")
-				case left <= h.WarnBefore:
-					body.Session = "expiring"
-					body.Status = "warn"
-				}
+		body := payload{Status: "ok", Version: h.Version}
+		for _, a := range h.Accounts {
+			st := h.check(a)
+			if st.Status == "down" || body.Status == "ok" {
+				body.Status = st.Status
 			}
-		}
-
-		if res, ok := reactivate.LoadResult(h.DataDir); ok {
-			body.LastRun = &res
-			switch {
-			case res.NeedsHuman && body.Status == "ok":
-				// Only when the session looks fine, so its own reason is not buried.
-				down("the last pass needs a human: " + res.Error)
-			case res.NeedsHuman:
-				body.Status = "down"
-			case res.Error != "" && body.Status == "ok":
-				body.Status = "warn"
-			}
-		}
-		if h.NextRun != nil {
-			if next := h.NextRun(); !next.IsZero() {
-				body.NextRun = next.Format(time.RFC3339)
-			}
+			body.Accounts = append(body.Accounts, st)
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -83,4 +54,51 @@ func (h *Health) Handler() http.Handler {
 		_ = enc.Encode(body)
 	})
 	return mux
+}
+
+func (h *Health) check(a *account.Account) state {
+	st := state{Account: a.Label(), Status: "ok", Session: "ok"}
+	down := func(why string) {
+		st.Session = why
+		st.Status = "down"
+	}
+
+	sess, err := a.Store.Load()
+	switch {
+	case err != nil:
+		down(err.Error())
+	case sess.CookieValue == "":
+		down("no session cookie stored")
+	default:
+		if left, ok := sess.Renewable(); ok {
+			days := left.Hours() / 24
+			st.RenewableDays = &days
+			switch {
+			case left <= 0:
+				down("the session cookie has expired")
+			case left <= h.WarnBefore:
+				st.Session = "expiring"
+				st.Status = "warn"
+			}
+		}
+	}
+
+	if res, ok := reactivate.LoadResult(a.Dir); ok {
+		st.LastRun = &res
+		switch {
+		case res.NeedsHuman && st.Status == "ok":
+			// Only when the session looks fine, so its own reason is not buried.
+			down("the last pass needs a human: " + res.Error)
+		case res.NeedsHuman:
+			st.Status = "down"
+		case res.Error != "" && st.Status == "ok":
+			st.Status = "warn"
+		}
+	}
+	if h.NextRun != nil {
+		if next := h.NextRun(a.Name); !next.IsZero() {
+			st.NextRun = next.Format(time.RFC3339)
+		}
+	}
+	return st
 }

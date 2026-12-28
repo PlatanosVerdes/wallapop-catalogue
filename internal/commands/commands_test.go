@@ -248,8 +248,8 @@ func TestButtonIsAnsweredAndRedrawn(t *testing.T) {
 		Bot:     fake.server(t),
 		Allowed: onlyMember,
 		Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-		OnButton: func(_ context.Context, _, data string) (string, *telegram.Keyboard, error) {
-			return "Silenciada Motos", &telegram.Keyboard{Rows: [][]telegram.Button{{{Text: "🔕 Motos", Data: data}}}}, nil
+		OnButton: func(_ context.Context, press Press) (string, *telegram.Keyboard, error) {
+			return "Silenciada Motos", &telegram.Keyboard{Rows: [][]telegram.Button{{{Text: "🔕 Motos", Data: press.Data}}}}, nil
 		},
 	}
 
@@ -291,7 +291,7 @@ func TestButtonFromAnotherChatIsIgnored(t *testing.T) {
 		Bot:     fake.server(t),
 		Allowed: onlyMember,
 		Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-		OnButton: func(context.Context, string, string) (string, *telegram.Keyboard, error) {
+		OnButton: func(context.Context, Press) (string, *telegram.Keyboard, error) {
 			ran = true
 			return "no deberia", nil, nil
 		},
@@ -366,7 +366,7 @@ func TestQueuedPressIsNotReplayed(t *testing.T) {
 		Bot:     fake.server(t),
 		Allowed: onlyMember,
 		Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-		OnButton: func(context.Context, string, string) (string, *telegram.Keyboard, error) {
+		OnButton: func(context.Context, Press) (string, *telegram.Keyboard, error) {
 			ran = true
 			return "silenciada", nil, nil
 		},

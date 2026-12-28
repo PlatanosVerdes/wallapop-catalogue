@@ -26,6 +26,8 @@ type Session struct {
 
 	DeviceID string `json:"device_id,omitempty"`
 	UserID   string `json:"user_id,omitempty"`
+	// Nickname is the name on the Wallapop profile.
+	Nickname string `json:"nickname,omitempty"`
 
 	ImportedAt time.Time `json:"imported_at"`
 	RenewedAt  time.Time `json:"renewed_at,omitempty"`
@@ -129,6 +131,19 @@ func (s *Store) Update(access, cookie string, expires time.Time) error {
 		next.Expires = expires
 	}
 	next.fillFromClaims()
+	return s.Save(&next)
+}
+
+func (s *Store) SetNickname(name string) error {
+	cur := s.Current()
+	if cur == nil {
+		return ErrMissing
+	}
+	if name == "" || name == cur.Nickname {
+		return nil
+	}
+	next := *cur
+	next.Nickname = name
 	return s.Save(&next)
 }
 

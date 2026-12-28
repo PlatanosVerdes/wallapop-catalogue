@@ -12,9 +12,11 @@ import (
 )
 
 type Gauge struct {
-	Name  string
-	Help  string
-	Value float64
+	Name string
+	Help string
+	// Account is empty when there is only one.
+	Account string
+	Value   float64
 }
 
 type Pusher struct {
@@ -37,8 +39,24 @@ func (p *Pusher) Push(ctx context.Context, gauges []Gauge) error {
 	}
 
 	var body bytes.Buffer
-	for _, g := range gauges {
-		fmt.Fprintf(&body, "# HELP %s %s\n# TYPE %s gauge\n%s %g\n", g.Name, g.Help, g.Name, g.Name, g.Value)
+	// The format wants one header per name with its samples together.
+	written := map[string]bool{}
+	for _, head := range gauges {
+		if written[head.Name] {
+			continue
+		}
+		written[head.Name] = true
+		fmt.Fprintf(&body, "# HELP %s %s\n# TYPE %s gauge\n", head.Name, head.Help, head.Name)
+		for _, g := range gauges {
+			if g.Name != head.Name {
+				continue
+			}
+			labels := ""
+			if g.Account != "" {
+				labels = fmt.Sprintf("{account=%q}", g.Account)
+			}
+			fmt.Fprintf(&body, "%s%s %g\n", g.Name, labels, g.Value)
+		}
 	}
 
 	target := fmt.Sprintf("%s/metrics/job/%s", p.URL, p.Job)

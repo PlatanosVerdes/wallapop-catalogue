@@ -27,12 +27,14 @@ wallapop-catalogue serve                               # the daily pass, the bot
 ```
 
 In production it is the image `ghcr.io/platanosverdes/wallapop-catalogue`; the compose entry is in
-[deploy/docker.md](deploy/docker.md). Commands: `/wallapop_estado` and `/wallapop_reactivar`.
+[deploy/docker.md](deploy/docker.md). Commands: `/wallapop_menu`, `/wallapop_estado` and
+`/wallapop_reactivar`.
 
 | Variable | Default | |
 | :--- | :--- | :--- |
 | `WALLA_TELEGRAM_TOKEN` | – | @PlatanosServicesBot's token (empty = no commands) |
 | `WALLA_TELEGRAM_CHAT` | – | Owner's chat, the only one answered |
+| `WALLA_ACCOUNTS` | – | Names of the accounts, comma separated (empty = a single one) |
 | `WALLA_INTERVAL` | `24h` | Time between passes |
 | `WALLA_DATA_DIR` | `./data` | Data folder |
 

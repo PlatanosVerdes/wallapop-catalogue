@@ -16,4 +16,6 @@ DevTools (Application → Cookies → es.wallapop.com):
 docker exec wallapop-catalogue wallapop-catalogue session import --cookie '<value>'
 ```
 
-The import renews once before reporting success, so it doubles as the check.
+The import renews once before storing anything, so it doubles as the check and a dead cookie never
+replaces a working one. It also refuses a session of another Wallapop user than the one stored:
+`--replace` accepts it, unless it is the user of another configured account.
