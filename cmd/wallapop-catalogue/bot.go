@@ -42,7 +42,7 @@ type shop interface {
 
 type botState struct {
 	cfg      config.Config
-	accounts []*account.Account
+	accounts *account.Set
 	log      *slog.Logger
 	bot      *telegram.Bot
 	book     *inbox.Book
@@ -51,9 +51,9 @@ type botState struct {
 	// wake has the watchers try now: Telegram refuses the notices until the owner presses Start.
 	wake func()
 	// passSoon brings an account's pass forward.
-	passSoon func(account int)
+	passSoon func(*account.Account)
 	// open replaces the real client in the tests.
-	open func(ctx context.Context, account int) (shop, error)
+	open func(ctx context.Context, a *account.Account) (shop, error)
 	// pause goes between deletions, and before trying Telegram again.
 	pause time.Duration
 
@@ -62,19 +62,26 @@ type botState struct {
 	unasked []unasked
 	// cards is held while a card is drawn, so two changes at once do not undo each other.
 	cards sync.Mutex
+	// start sets off what an account does by itself, until its removal.
+	start func(*account.Account)
+	// renew tries the session of an account that is not there yet.
+	renew func(ctx context.Context, store *session.Store) error
+	// trial is an account waiting for the owner to say yes, for as long as trialFor.
+	trial    *trial
+	trialFor time.Duration
 	// deals has a lock for each account, held from reading an offer until its card shows it, or an answer
 	// would be drawn over with what was read before it. They are taken before cards.
-	deals []sync.Mutex
+	deals map[*account.Account]*sync.Mutex
 
 	mu sync.Mutex
 	// items is what each account listed last, so moving around the panel does not ask again.
-	items      map[int][]wallapop.Item
-	selections map[int]*selection
+	items      map[*account.Account][]wallapop.Item
+	selections map[*account.Account]*selection
 	// deleting is the last deletion confirmed in each account.
-	deleting map[int]running
+	deleting map[*account.Account]running
 }
 
-func newBotState(cfg config.Config, accounts []*account.Account, listener *commands.Listener, book *inbox.Book, nextRun func(string) time.Time) *botState {
+func newBotState(cfg config.Config, accounts *account.Set, listener *commands.Listener, book *inbox.Book, nextRun func(string) time.Time) *botState {
 	b := &botState{
 		cfg:        cfg,
 		accounts:   accounts,
@@ -84,12 +91,15 @@ func newBotState(cfg config.Config, accounts []*account.Account, listener *comma
 		lanes:      &listener.Lanes,
 		nextRun:    nextRun,
 		wake:       func() {},
-		passSoon:   func(int) {},
+		passSoon:   func(*account.Account) {},
 		pause:      2 * time.Second,
-		items:      map[int][]wallapop.Item{},
-		selections: map[int]*selection{},
-		deleting:   map[int]running{},
-		deals:      make([]sync.Mutex, len(accounts)),
+		items:      map[*account.Account][]wallapop.Item{},
+		selections: map[*account.Account]*selection{},
+		deleting:   map[*account.Account]running{},
+		deals:      map[*account.Account]*sync.Mutex{},
+		start:      func(*account.Account) {},
+		renew:      renewTrial(cfg, listener.Log),
+		trialFor:   10 * time.Minute,
 	}
 	listener.Allowed = func(chat string) bool { return chat == cfg.TelegramChat }
 	listener.Commands = b.commands()
@@ -142,10 +152,21 @@ const lanePass = "pass"
 func (b *botState) pass(ctx context.Context, chat string, message int64) {
 	defer passing.Unlock()
 	var blocks []string
-	for n, a := range b.accounts {
-		res := onePass(ctx, b.cfg, b.accounts, a, b.log, byHand)
+	for _, a := range b.accounts.List() {
+		done, ok := a.Use()
+		if !ok {
+			continue
+		}
+		within, cancel := a.Within(ctx)
+		res := onePass(within, b.cfg, b.accounts, a, b.log, byHand)
+		removing := within.Err() != nil && ctx.Err() == nil
+		cancel()
+		done()
+		if removing {
+			continue
+		}
 		// The name is read after the pass, which may have just learned it.
-		blocks = append(blocks, titled(b.label(n), outcome(res)))
+		blocks = append(blocks, titled(b.label(a), outcome(res)))
 	}
 	b.mu.Lock()
 	clear(b.items)

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
@@ -87,14 +88,14 @@ func exchange(who string, entries []entry) string {
 }
 
 // sendTalk replaces the card of a conversation with one that rings and has what is new.
-func (b *botState) sendTalk(ctx context.Context, n int, notice inbox.Notice) error {
+func (b *botState) sendTalk(ctx context.Context, a *account.Account, notice inbox.Notice) error {
 	b.cards.Lock()
 	defer b.cards.Unlock()
-	return b.replaceTalk(ctx, n, notice)
+	return b.replaceTalk(ctx, a, notice)
 }
 
-func (b *botState) replaceTalk(ctx context.Context, n int, notice inbox.Notice) error {
-	link := inbox.Link{Account: b.accounts[n].Name, Chat: notice.Chat, Live: true}
+func (b *botState) replaceTalk(ctx context.Context, a *account.Account, notice inbox.Notice) error {
+	link := inbox.Link{Account: a.Name, Chat: notice.Chat, Live: true}
 	olds := b.book.Talks(link.Account, link.Chat.ID)
 	var kept []inbox.Reply
 	var past []int64
@@ -117,7 +118,7 @@ func (b *botState) replaceTalk(ctx context.Context, n int, notice inbox.Notice) 
 	if errors.Is(err, telegram.ErrRefused) {
 		if len(notice.Before) > 0 {
 			notice.Before, notice.Full = nil, true
-			return b.replaceTalk(ctx, n, notice)
+			return b.replaceTalk(ctx, a, notice)
 		}
 		return b.tellRefused(ctx, link)
 	}
@@ -277,8 +278,8 @@ func inParts(text string, limit int) []string {
 }
 
 // openTalk shows the conversation of a card in the menu, which moves to the bottom.
-func (b *botState) openTalk(ctx context.Context, chat string, n int, about wallapop.Conversation) (string, error) {
-	talks, err := b.talks(ctx, n)
+func (b *botState) openTalk(ctx context.Context, chat string, a *account.Account, about wallapop.Conversation) (string, error) {
+	talks, err := b.talks(ctx, a)
 	if err != nil {
 		b.log.Error("could not read a conversation", "err", err)
 		return "No he podido leer la conversación, prueba otra vez", nil
@@ -287,7 +288,7 @@ func (b *botState) openTalk(ctx context.Context, chat string, n int, about walla
 	if !ok {
 		return "Ya no está entre las últimas, ábrela en Wallapop", nil
 	}
-	_, err = b.fresh(ctx, chat, 0, b.talkPanel(n, talk, 0, time.Now()))
+	_, err = b.fresh(ctx, chat, 0, b.talkPanel(a, talk, 0, time.Now()))
 	return "", err
 }
 

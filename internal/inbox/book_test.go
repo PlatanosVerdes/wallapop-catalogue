@@ -173,7 +173,7 @@ func TestOldCardsLoseTheirText(t *testing.T) {
 	if got := b.Talks("a", "0"); len(got) != 1 {
 		t.Errorf("the oldest conversation has %d cards", len(got))
 	}
-	if got := b.Conversations(2); len(got) != 2 || got[0].Chat.ID != fmt.Sprint(textsKept+2) {
+	if got := b.Conversations(2, func(string) bool { return true }); len(got) != 2 || got[0].Chat.ID != fmt.Sprint(textsKept+2) {
 		t.Errorf("the latest are %+v", got)
 	}
 }

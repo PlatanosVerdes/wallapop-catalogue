@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
@@ -51,16 +52,16 @@ var errNoRoom = errors.New("the card has no room")
 
 // contentOf is what a card says above the messages, empty when it cannot be known.
 func (b *botState) contentOf(link inbox.Link) string {
-	n, ok := b.accountNamed(link.Account)
+	a, ok := b.accountNamed(link.Account)
 	switch {
 	case link.Live && ok:
-		return b.talkTitle(n, link.Chat)
+		return b.talkTitle(a, link.Chat)
 	case link.Live:
 		return "💬 " + bold(personOf(link.Chat))
 	case link.Deal.Read() && ok:
-		return b.dealText(n, link)
+		return b.dealText(a, link)
 	case link.Text == "" && cmp.Or(link.Deal.Said, link.Notice) != "" && ok:
-		return b.unreadOfferText(n, link)
+		return b.unreadOfferText(a, link)
 	}
 	return link.Text
 }
@@ -192,16 +193,15 @@ func (b *botState) putCard(ctx context.Context, link inbox.Link, answers []inbox
 }
 
 // dropClosed removes the cards of offers that are over, once there is something newer in their conversation.
-func (b *botState) dropClosed(ctx context.Context, n int, chat, told string) {
-	b.deals[n].Lock()
-	defer b.deals[n].Unlock()
+func (b *botState) dropClosed(ctx context.Context, a *account.Account, chat, told string) {
+	defer b.lockDeals(a)()
 	b.cards.Lock()
 	defer b.cards.Unlock()
 	prompt, _ := b.book.Find(b.book.OpenPrompt())
 	for _, link := range b.book.Cards() {
 		deal := link.Deal
 		switch {
-		case link.Account != b.accounts[n].Name, link.Chat.ID != chat, deal.Offer.ID == told, prompt.Card == link.Message,
+		case link.Account != a.Name, link.Chat.ID != chat, deal.Offer.ID == told, prompt.Card == link.Message,
 			!deal.Offer.Closed(), deal.State != inbox.DealOpen, deal.Untold, outcomeOf(deal) != "",
 			slices.ContainsFunc(b.book.Answers(link.Message), func(r inbox.Reply) bool { return r.State != inbox.Sent || !r.Told }):
 			continue
@@ -243,9 +243,9 @@ func (b *botState) settleCard(ctx context.Context, id int64, link inbox.Link) {
 }
 
 // ask opens a prompt, the only one at a time. Card is 0 when it comes from the menu.
-func (b *botState) ask(ctx context.Context, n int, chat wallapop.Conversation, card int64) error {
+func (b *botState) ask(ctx context.Context, a *account.Account, chat wallapop.Conversation, card int64) error {
 	return b.openPrompt(ctx, "¿Qué le digo a "+bold(personOf(chat))+"?\n"+itemName(chat),
-		inbox.Link{Account: b.accounts[n].Name, Chat: chat, Card: card})
+		inbox.Link{Account: a.Name, Chat: chat, Card: card})
 }
 
 func (b *botState) openPrompt(ctx context.Context, text string, link inbox.Link) error {
@@ -287,13 +287,16 @@ func (b *botState) redrawKeys(ctx context.Context, prompt int64) {
 	}
 	bot := b.bot.To(b.cfg.TelegramChat)
 	open := b.book.OpenPrompt() == prompt
+	if link.Session != "" {
+		return
+	}
 	if link.Vacation != "" {
 		_ = bot.EditKeys(ctx, b.panelID(), vacationKeys(link.Vacation, false, open, time.Now()))
 		return
 	}
 	if link.Card == 0 {
-		if n, ok := b.accountNamed(link.Account); ok {
-			_ = bot.EditKeys(ctx, b.panelID(), talkPanelKeys(n, link.Chat, open))
+		if a, ok := b.accountNamed(link.Account); ok {
+			_ = bot.EditKeys(ctx, b.panelID(), talkPanelKeys(a, link.Chat, open))
 		}
 		return
 	}
@@ -496,8 +499,8 @@ func (b *botState) askAgain(ctx context.Context, message int64, r inbox.Reply) e
 		old = "Es de hace " + agoText(time.Since(r.At)) + "."
 	}
 	who := telegram.Escape(personOf(r.Chat))
-	if n, ok := b.accountNamed(r.Account); ok {
-		who = b.whoLine(n, r.Chat)
+	if a, ok := b.accountNamed(r.Account); ok {
+		who = b.whoLine(a, r.Chat)
 	}
 	return b.cover(ctx, card, panel{
 		text: "¿Enviarlo igual a " + who + "? " + old + "\n\n" + telegram.Escape(telegram.Cut(r.Text, bodyLimit)),

@@ -20,7 +20,7 @@ import (
 
 func (d *desk) isOn(t *testing.T, n int, which settings.Switch) bool {
 	t.Helper()
-	chosen, err := d.accounts[n].Settings.Load()
+	chosen, err := d.at(n).Settings.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,10 +33,10 @@ func TestTheSwitchesOfAnAccount(t *testing.T) {
 	d.cfg.Inbox = true
 	sess := session.New("a.b.c.d.e")
 	sess.Expires = time.Now().Add(23*24*time.Hour + time.Hour)
-	if err := d.accounts[0].Store.Save(sess); err != nil {
+	if err := d.at(0).Store.Save(sess); err != nil {
 		t.Fatal(err)
 	}
-	if err := reactivate.SaveResult(d.accounts[1].Dir, reactivate.Result{Error: "x", NeedsHuman: true}); err != nil {
+	if err := reactivate.SaveResult(d.at(1).Dir, reactivate.Result{Error: "x", NeedsHuman: true}); err != nil {
 		t.Fatal(err)
 	}
 	wants(t, d.tap(t, id, "Cuentas").text, "<b>north</b>\n🔑 Sesión: quedan 23 días", "<b>south</b>\n"+signInAgain)
@@ -55,7 +55,8 @@ func TestTheSwitchesOfAnAccount(t *testing.T) {
 	if d.tap(t, id, "💬 Encender"); !d.isOn(t, 0, settings.Messages) {
 		t.Error("it stayed off")
 	}
-	for _, forged := range []string{"set 9", "set x messages off", "set 0 other off", "set 0 messages maybe", "set all"} {
+	north := refOf("north")
+	for _, forged := range []string{"set 0 messages off", "set 9", "set x messages off", "set " + north + " other off", "set " + north + " messages maybe", "set all"} {
 		d.hit(id, forged)
 	}
 	if !d.isOn(t, 0, settings.Messages) {
@@ -66,7 +67,7 @@ func TestTheSwitchesOfAnAccount(t *testing.T) {
 func TestDamagedSettingsInThePanel(t *testing.T) {
 	t.Parallel()
 	d, id := openMenu(t)
-	if err := os.WriteFile(filepath.Join(d.accounts[0].Dir, "settings.json"), []byte("{"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(d.at(0).Dir, "settings.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	wants(t, d.tap(t, id, "Cuentas").text, "No puedo leer sus ajustes")
@@ -80,7 +81,7 @@ func TestDamagedSettingsInThePanel(t *testing.T) {
 func TestASingleAccountIsNeverNamed(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
-	d.accounts = d.accounts[:1]
+	d.accounts = only(t, d.botState)
 	id, err := d.fresh(t.Context(), "42", 0, d.homePanel(t.Context()))
 	if err != nil {
 		t.Fatal(err)
@@ -97,12 +98,12 @@ func TestASingleAccountIsNeverNamed(t *testing.T) {
 func TestQuietNews(t *testing.T) {
 	t.Parallel()
 	d, m := withOffer(t)
-	if err := d.accounts[1].Settings.Set(settings.Offers, false); err != nil {
+	if err := d.at(1).Settings.Set(settings.Offers, false); err != nil {
 		t.Fatal(err)
 	}
 	quiet := func(kind inbox.Kind, m wallapop.ChatMessage) {
 		t.Helper()
-		if told, err := d.tell(t.Context(), 1, inbox.Notice{Kind: kind, Chat: talkOf("c"), Messages: []wallapop.ChatMessage{m}, Quiet: true}); err != nil || told != 1 {
+		if told, err := d.tell(t.Context(), d.at(1), inbox.Notice{Kind: kind, Chat: talkOf("c"), Messages: []wallapop.ChatMessage{m}, Quiet: true}); err != nil || told != 1 {
 			t.Fatalf("told %d, %v", told, err)
 		}
 		d.lanes.Wait()
@@ -142,7 +143,7 @@ func TestAnsweringWorksWithEverythingOff(t *testing.T) {
 	t.Parallel()
 	d, m := withOffer(t)
 	for _, which := range []settings.Switch{settings.Messages, settings.Offers} {
-		if err := d.accounts[1].Settings.Set(which, false); err != nil {
+		if err := d.at(1).Settings.Set(which, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -287,7 +288,7 @@ func (d *desk) offerIn(t *testing.T, n int, chat, who, item, id string) shown {
 		d.shops[n].offers = map[string]wallapop.Offer{}
 	}
 	d.shops[n].changeOffer(id, func(o *wallapop.Offer) { *o = offer })
-	if _, err := d.tell(t.Context(), n, inbox.Notice{Kind: inbox.Offer, Chat: talk, Messages: []wallapop.ChatMessage{
+	if _, err := d.tell(t.Context(), d.at(n), inbox.Notice{Kind: inbox.Offer, Chat: talk, Messages: []wallapop.ChatMessage{
 		{Text: "offer", OfferURL: "https://wallapop.com/app/chat/offer/" + id},
 	}}); err != nil {
 		t.Fatal(err)
@@ -355,9 +356,9 @@ func TestActivatingNamesTheAccount(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
 	item := wallapop.Item{ID: "x", Title: "Shop"}
-	wants(t, d.confirmActivate(0, item).text, "¿Activar <b>Shop</b> de north?")
-	d.accounts = d.accounts[:1]
-	wants(t, d.confirmActivate(0, item).text, "¿Activar <b>Shop</b>?")
+	wants(t, d.confirmActivate(d.at(0), item).text, "¿Activar <b>Shop</b> de north?")
+	d.accounts = only(t, d.botState)
+	wants(t, d.confirmActivate(d.at(0), item).text, "¿Activar <b>Shop</b>?")
 }
 
 func said(id string, at time.Time, offer string) wallapop.ChatMessage {
@@ -372,7 +373,7 @@ func said(id string, at time.Time, offer string) wallapop.ChatMessage {
 func (d *desk) watched(t *testing.T, n int) func(...wallapop.ChatMessage) {
 	t.Helper()
 	d.cfg.InboxEvery = time.Minute
-	w := newWatchers(d.cfg, d.botState).list[n]
+	w := newWatchers(d.cfg, d.botState).build(d.at(n))
 	return func(messages ...wallapop.ChatMessage) {
 		t.Helper()
 		talk := talkOf("c")
@@ -387,7 +388,7 @@ func (d *desk) watched(t *testing.T, n int) func(...wallapop.ChatMessage) {
 
 func (d *desk) turn(t *testing.T, n int, which settings.Switch, on bool) {
 	t.Helper()
-	if err := d.accounts[n].Settings.Set(which, on); err != nil {
+	if err := d.at(n).Settings.Set(which, on); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -435,7 +436,7 @@ func TestDamagedSettingsAreToldOnce(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
 	damage := func() {
-		if err := os.WriteFile(filepath.Join(d.accounts[1].Dir, "settings.json"), []byte("{"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(d.at(1).Dir, "settings.json"), []byte("{"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -476,7 +477,7 @@ func TestDroppedOffersKeepTheOtherCardsAnswerable(t *testing.T) {
 		d.shops[0].changeOffer(id, func(o *wallapop.Offer) {
 			*o = wallapop.Offer{ID: id, Price: o.Price, Items: 1, Status: "Oferta caducada"}
 		})
-		d.recheckOffer(t.Context(), 0, card.Message)
+		d.recheckOffer(t.Context(), d.at(0), card.Message)
 	}
 	d.notice(t, 0, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("two")})
 	d.expectChat(t, 1)
@@ -511,16 +512,16 @@ func TestRenewingAgainWithTheRenewalsOff(t *testing.T) {
 	d.shops[1].items[1].Expired = &wallapop.Flag{Flag: true}
 	for n, want := range []string{"🔕 Las renovaciones están apagadas en south", "♻️ Reactivado. 🔕 Las renovaciones están apagadas en south"} {
 		item := fmt.Sprint("item", n)
-		if err := d.accounts[1].LetGo.Set(item, true); err != nil {
+		if err := d.at(1).LetGo.Set(item, true); err != nil {
 			t.Fatal(err)
 		}
 		d.tap(t, id, "Actualizar")
 		d.tap(t, id, fmt.Sprintf("Thing <%d>", n))
 		d.tap(t, id, "Volver a renovar")
-		if got := d.phone.toast(); got != want || d.letGo(1)[item] {
+		if got := d.phone.toast(); got != want || d.letGo(d.at(1))[item] {
 			t.Errorf("%s: says %q", item, got)
 		}
-		d.press(id, fmt.Sprint(viewAccount, 1))
+		d.press(id, fmt.Sprint(viewAccount, refOf("south")))
 		d.lanes.Wait()
 	}
 }
@@ -530,11 +531,11 @@ func TestTheMenuCountsLikeTheAccount(t *testing.T) {
 	d, _ := withItems(t, 4)
 	items := d.shops[1].items
 	items[0].Expired, items[1].Expired = &wallapop.Flag{Flag: true}, &wallapop.Flag{Flag: true}
-	if err := d.accounts[1].LetGo.Set("item0", true); err != nil {
+	if err := d.at(1).LetGo.Set("item0", true); err != nil {
 		t.Fatal(err)
 	}
 	const want = "4 anuncios, 2 caducados"
-	wants(t, d.accountPanel(1, items).text, want)
+	wants(t, d.accountPanel(d.at(1), items).text, want)
 	for name, res := range map[string]reactivate.Result{
 		"renewals on, not yet renewed": {Catalogue: 4, Expired: 1, LetGo: 1},
 		"renewals off":                 {Catalogue: 4, LetGo: 2},

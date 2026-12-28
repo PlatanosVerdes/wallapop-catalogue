@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/commands"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/reactivate"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
@@ -122,38 +123,45 @@ func (b *botState) onPanel(ctx context.Context, press commands.Press, view strin
 		verb, rest = view[:at+1], view[at+1:]
 	}
 	index, id, _ := strings.Cut(rest, ":")
-	n, ok := b.accountAt(index)
-	if strings.HasSuffix(verb, ":") && !ok {
-		return "Esa cuenta ya no está", show(b.homePanel(ctx))
+	a, ok := b.accountAt(index)
+	if strings.HasSuffix(verb, ":") {
+		if !ok {
+			return oldButton, show(b.homePanel(ctx))
+		}
+		done, ok := a.Use()
+		if !ok {
+			return accountGone, show(b.homePanel(ctx))
+		}
+		defer done()
 	}
 
 	var err error
 	switch verb {
 	case viewPick, viewTick, viewDeleteAsk, viewDeleteYes:
-		return b.onSelection(ctx, press, verb, n, id)
+		return b.onSelection(ctx, press, verb, a, id)
 	case viewTalks:
-		if len(b.accounts) > 1 {
+		if b.accounts.Several() {
 			return "", show(b.talksHome())
 		}
-		verb = viewList
+		a, verb = b.accounts.List()[0], viewList
 		fallthrough
 	case viewList, viewTalk, viewWrite:
-		talks, err := b.talks(ctx, n)
+		talks, err := b.talks(ctx, a)
 		if err != nil {
-			return "", show(b.errorPanel(n, err))
+			return "", show(b.errorPanel(a, err))
 		}
 		if verb == viewList {
-			return "", show(b.talksPanel(n, talks))
+			return "", show(b.talksPanel(a, talks))
 		}
 		ref, page := pageOf(id)
 		chat, ok := findTalk(talks, ref)
 		if !ok {
-			return "Esa conversación ya no está entre las últimas", show(b.talksPanel(n, talks))
+			return "Esa conversación ya no está entre las últimas", show(b.talksPanel(a, talks))
 		}
 		if verb == viewWrite {
-			return "", b.ask(ctx, n, chat, 0)
+			return "", b.ask(ctx, a, chat, 0)
 		}
-		return "", show(b.talkPanel(n, chat, page, time.Now()))
+		return "", show(b.talkPanel(a, chat, page, time.Now()))
 	case viewHome:
 		return "", show(b.homePanel(ctx))
 	case viewState:
@@ -169,112 +177,112 @@ func (b *botState) onPanel(ctx context.Context, press commands.Press, view strin
 		b.lanes.Do(lanePass, func() { b.pass(ctx, press.Chat, message) })
 		return "", nil
 	case viewAccount, viewReload:
-		items, ok := b.listed(n)
+		items, ok := b.listed(a)
 		if !ok || verb == viewReload {
 			if err := show(loadingPanel); err != nil {
 				return "", err
 			}
-			if items, err = b.load(ctx, n); err != nil {
-				return "", show(b.errorPanel(n, err))
+			if items, err = b.load(ctx, a); err != nil {
+				return "", show(b.errorPanel(a, err))
 			}
 		}
-		return "", show(b.accountPanel(n, items))
+		return "", show(b.accountPanel(a, items))
 	case viewItem, viewRevive, viewReserve, viewUnreserve, viewActivate, viewActivateYes, viewDeleteOne, viewLetGo:
-		items, ok := b.listed(n)
+		items, ok := b.listed(a)
 		if !ok {
-			if items, err = b.load(ctx, n); err != nil {
-				return "", show(b.errorPanel(n, err))
+			if items, err = b.load(ctx, a); err != nil {
+				return "", show(b.errorPanel(a, err))
 			}
 		}
 		item, ok := find(items, id)
 		if !ok {
-			return "Ese anuncio ya no está", show(b.accountPanel(n, items))
+			return "Ese anuncio ya no está", show(b.accountPanel(a, items))
 		}
 		switch verb {
 		case viewItem:
-			return "", show(itemPanel(n, item, b.letGo(n)[id], b.itemActions(ctx, n, id)))
+			return "", show(itemPanel(a, item, b.letGo(a)[id], b.itemActions(ctx, a, id)))
 		case viewActivate:
-			return "", show(b.confirmActivate(n, item))
+			return "", show(b.confirmActivate(a, item))
 		case viewActivateYes:
-			notice, p := b.activate(ctx, n, item)
+			notice, p := b.activate(ctx, a, item)
 			return notice, show(p)
 		case viewDeleteOne:
-			return b.askDelete(n, []wallapop.Item{item}, show)
+			return b.askDelete(a, []wallapop.Item{item}, show)
 		case viewLetGo:
-			if err := b.accounts[n].LetGo.Set(id, true); err != nil {
+			if err := a.LetGo.Set(id, true); err != nil {
 				return "", fmt.Errorf("no lo puedo guardar: %w", err)
 			}
-			return "⏳ No lo renovaré", show(itemPanel(n, item, true, nil))
+			return "⏳ No lo renovaré", show(itemPanel(a, item, true, nil))
 		}
 		if verb == viewReserve || verb == viewUnreserve {
-			if err := b.reserve(ctx, n, id, verb == viewReserve); err != nil {
-				return "", show(b.errorPanel(n, err))
+			if err := b.reserve(ctx, a, id, verb == viewReserve); err != nil {
+				return "", show(b.errorPanel(a, err))
 			}
 			notice := "Reserva quitada"
 			if verb == viewReserve {
 				notice = "🔖 Reservado"
 			}
-			if items, err = b.load(ctx, n); err != nil {
-				return notice, show(b.notReloaded(n, item, notice, err))
+			if items, err = b.load(ctx, a); err != nil {
+				return notice, show(b.notReloaded(a, item, notice, err))
 			}
 			if item, ok = find(items, id); !ok {
-				return "Ese anuncio ya no está", show(b.accountPanel(n, items))
+				return "Ese anuncio ya no está", show(b.accountPanel(a, items))
 			}
-			return notice, show(itemPanel(n, item, b.letGo(n)[id], nil))
+			return notice, show(itemPanel(a, item, b.letGo(a)[id], nil))
 		}
-		undone := b.letGo(n)[id]
+		undone := b.letGo(a)[id]
 		if undone {
 			// The list may be older than its expiry.
-			if items, err = b.load(ctx, n); err != nil {
-				return "", show(b.errorPanel(n, err))
+			if items, err = b.load(ctx, a); err != nil {
+				return "", show(b.errorPanel(a, err))
 			}
 			if item, ok = find(items, id); !ok {
-				return "Ese anuncio ya no está", show(b.accountPanel(n, items))
+				return "Ese anuncio ya no está", show(b.accountPanel(a, items))
 			}
-			if err := b.accounts[n].LetGo.Set(id, false); err != nil {
+			if err := a.LetGo.Set(id, false); err != nil {
 				return "", fmt.Errorf("no lo puedo guardar: %w", err)
 			}
 			if !item.NeedsReactivation() {
-				return cmp.Or(b.renewalsOff(n), "♻️ Se renovará"), show(itemPanel(n, item, false, nil))
+				return cmp.Or(b.renewalsOff(a), "♻️ Se renovará"), show(itemPanel(a, item, false, nil))
 			}
 		}
-		if err := b.revive(ctx, n, id); err != nil {
-			return "", show(b.errorPanel(n, err))
+		if err := b.revive(ctx, a, id); err != nil {
+			return "", show(b.errorPanel(a, err))
 		}
 		notice := "♻️ Reactivado"
-		if off := b.renewalsOff(n); undone && off != "" {
+		if off := b.renewalsOff(a); undone && off != "" {
 			notice += ". " + off
 		}
-		if items, err = b.load(ctx, n); err != nil {
-			return notice, show(b.notReloaded(n, item, notice, err))
+		if items, err = b.load(ctx, a); err != nil {
+			return notice, show(b.notReloaded(a, item, notice, err))
 		}
-		return notice, show(b.accountPanel(n, items))
+		return notice, show(b.accountPanel(a, items))
 	}
 	return b.onNotice(ctx, press, verb)
 }
 
-func (b *botState) listed(n int) ([]wallapop.Item, bool) {
+func (b *botState) listed(a *account.Account) ([]wallapop.Item, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	items, ok := b.items[n]
+	items, ok := b.items[a]
 	return items, ok
 }
 
 // shop does not wait for a pass, which can take half an hour: the session is safe to share.
-func (b *botState) shop(ctx context.Context, n int) (shop, error) {
+func (b *botState) shop(ctx context.Context, a *account.Account) (shop, error) {
 	if b.open != nil {
-		return b.open(ctx, n)
+		return b.open(ctx, a)
 	}
-	client, err := openClient(ctx, b.cfg, b.accounts[n], b.log)
+	client, err := openClient(ctx, b.cfg, a, b.log)
 	if err != nil {
 		return nil, err
 	}
 	return client, nil
 }
 
-func (b *botState) load(ctx context.Context, n int) ([]wallapop.Item, error) {
-	items, err := bounded(ctx, b, readLimit, func(ctx context.Context) ([]wallapop.Item, error) {
-		shop, err := b.shop(ctx, n)
+func (b *botState) load(ctx context.Context, a *account.Account) ([]wallapop.Item, error) {
+	items, err := bounded(ctx, b, a, readLimit, func(ctx context.Context) ([]wallapop.Item, error) {
+		shop, err := b.shop(ctx, a)
 		if err != nil {
 			return nil, err
 		}
@@ -285,12 +293,12 @@ func (b *botState) load(ctx context.Context, n int) ([]wallapop.Item, error) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.items[n] = items
+	b.items[a] = items
 	return items, nil
 }
 
-func (b *botState) revive(ctx context.Context, n int, id string) error {
-	shop, err := b.shop(ctx, n)
+func (b *botState) revive(ctx context.Context, a *account.Account, id string) error {
+	shop, err := b.shop(ctx, a)
 	if err != nil {
 		return err
 	}
@@ -307,38 +315,39 @@ func find(items []wallapop.Item, id string) (wallapop.Item, bool) {
 }
 
 // label is empty with a single account, which nobody has to tell apart.
-func (b *botState) label(n int) string {
-	if len(b.accounts) == 1 {
+func (b *botState) label(a *account.Account) string {
+	if !b.accounts.Several() {
 		return ""
 	}
-	return b.accounts[n].Label()
+	return b.accounts.Label(a)
 }
 
-func (b *botState) accountName(n int) string { return cmp.Or(b.label(n), "Mis anuncios") }
+func (b *botState) accountName(a *account.Account) string { return cmp.Or(b.label(a), "Mis anuncios") }
 
 // homePanel leaves the holidays out when Wallapop does not answer in time.
 func (b *botState) homePanel(ctx context.Context) panel {
 	blocks := []string{"🏷 <b>Mis anuncios</b>"}
 	keys := &telegram.Keyboard{}
 	var away [][]telegram.Button
-	vacations := b.readVacations(ctx, b.everyone(), menuLimit)
-	for n, a := range b.accounts {
+	vacations := b.readVacations(ctx, b.accounts.List(), menuLimit)
+	for _, read := range vacations {
+		a := read.account
 		line := "Sin revisar todavía"
 		if last, ok := reactivate.LoadResult(a.Dir); ok {
 			line = totals(last)
 		}
-		if read := vacations[n]; read.err != nil {
+		if read.err != nil {
 			b.log.Warn("could not read the holiday mode", "account", a.Name, "err", read.err)
 		} else if read.now.On {
 			line += "\n" + vacationLine(read.now)
 			whose := ""
-			if len(b.accounts) > 1 {
-				whose = ": " + telegram.Cut(b.accountName(n), nameLimit/4)
+			if b.accounts.Several() {
+				whose = ": " + telegram.Cut(b.accountName(a), nameLimit/4)
 			}
-			away = append(away, []telegram.Button{nav("📅 Cambiar fecha"+whose, vacationView(n)), nav("🏁 Acabar"+whose, vacationView(n, vacationEnd))})
+			away = append(away, []telegram.Button{nav("📅 Cambiar fecha"+whose, vacationView(refOf(a.Name))), nav("🏁 Acabar"+whose, vacationView(refOf(a.Name), vacationEnd))})
 		}
-		blocks = append(blocks, titled(b.label(n), line+offLine(a)))
-		keys.Rows = append(keys.Rows, []telegram.Button{nav("📦 "+b.accountName(n), fmt.Sprint(viewAccount, n))})
+		blocks = append(blocks, titled(b.label(a), line+offLine(a)))
+		keys.Rows = append(keys.Rows, []telegram.Button{nav("📦 "+b.accountName(a), fmt.Sprint(viewAccount, refOf(a.Name)))})
 	}
 	keys.Rows = append(keys.Rows, []telegram.Button{nav("💬 Mensajes", viewTalks)})
 	keys.Rows = append(keys.Rows, []telegram.Button{nav("♻️ Reactivar caducados", viewPass), nav("🔑 Sesiones", viewState)})
@@ -377,7 +386,7 @@ func listingCount(all, inactive, expired int) string {
 
 func (b *botState) statePanel(now time.Time) panel {
 	blocks := []string{"🔑 <b>Sesiones</b>"}
-	for n, a := range b.accounts {
+	for _, a := range b.accounts.List() {
 		last, ok := reactivate.LoadResult(a.Dir)
 		sess, _ := a.Store.Load()
 		lines := []string{"Sesión: " + sessionLine(sess, now), "Última pasada: ninguna"}
@@ -387,7 +396,7 @@ func (b *botState) statePanel(now time.Time) panel {
 		if next := b.nextRun(a.Name); next.After(now) {
 			lines = append(lines, "Próxima: "+when(next, now))
 		}
-		blocks = append(blocks, titled(b.label(n), strings.Join(lines, "\n")))
+		blocks = append(blocks, titled(b.label(a), strings.Join(lines, "\n")))
 	}
 	return panel{text: strings.Join(blocks, "\n\n"), keys: keyboard(menuRow())}
 }
@@ -395,8 +404,8 @@ func (b *botState) statePanel(now time.Time) panel {
 // Telegram takes at most 100 buttons in a message.
 const listingsShown = 80
 
-func (b *botState) accountPanel(n int, items []wallapop.Item) panel {
-	letGo := b.letGo(n)
+func (b *botState) accountPanel(a *account.Account, items []wallapop.Item) panel {
+	letGo := b.letGo(a)
 	inactive, expired := 0, 0
 	for _, item := range items {
 		switch {
@@ -406,9 +415,9 @@ func (b *botState) accountPanel(n int, items []wallapop.Item) panel {
 			expired++
 		}
 	}
-	text := "📦 <b>" + telegram.Escape(b.accountName(n)) + "</b>\n" + listingCount(len(items), inactive, expired)
+	text := "📦 <b>" + telegram.Escape(b.accountName(a)) + "</b>\n" + listingCount(len(items), inactive, expired)
 	if len(items) == 0 {
-		text = "📦 <b>" + telegram.Escape(b.accountName(n)) + "</b>\nSin anuncios"
+		text = "📦 <b>" + telegram.Escape(b.accountName(a)) + "</b>\nSin anuncios"
 	}
 	keys := &telegram.Keyboard{}
 	for i, item := range items {
@@ -416,12 +425,12 @@ func (b *botState) accountPanel(n int, items []wallapop.Item) panel {
 			text += fmt.Sprintf(", salen los %d primeros", listingsShown)
 			break
 		}
-		keys.Rows = append(keys.Rows, []telegram.Button{nav(itemLabel(item, letGo[item.ID]), fmt.Sprint(viewItem, n, ":", item.ID))})
+		keys.Rows = append(keys.Rows, []telegram.Button{nav(itemLabel(item, letGo[item.ID]), fmt.Sprint(viewItem, refOf(a.Name), ":", item.ID))})
 	}
 	if len(items) > 0 {
-		keys.Rows = append(keys.Rows, []telegram.Button{nav("🗑 Borrar varios", fmt.Sprint(viewPick, n))})
+		keys.Rows = append(keys.Rows, []telegram.Button{nav("🗑 Borrar varios", fmt.Sprint(viewPick, refOf(a.Name)))})
 	}
-	keys.Rows = append(keys.Rows, []telegram.Button{nav("🔄 Actualizar", fmt.Sprint(viewReload, n)), nav("‹ Menú", viewHome)})
+	keys.Rows = append(keys.Rows, []telegram.Button{nav("🔄 Actualizar", fmt.Sprint(viewReload, refOf(a.Name))), nav("‹ Menú", viewHome)})
 	return panel{text: text, keys: keys}
 }
 
@@ -441,7 +450,7 @@ func itemLabel(item wallapop.Item, letGo bool) string {
 }
 
 // itemPanel leaves out what Wallapop refuses. Without knowing it, it offers everything.
-func itemPanel(n int, item wallapop.Item, letGo bool, actions wallapop.Actions) panel {
+func itemPanel(a *account.Account, item wallapop.Item, letGo bool, actions wallapop.Actions) panel {
 	state := "Activo"
 	switch {
 	case item.Inactive():
@@ -462,7 +471,7 @@ func itemPanel(n int, item wallapop.Item, letGo bool, actions wallapop.Actions) 
 	}
 	keys := keyboard([]telegram.Button{{Text: "🔗 Abrir en Wallapop", URL: itemURL(item.Slug)}})
 	button := func(label, view string) []telegram.Button {
-		return []telegram.Button{nav(label, fmt.Sprint(view, n, ":", item.ID))}
+		return []telegram.Button{nav(label, fmt.Sprint(view, refOf(a.Name), ":", item.ID))}
 	}
 	locked := actions.Locked()
 	switch {
@@ -489,21 +498,21 @@ func itemPanel(n int, item wallapop.Item, letGo bool, actions wallapop.Actions) 
 	if !locked && !actions.Refused(wallapop.ActionDelete) {
 		keys.Rows = append(keys.Rows, button("🗑 Borrar", viewDeleteOne))
 	}
-	keys.Rows = append(keys.Rows, []telegram.Button{nav("‹ Volver", fmt.Sprint(viewAccount, n))})
+	keys.Rows = append(keys.Rows, []telegram.Button{nav("‹ Volver", fmt.Sprint(viewAccount, refOf(a.Name)))})
 	return panel{text: text, keys: keys}
 }
 
 // notReloaded tells what was done to a listing although the list could not be read after it.
-func (b *botState) notReloaded(n int, item wallapop.Item, done string, err error) panel {
-	b.forgetItems(n)
-	p := b.errorPanel(n, err)
+func (b *botState) notReloaded(a *account.Account, item wallapop.Item, done string, err error) panel {
+	b.forgetItems(a)
+	p := b.errorPanel(a, err)
 	p.text = bold(item.Title) + "\n" + done + "\n⚠️ No he podido releer la lista: " + reason(err) + "."
 	return p
 }
 
-func (b *botState) errorPanel(n int, err error) panel {
+func (b *botState) errorPanel(a *account.Account, err error) panel {
 	return panel{
-		text: titled(b.label(n), "⚠️ "+reason(err)),
-		keys: keyboard([]telegram.Button{nav("🔄 Otra vez", fmt.Sprint(viewReload, n)), nav("‹ Menú", viewHome)}),
+		text: titled(b.label(a), "⚠️ "+reason(err)),
+		keys: keyboard([]telegram.Button{nav("🔄 Otra vez", fmt.Sprint(viewReload, refOf(a.Name))), nav("‹ Menú", viewHome)}),
 	}
 }

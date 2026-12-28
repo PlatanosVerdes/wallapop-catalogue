@@ -7,9 +7,12 @@ import (
 	"path/filepath"
 )
 
+// Temporary is added to the name of a file while it is written.
+const Temporary = ".tmp"
+
 // Write leaves the file readable only by its owner. Two writers of the same path must take turns.
 func Write(path string, data []byte) error {
-	tmp := path + ".tmp"
+	tmp := path + Temporary
 	if err := writeSynced(tmp, data); err != nil {
 		os.Remove(tmp)
 		return err

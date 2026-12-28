@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
@@ -35,7 +36,7 @@ func (d *desk) offerSays(t *testing.T, text string) {
 
 func (d *desk) offerNotice(t *testing.T, chat wallapop.Conversation, m wallapop.ChatMessage) {
 	t.Helper()
-	if told, err := d.tell(t.Context(), 1, inbox.Notice{Kind: inbox.Offer, Chat: chat, Messages: []wallapop.ChatMessage{m}}); err != nil || told != 1 {
+	if told, err := d.tell(t.Context(), d.at(1), inbox.Notice{Kind: inbox.Offer, Chat: chat, Messages: []wallapop.ChatMessage{m}}); err != nil || told != 1 {
 		t.Fatalf("told %d: %v", told, err)
 	}
 	d.lanes.Wait()
@@ -568,13 +569,13 @@ func TestANewPriceRings(t *testing.T) {
 	dearer := func(o *wallapop.Offer) { o.Price.Amount = 120 }
 	for name, seen := range map[string]func(*testing.T, *desk){
 		"unseen":            func(*testing.T, *desk) {},
-		"seen by a recheck": func(t *testing.T, d *desk) { d.recheckOffers(t.Context(), 1, "c", "") },
+		"seen by a recheck": func(t *testing.T, d *desk) { d.recheckOffers(t.Context(), d.at(1), "c", "") },
 		"with an offer beside it": func(t *testing.T, d *desk) {
 			d.offerNotice(t, talkOf("c"), wallapop.ChatMessage{ID: "8", Text: "other", OfferURL: "https://wallapop.com/app/chat/offer/" + otherOffer})
 		},
 		"seen while telegram is down": func(t *testing.T, d *desk) {
 			d.phone.set(func(p *phone) { p.status = http.StatusBadGateway })
-			d.recheckOffers(t.Context(), 1, "c", "")
+			d.recheckOffers(t.Context(), d.at(1), "c", "")
 			d.phone.set(func(p *phone) { p.status = 0 })
 		},
 		"seen by a press": func(t *testing.T, d *desk) {
@@ -626,7 +627,7 @@ func TestNewsWithoutChangeKeepAnOpenQuestion(t *testing.T) {
 	d, m := withOffer(t)
 	d.question(t, m.id, "Rechazar")
 	d.offerSays(t, "Ana <3 is waiting")
-	d.recheckOffers(t.Context(), 1, "c", "")
+	d.recheckOffers(t.Context(), d.at(1), "c", "")
 	d.tellPending(t.Context())
 	d.lanes.Wait()
 	d.tap(t, m.id, "Sí")
@@ -638,7 +639,7 @@ func TestAQuietChangeIsShownOnceTelegramIsBack(t *testing.T) {
 	d, m := withOffer(t)
 	d.set(func(o *wallapop.Offer) { o.Price.Amount = 120 })
 	d.phone.set(func(p *phone) { p.frozen = true })
-	d.recheckOffers(t.Context(), 1, "c", "")
+	d.recheckOffers(t.Context(), d.at(1), "c", "")
 	d.phone.set(func(p *phone) { p.frozen = false })
 	wants(t, d.phone.message(m.id).text, "<b>90 €</b> de 160 €")
 	d.tellPending(t.Context())
@@ -652,7 +653,7 @@ func TestAQuietChangeDoesNotBringBackADeletedCard(t *testing.T) {
 	d, _ := withOffer(t)
 	d.phone.set(func(p *phone) { p.chat[0].gone = true })
 	d.set(func(o *wallapop.Offer) { o.Price.Amount = 120 })
-	d.recheckOffers(t.Context(), 1, "c", "")
+	d.recheckOffers(t.Context(), d.at(1), "c", "")
 	d.tellPending(t.Context())
 	d.lanes.Wait()
 	d.expectChat(t, 0)
@@ -680,7 +681,7 @@ func TestAnUnreadOfferGetsItsButtonsLater(t *testing.T) {
 	t.Parallel()
 	for name, retry := range map[string]func(*testing.T, *desk){
 		"by itself":         func(t *testing.T, d *desk) { d.tellPending(t.Context()) },
-		"with other news":   func(t *testing.T, d *desk) { d.recheckOffers(t.Context(), 1, "c", "") },
+		"with other news":   func(t *testing.T, d *desk) { d.recheckOffers(t.Context(), d.at(1), "c", "") },
 		"with its own news": func(t *testing.T, d *desk) { d.offerSays(t, offerText) },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -774,21 +775,21 @@ func TestAnAccountDoesNotWaitForTheOther(t *testing.T) {
 	for n, s := range d.shops {
 		s.offers = map[string]wallapop.Offer{offerID: openOffer()}
 		s.fail["offer"] = errors.New("answered 500")
-		if _, err := d.tell(t.Context(), n, notice); err != nil {
+		if _, err := d.tell(t.Context(), d.at(n), notice); err != nil {
 			t.Fatal(err)
 		}
 		d.lanes.Wait()
 		delete(s.fail, "offer")
 	}
 	slow := slowShop{d.shops[1], make(chan struct{}), make(chan struct{})}
-	d.open = func(_ context.Context, n int) (shop, error) {
-		if n == 1 {
+	d.open = func(_ context.Context, a *account.Account) (shop, error) {
+		if a.Name == "south" {
 			return slow, nil
 		}
-		return d.shops[n], nil
+		return d.shops[0], nil
 	}
 	card, _ := d.book.Offer("north", offerID)
-	d.lanes.Do(laneOffers(1), func() { d.tellDeals(t.Context(), 1) })
+	d.lanes.Do(laneOffers(d.at(1)), func() { d.tellDeals(t.Context(), d.at(1)) })
 	<-slow.in
 	d.tellPending(t.Context())
 	screen := func() string { return d.phone.message(card.Message).text }

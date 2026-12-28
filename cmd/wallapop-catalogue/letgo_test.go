@@ -29,7 +29,7 @@ func TestLettingAListingExpire(t *testing.T) {
 	d.tap(t, id, "Thing <1>")
 	m = d.tap(t, id, "Volver a renovar")
 	wants(t, d.phone.toast(), "Se renovará")
-	if !m.has("Dejar caducar") || d.letGo(1)["item1"] || len(d.shops[1].done()) != 0 {
+	if !m.has("Dejar caducar") || d.letGo(d.at(1))["item1"] || len(d.shops[1].done()) != 0 {
 		t.Errorf("it offers %+v after %v", m.keys, d.shops[1].done())
 	}
 }
@@ -37,7 +37,7 @@ func TestLettingAListingExpire(t *testing.T) {
 func TestAnExpiredListingLeftAlone(t *testing.T) {
 	t.Parallel()
 	d, id := withItems(t, 2)
-	if err := d.accounts[1].LetGo.Set("item1", true); err != nil {
+	if err := d.at(1).LetGo.Set("item1", true); err != nil {
 		t.Fatal(err)
 	}
 	d.tap(t, id, "Actualizar")
@@ -46,10 +46,10 @@ func TestAnExpiredListingLeftAlone(t *testing.T) {
 	d.shops[1].items[1].Expired = &wallapop.Flag{Flag: true}
 	d.shops[1].fail["reactivate"] = errors.New("boom")
 	d.tap(t, id, "Volver a renovar")
-	if d.letGo(1)["item1"] {
+	if d.letGo(d.at(1))["item1"] {
 		t.Error("it would not be renewed in the next pass")
 	}
-	if err := d.accounts[1].LetGo.Set("item1", true); err != nil {
+	if err := d.at(1).LetGo.Set("item1", true); err != nil {
 		t.Fatal(err)
 	}
 	delete(d.shops[1].fail, "reactivate")
@@ -65,7 +65,7 @@ func TestAnExpiredListingLeftAlone(t *testing.T) {
 	}
 	d.tap(t, id, "Volver a renovar")
 	wants(t, d.phone.toast(), "Reactivado")
-	if got := d.shops[1].done(); !slices.Equal(got, []string{"reactivate item1", "reactivate item1"}) || d.letGo(1)["item1"] {
+	if got := d.shops[1].done(); !slices.Equal(got, []string{"reactivate item1", "reactivate item1"}) || d.letGo(d.at(1))["item1"] {
 		t.Errorf("did %v", got)
 	}
 }
@@ -73,7 +73,7 @@ func TestAnExpiredListingLeftAlone(t *testing.T) {
 func TestALostListIsToldOnce(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
-	if err := os.WriteFile(filepath.Join(d.accounts[1].Dir, "let_expire.json"), []byte("{"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(d.at(1).Dir, "let_expire.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	d.phone.set(func(p *phone) { p.status = 502 })
@@ -102,13 +102,13 @@ func TestThePassCountsTheOnesLeftAloneApart(t *testing.T) {
 func TestADeletedListingIsForgotten(t *testing.T) {
 	t.Parallel()
 	d, id := withItems(t, 2)
-	if err := d.accounts[1].LetGo.Set("item1", true); err != nil {
+	if err := d.at(1).LetGo.Set("item1", true); err != nil {
 		t.Fatal(err)
 	}
 	d.tap(t, id, "Thing <1>")
 	d.tap(t, id, "Borrar")
 	d.tap(t, id, "Sí")
-	if len(d.shops[1].items) != 1 || d.letGo(1)["item1"] {
-		t.Errorf("%d listings left, and it is remembered: %v", len(d.shops[1].items), d.letGo(1))
+	if len(d.shops[1].items) != 1 || d.letGo(d.at(1))["item1"] {
+		t.Errorf("%d listings left, and it is remembered: %v", len(d.shops[1].items), d.letGo(d.at(1)))
 	}
 }

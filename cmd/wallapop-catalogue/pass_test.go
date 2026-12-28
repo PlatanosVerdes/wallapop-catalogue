@@ -45,24 +45,24 @@ func TestOnePassPerAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, cookie := range []string{"alive.b.c.d.e", "dead.b.c.d.e"} {
-		if err := accounts[i].Store.Save(session.New(cookie)); err != nil {
+		if err := accounts.List()[i].Store.Save(session.New(cookie)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	cfg := config.Config{BaseURL: web.URL, WebURL: web.URL, Scheme: "none", Pushgateway: web.URL}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	if res := onePass(context.Background(), cfg, accounts, accounts[0], log, dryPass); !res.OK() {
+	if res := onePass(context.Background(), cfg, accounts, accounts.List()[0], log, dryPass); !res.OK() {
 		t.Fatalf("the dry run failed: %s", res.Error)
 	}
-	if _, ok := reactivate.LoadResult(accounts[0].Dir); ok || pushed != "" {
+	if _, ok := reactivate.LoadResult(accounts.List()[0].Dir); ok || pushed != "" {
 		t.Error("a dry run was recorded as a pass")
 	}
 
-	if res := onePass(context.Background(), cfg, accounts, accounts[0], log, daily); !res.OK() || res.Catalogue != 2 {
+	if res := onePass(context.Background(), cfg, accounts, accounts.List()[0], log, daily); !res.OK() || res.Catalogue != 2 {
 		t.Errorf("north came back as %+v", res)
 	}
-	if res := onePass(context.Background(), cfg, accounts, accounts[1], log, daily); !res.NeedsHuman {
+	if res := onePass(context.Background(), cfg, accounts, accounts.List()[1], log, daily); !res.NeedsHuman {
 		t.Errorf("south came back as %+v", res)
 	}
 	for _, want := range []string{
@@ -97,12 +97,12 @@ func TestOnlyARejectedSessionNeedsAHuman(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !tc.lose {
-				if err := accounts[0].Store.Save(session.New("a.b.c.d.e")); err != nil {
+				if err := accounts.List()[0].Store.Save(session.New("a.b.c.d.e")); err != nil {
 					t.Fatal(err)
 				}
 			}
 			cfg := config.Config{BaseURL: web.URL, WebURL: web.URL, Scheme: "none"}
-			res := onePass(context.Background(), cfg, accounts, accounts[0], slog.New(slog.NewTextHandler(io.Discard, nil)), daily)
+			res := onePass(context.Background(), cfg, accounts, accounts.List()[0], slog.New(slog.NewTextHandler(io.Discard, nil)), daily)
 			if res.Error == "" || res.NeedsHuman != tc.human {
 				t.Errorf("came back as %+v", res)
 			}
@@ -122,7 +122,7 @@ func TestAccountsWithTheSameNameKeepTheirOwnSeries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, a := range accounts {
+	for _, a := range accounts.List() {
 		sess := session.New("a.b.c.d.e")
 		sess.Nickname = "N O."
 		if err := a.Store.Save(sess); err != nil {
@@ -144,7 +144,7 @@ func TestAccountsWithTheSameNameKeepTheirOwnSeries(t *testing.T) {
 
 func TestTheDailyPassWithTheRenewalsOff(t *testing.T) {
 	b, _, c := newBot(t)
-	a := b.accounts[0]
+	a := b.at(0)
 	if err := a.Settings.Set(settings.Renewals, false); err != nil {
 		t.Fatal(err)
 	}
@@ -152,13 +152,13 @@ func TestTheDailyPassWithTheRenewalsOff(t *testing.T) {
 	if !res.OK() || len(res.Reactivated) != 0 || res.LetGo != 1 {
 		t.Errorf("the daily pass came back as %+v", res)
 	}
-	health := &server.Health{Accounts: b.accounts[:1]}
+	health := &server.Health{Accounts: only(t, b)}
 	rec := httptest.NewRecorder()
 	health.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	wants(t, rec.Body.String(), `"status": "ok"`)
 	wants(t, b.homePanel(t.Context()).text, "Apagado: renovar anuncios")
 
-	passing.Lock()
+	passing.Lock(t.Context())
 	b.pass(t.Context(), "42", 0)
 	text, _ := c.last()
 	wants(t, text, "1 de 1 caducado reactivado")

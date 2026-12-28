@@ -136,10 +136,14 @@ func (b *Bot) Delete(ctx context.Context, messageID int64) error {
 	if !b.Enabled() || messageID == 0 {
 		return nil
 	}
-	return b.call(ctx, "deleteMessage", url.Values{
+	err := b.call(ctx, "deleteMessage", url.Values{
 		"chat_id":    {b.Chat},
 		"message_id": {strconv.FormatInt(messageID, 10)},
 	})
+	if err != nil && strings.Contains(err.Error(), "message to delete not found") {
+		return fmt.Errorf("%w: %w", ErrGone, err)
+	}
+	return err
 }
 
 func (b *Bot) call(ctx context.Context, method string, form url.Values) error {
@@ -195,11 +199,13 @@ type Chat struct {
 }
 
 type Message struct {
-	MessageID int64    `json:"message_id"`
-	Date      int64    `json:"date"`
-	Text      string   `json:"text"`
-	Chat      Chat     `json:"chat"`
-	ReplyTo   *Message `json:"reply_to_message"`
+	MessageID int64  `json:"message_id"`
+	Date      int64  `json:"date"`
+	Text      string `json:"text"`
+	// Caption is what a photo or a file says, which has no Text.
+	Caption string   `json:"caption"`
+	Chat    Chat     `json:"chat"`
+	ReplyTo *Message `json:"reply_to_message"`
 }
 
 type Update struct {

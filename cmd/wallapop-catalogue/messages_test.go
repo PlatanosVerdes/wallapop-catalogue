@@ -407,7 +407,13 @@ func openDesk(t *testing.T, dir string, p *phone) *desk {
 	d.l = &commands.Listener{Bot: bot, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	d.botState = newBotState(config.Config{DataDir: dir, TelegramChat: "42"}, accounts, d.l, book, func(string) time.Time { return time.Time{} })
 	d.pause = 0
-	d.open = func(_ context.Context, n int) (shop, error) { return d.shops[n], d.shops[n].fail["open"] }
+	d.open = func(_ context.Context, a *account.Account) (shop, error) {
+		at := slices.Index([]string{"north", "south"}, a.Name)
+		if at < 0 {
+			return &fakeShop{}, nil
+		}
+		return d.shops[at], d.shops[at].fail["open"]
+	}
 	return d
 }
 
@@ -452,7 +458,7 @@ func texts(list ...string) []wallapop.ChatMessage {
 
 func (d *desk) notice(t *testing.T, n int, notice inbox.Notice) shown {
 	t.Helper()
-	if told, err := d.tell(context.Background(), n, notice); err != nil || told == 0 {
+	if told, err := d.tell(context.Background(), d.at(n), notice); err != nil || told == 0 {
 		t.Fatalf("told %d: %v", told, err)
 	}
 	d.lanes.Wait()
@@ -485,7 +491,7 @@ func TestLongMessagesFitTelegram(t *testing.T) {
 	for range 26 {
 		long.Messages = append(long.Messages, texts(strings.Repeat("z", 500))...)
 	}
-	told, err := d.tell(context.Background(), 0, long)
+	told, err := d.tell(context.Background(), d.at(0), long)
 	if err != nil || told != 30 || d.phone.count() != 1 {
 		t.Fatalf("told %d in %d cards: %v", told, d.phone.count(), err)
 	}
@@ -511,7 +517,7 @@ func TestANoticeTelegramRefusesIsStillTold(t *testing.T) {
 	}
 
 	d.phone.status = http.StatusForbidden
-	if told, err := d.tell(context.Background(), 0, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("a")}); told != 0 || err == nil {
+	if told, err := d.tell(context.Background(), d.at(0), inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("a")}); told != 0 || err == nil {
 		t.Errorf("a bot nobody started told %d: %v", told, err)
 	}
 }
@@ -745,7 +751,7 @@ func TestAReplyLeftForAfterTheRestart(t *testing.T) {
 	}
 	stopping, cancel := context.WithCancel(t.Context())
 	cancel()
-	d.deliver(stopping, r)
+	d.deliver(stopping, d.at(0), r)
 	if left := d.book.Unfinished(); len(left) != 1 || len(d.shops[0].done()) != 0 {
 		t.Errorf("a stopping service did %v and left %+v", d.shops[0].done(), left)
 	}
@@ -754,8 +760,8 @@ func TestAReplyLeftForAfterTheRestart(t *testing.T) {
 func TestWarnings(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
-	var early []int
-	d.passSoon = func(n int) { early = append(early, n) }
+	var early []string
+	d.passSoon = func(a *account.Account) { early = append(early, a.Name) }
 	chat := talkOf("c")
 	for _, tc := range []struct {
 		trouble inbox.Trouble
@@ -767,7 +773,7 @@ func TestWarnings(t *testing.T) {
 		{inbox.NotReadable, nil, []string{"algo de south que no puedo leer"}},
 		{inbox.NotReadable, &chat, []string{"algo que no puedo leer", "Ana &lt;3, para south"}},
 	} {
-		if err := d.warn(t.Context(), 1, tc.trouble, tc.chat); err != nil {
+		if err := d.warn(t.Context(), d.at(1), tc.trouble, tc.chat); err != nil {
 			t.Fatal(err)
 		}
 		wants(t, d.phone.last(t).text, tc.want...)
@@ -776,7 +782,7 @@ func TestWarnings(t *testing.T) {
 	if got := d.shops[1].done(); !slices.Equal(got, []string{"send c: hello"}) {
 		t.Errorf("answering the warning did %v", got)
 	}
-	if !slices.Equal(early, []int{1}) {
+	if !slices.Equal(early, []string{"south"}) {
 		t.Errorf("brought forward the passes of %v", early)
 	}
 }

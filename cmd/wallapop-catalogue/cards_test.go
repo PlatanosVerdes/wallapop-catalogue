@@ -185,7 +185,7 @@ func TestACardIsNotLostWhenItCannotMove(t *testing.T) {
 		card := d.says(t, "c", "one")
 		d.phone.set(func(p *phone) { p.status = http.StatusBadGateway })
 		notice := d.newIn("c", "two")
-		if told, err := d.tell(t.Context(), 0, notice); err == nil || told != 0 {
+		if told, err := d.tell(t.Context(), d.at(0), notice); err == nil || told != 0 {
 			t.Errorf("told %d, %v", told, err)
 		}
 		d.phone.set(func(p *phone) { p.status = 0 })
@@ -321,12 +321,12 @@ func TestASessionThatWorksAgainSettlesItsWarning(t *testing.T) {
 	t.Parallel()
 	dir, p := t.TempDir(), &phone{}
 	d := openDesk(t, dir, p)
-	if err := d.warn(t.Context(), 1, inbox.SessionRejected, nil); err != nil {
+	if err := d.warn(t.Context(), d.at(1), inbox.SessionRejected, nil); err != nil {
 		t.Fatal(err)
 	}
 	d = openDesk(t, dir, p)
 	for _, n := range []int{0, 1, 1} {
-		if err := d.warn(t.Context(), n, inbox.SessionBack, nil); err != nil {
+		if err := d.warn(t.Context(), d.at(n), inbox.SessionBack, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -625,7 +625,7 @@ func TestAnAnswerNotSentGoesAlong(t *testing.T) {
 				t.Fatal("it never said that it is sending")
 			}
 		}
-		if told, err := d.tell(t.Context(), 0, d.newIn("c", "two")); told != 1 || err != nil {
+		if told, err := d.tell(t.Context(), d.at(0), d.newIn("c", "two")); told != 1 || err != nil {
 			t.Fatal(told, err)
 		}
 		moved := d.phone.last(t)

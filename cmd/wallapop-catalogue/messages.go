@@ -11,9 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/commands"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/reactivate"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
@@ -78,59 +80,52 @@ func itemLine(chat wallapop.Conversation) string {
 }
 
 // whoLine names the person and the account, and says when the owner is the one buying.
-func (b *botState) whoLine(n int, chat wallapop.Conversation) string {
+func (b *botState) whoLine(a *account.Account, chat wallapop.Conversation) string {
 	line := personOf(chat)
 	if !chat.Mine {
 		line += " (vende)"
 	}
-	if label := b.label(n); label != "" {
+	if label := b.label(a); label != "" {
 		line += ", para " + label
 	}
 	return telegram.Escape(telegram.Cut(line, 2*nameLimit))
 }
 
 // about names the listing first, and then the people.
-func (b *botState) about(n int, chat wallapop.Conversation) string {
-	return itemLine(chat) + "\n" + b.whoLine(n, chat)
+func (b *botState) about(a *account.Account, chat wallapop.Conversation) string {
+	return itemLine(chat) + "\n" + b.whoLine(a, chat)
 }
 
 // which is about without the price, for where another one matters.
-func (b *botState) which(n int, chat wallapop.Conversation) string {
-	return itemName(chat) + "\n" + b.whoLine(n, chat)
+func (b *botState) which(a *account.Account, chat wallapop.Conversation) string {
+	return itemName(chat) + "\n" + b.whoLine(a, chat)
 }
 
-func (b *botState) talkTitle(n int, chat wallapop.Conversation) string {
-	return "💬 <b>" + b.whoLine(n, chat) + "</b>\n" + itemLine(chat)
+func (b *botState) talkTitle(a *account.Account, chat wallapop.Conversation) string {
+	return "💬 <b>" + b.whoLine(a, chat) + "</b>\n" + itemLine(chat)
 }
 
 func personOf(chat wallapop.Conversation) string { return cmp.Or(chat.With, "Alguien") }
 
-func (b *botState) accountNamed(name string) (int, bool) {
-	for n, a := range b.accounts {
-		if a.Name == name {
-			return n, true
-		}
-	}
-	return 0, false
-}
+func (b *botState) accountNamed(name string) (*account.Account, bool) { return b.accounts.Named(name) }
 
 // tell sends one notice and answers how many of its messages went in it. A quiet one sends nothing.
-func (b *botState) tell(ctx context.Context, n int, notice inbox.Notice) (int, error) {
+func (b *botState) tell(ctx context.Context, a *account.Account, notice inbox.Notice) (int, error) {
 	first, chat := notice.Messages[0], notice.Chat
-	dropClosed := func(told string) { b.lanes.Do(laneOffers(n), func() { b.dropClosed(ctx, n, chat.ID, told) }) }
-	recheck := func(told string) { b.lanes.Do(laneOffers(n), func() { b.recheckOffers(ctx, n, chat.ID, told) }) }
+	dropClosed := func(told string) { b.work(laneOffers(a), a, func() { b.dropClosed(ctx, a, chat.ID, told) }) }
+	recheck := func(told string) { b.work(laneOffers(a), a, func() { b.recheckOffers(ctx, a, chat.ID, told) }) }
 	switch {
 	case notice.Kind == inbox.Message:
 		if notice.Quiet {
 			return len(notice.Messages), nil
 		}
-		if err := b.sendTalk(ctx, n, notice); err != nil {
+		if err := b.sendTalk(ctx, a, notice); err != nil {
 			return 0, err
 		}
 		dropClosed("")
 		return len(notice.Messages), nil
 	case notice.Kind == inbox.Offer:
-		rang, err := b.tellOffer(ctx, n, notice)
+		rang, err := b.tellOffer(ctx, a, notice)
 		if err != nil {
 			return 0, err
 		}
@@ -144,20 +139,20 @@ func (b *botState) tell(ctx context.Context, n int, notice inbox.Notice) (int, e
 		return 1, nil
 	}
 
-	link := inbox.Link{Account: b.accounts[n].Name, Chat: chat}
-	paid := b.findPurchase(ctx, n, chat)
+	link := inbox.Link{Account: a.Name, Chat: chat}
+	paid := b.findPurchase(ctx, a, chat)
 	if paid != nil || first.OfferURL != "" {
 		link.URL = offerURL(first.OfferURL)
 	}
 	if paid != nil {
-		link.Text = b.paidText(n, chat, *paid)
+		link.Text = b.paidText(a, chat, *paid)
 	} else {
 		title := map[inbox.Kind]string{
 			inbox.OfferNews: "💶 <b>Oferta</b>",
 			inbox.Sale:      "💰 <b>Venta</b>",
 			inbox.Shipping:  "📦 <b>Envío</b>",
 		}[notice.Kind]
-		link.Text = title + "\n" + b.about(n, chat) + "\n\n" + telegram.Escape(cmp.Or(telegram.Cut(first.Text, bodyLimit), onlyInApp))
+		link.Text = title + "\n" + b.about(a, chat) + "\n\n" + telegram.Escape(cmp.Or(telegram.Cut(first.Text, bodyLimit), onlyInApp))
 	}
 	if err := b.sendCard(ctx, link); err != nil {
 		return 0, err
@@ -197,6 +192,10 @@ const onlyText = "Solo puedo enviar texto."
 // onText sends a reply to the person whose message it answers. Any other text goes to nobody.
 func (b *botState) onText(ctx context.Context, req commands.Request) (commands.Reply, error) {
 	link, ok := b.book.Find(req.ReplyTo)
+	if link.Session != "" || session.Looks(req.Args) || session.Looks(req.Caption) {
+		b.takeSession(ctx, req.MessageID, cmp.Or(req.Args, req.Caption), req.ReplyTo)
+		return commands.Reply{}, nil
+	}
 	if !ok {
 		why := looseText
 		switch {
@@ -212,10 +211,13 @@ func (b *botState) onText(ctx context.Context, req commands.Request) (commands.R
 		b.lanes.Do(laneTidy, func() { b.onDay(ctx, req, link.Vacation) })
 		return commands.Reply{}, nil
 	}
+	a, done, ok := b.use(link.Account)
+	if !ok {
+		return commands.Say(accountGone), nil
+	}
+	defer done()
 	if link.Counter != "" {
-		if n, ok := b.accountNamed(link.Account); ok {
-			b.lanes.Do(laneOffers(n), func() { b.onCounter(ctx, n, req, link) })
-		}
+		b.work(laneOffers(a), a, func() { b.onCounter(ctx, a, req, link) })
 		return commands.Reply{}, nil
 	}
 	if req.Args == "" {
@@ -240,13 +242,13 @@ func (b *botState) onText(ctx context.Context, req commands.Request) (commands.R
 		b.log.Info("a reply that was already taken came again")
 		return commands.Reply{}, nil
 	}
-	b.lanes.Do(laneOf(reply), func() {
+	b.work(laneOf(reply), a, func() {
 		b.closeAnswered(ctx, reply)
 		if late {
 			b.tellReply(ctx, reply.Message, loudly)
 			return
 		}
-		b.send(ctx, reply)
+		b.send(ctx, a, reply)
 	})
 	return commands.Reply{}, nil
 }
@@ -254,29 +256,24 @@ func (b *botState) onText(ctx context.Context, req commands.Request) (commands.R
 // laneOf keeps what goes to one person in the order it was written.
 func laneOf(r inbox.Reply) string { return "talk " + r.Account + " " + r.Chat.ID }
 
-func (b *botState) send(ctx context.Context, r inbox.Reply) {
+func (b *botState) send(ctx context.Context, a *account.Account, r inbox.Reply) {
 	b.tellReply(ctx, r.Message, softly)
-	b.deliver(ctx, r)
+	b.deliver(ctx, a, r)
 	b.tellReply(ctx, r.Message, firmly)
 }
 
 // deliver sends a queued reply once and records how it went, to be told apart. When the service is
 // already stopping it leaves it queued, and the next start says so.
-func (b *botState) deliver(ctx context.Context, r inbox.Reply) {
+func (b *botState) deliver(ctx context.Context, a *account.Account, r inbox.Reply) {
 	if ctx.Err() != nil {
 		return
 	}
 	failed := func(why string) { b.settle(r, inbox.Failed, "⚠️ "+notSent+" "+why) }
 
-	n, ok := b.accountNamed(r.Account)
-	if !ok {
-		failed("esa cuenta ya no está")
-		return
-	}
 	// A stop does not cut it: half sent is worse than a few seconds more.
 	call, cancel := context.WithTimeout(context.WithoutCancel(ctx), callLimit)
 	defer cancel()
-	shop, err := b.shop(call, n)
+	shop, err := b.shop(call, a)
 	if err != nil {
 		failed(reason(err))
 		return
@@ -322,6 +319,10 @@ func outcomeApart(r inbox.Reply) string {
 
 // settleUnfinished explains what the last stop left halfway. Nothing is sent or deleted by itself.
 func (b *botState) settleUnfinished() {
+	// What a removed account left halfway is no longer told.
+	if _, err := b.book.Forget(b.accounts.Removed); err != nil {
+		b.log.Error("could not forget a removed account", "err", err)
+	}
 	for _, r := range b.book.Unfinished() {
 		state, outcome := inbox.Unsure, maybeSent
 		if r.State == inbox.Queued {
@@ -350,6 +351,8 @@ func (b *botState) keepTelling(ctx context.Context) {
 		b.tellPending(ctx)
 		b.lanes.Do(laneTidy, func() { b.sweep(ctx, time.Now().Add(-litterFor)) })
 		b.lanes.Do(laneTidy, func() { b.tellLost(ctx) })
+		b.lanes.Do(laneTidy, func() { b.closeRemoved(ctx) })
+		b.wipeAgain(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -364,11 +367,16 @@ func (b *botState) tellPending(ctx context.Context) {
 		if r.State == inbox.Sent {
 			how = firmly
 		}
-		b.lanes.Do(laneOf(r), func() { b.tellReply(ctx, r.Message, how) })
+		tell := func() { b.tellReply(ctx, r.Message, how) }
+		if a, ok := b.accountNamed(r.Account); ok {
+			b.work(laneOf(r), a, tell)
+		} else {
+			b.lanes.Do(laneOf(r), tell)
+		}
 	}
 	b.lanes.Do(laneTidy, func() { b.askLooseAgain(ctx) })
-	for n := range b.accounts {
-		b.lanes.Do(laneOffers(n), func() { b.tellDeals(ctx, n) })
+	for _, a := range b.accounts.List() {
+		b.work(laneOffers(a), a, func() { b.tellDeals(ctx, a) })
 	}
 	for _, d := range b.book.PendingDeletions() {
 		if !b.isDeleting(d.ID) {
@@ -393,52 +401,52 @@ func plainReason(err error, limit int) string {
 
 // warn tells what is wrong with an account. A rejected session also brings its pass forward, which is
 // what raises the alert.
-func (b *botState) warn(ctx context.Context, n int, trouble inbox.Trouble, chat *wallapop.Conversation) error {
+func (b *botState) warn(ctx context.Context, a *account.Account, trouble inbox.Trouble, chat *wallapop.Conversation) error {
 	var text string
 	keys := keyboard([]telegram.Button{{Text: "🔗 Wallapop", URL: chatsURL}})
 	switch trouble {
 	case inbox.SessionBack:
-		b.sessionBack(ctx, n)
+		b.sessionBack(ctx, a)
 		return nil
 	case inbox.SessionRejected:
-		if last, ok := reactivate.LoadResult(b.accounts[n].Dir); !ok || !last.NeedsHuman {
-			b.passSoon(n)
+		if last, ok := reactivate.LoadResult(a.Dir); !ok || !last.NeedsHuman {
+			b.passSoon(a)
 		}
-		text = "🔑 <b>La sesión" + b.ofAccount(n) + " ya no vale</b>, hay que volver a entrar"
-		keys = nil
+		text = "🔑 <b>La sesión" + b.ofAccount(a) + " ya no vale</b>, hay que volver a entrar"
+		keys = keyboard([]telegram.Button{keyButton(a)})
 	case inbox.MemoryLost:
-		text = "⚠️ Puede que no te haya avisado de algún mensaje reciente" + b.ofAccount(n)
+		text = "⚠️ Puede que no te haya avisado de algún mensaje reciente" + b.ofAccount(a)
 	case inbox.NotReadable:
 		if chat != nil {
-			return b.sendCard(ctx, inbox.Link{Account: b.accounts[n].Name, Chat: *chat, URL: chatsURL,
-				Text: "⚠️ <b>Hay algo que no puedo leer, míralo en Wallapop</b>\n" + b.about(n, *chat)})
+			return b.sendCard(ctx, inbox.Link{Account: a.Name, Chat: *chat, URL: chatsURL,
+				Text: "⚠️ <b>Hay algo que no puedo leer, míralo en Wallapop</b>\n" + b.about(a, *chat)})
 		}
-		text = "⚠️ Hay algo" + b.ofAccount(n) + " que no puedo leer, míralo en Wallapop"
+		text = "⚠️ Hay algo" + b.ofAccount(a) + " que no puedo leer, míralo en Wallapop"
 	}
 	id, err := b.bot.To(b.cfg.TelegramChat).Send(ctx, text, keys)
 	if err == nil && trouble == inbox.SessionRejected {
-		b.setAlert(n, id)
+		b.setAlert(a, id)
 	}
 	return err
 }
 
-func (b *botState) setAlert(n int, message int64) {
-	if err := b.book.SetAlert(b.accounts[n].Name, message); err != nil {
+func (b *botState) setAlert(a *account.Account, message int64) {
+	if err := b.book.SetAlert(a.Name, message); err != nil {
 		b.log.Error("could not save a warning", "err", err)
 	}
 }
 
 // sessionBack rewrites the warning about a session that works again.
-func (b *botState) sessionBack(ctx context.Context, n int) {
-	id := b.book.Alert(b.accounts[n].Name)
+func (b *botState) sessionBack(ctx context.Context, a *account.Account) {
+	id := b.book.Alert(a.Name)
 	if id == 0 {
 		return
 	}
-	text := "✅ <b>La sesión" + b.ofAccount(n) + " vuelve a valer</b>"
+	text := "✅ <b>La sesión" + b.ofAccount(a) + " vuelve a valer</b>"
 	if err := b.bot.To(b.cfg.TelegramChat).EditText(ctx, id, text, nil); err != nil {
 		b.log.Error("could not rewrite a warning", "err", err)
 	}
-	b.setAlert(n, 0)
+	b.setAlert(a, 0)
 }
 
 // onNotice takes the presses on messages tied to a conversation.
@@ -451,15 +459,16 @@ func (b *botState) onNotice(ctx context.Context, press commands.Press, verb stri
 	if !ok {
 		return "Es muy antiguo, míralo en Mensajes", nil
 	}
-	n, ok := b.accountNamed(link.Account)
+	a, done, ok := b.use(link.Account)
 	if !ok {
-		return "Esa cuenta ya no está", nil
+		return accountGone, nil
 	}
+	defer done()
 	switch verb {
 	case pressAnswer:
-		return "", b.ask(ctx, n, link.Chat, link.Message)
+		return "", b.ask(ctx, a, link.Chat, link.Message)
 	case pressTalk:
-		return b.openTalk(ctx, press.Chat, n, link.Chat)
+		return b.openTalk(ctx, press.Chat, a, link.Chat)
 	case pressStop:
 		b.cards.Lock()
 		defer b.cards.Unlock()
@@ -480,9 +489,9 @@ func (b *botState) onNotice(ctx context.Context, press commands.Press, verb stri
 		if ok && verb == pressAgain && r.State == inbox.Failed && !r.Past && time.Since(r.At) > lateAfter {
 			return "", b.askAgain(ctx, link.Message, r)
 		}
-		return b.sendAgain(ctx, reply)
+		return b.sendAgain(ctx, a, reply)
 	}
-	return b.onDeal(ctx, n, link.Message, verb, which)
+	return b.onDeal(ctx, a, link.Message, verb, which)
 }
 
 func (b *botState) dismiss(ctx context.Context, card, reply int64) (string, error) {
@@ -497,12 +506,12 @@ func (b *botState) dismiss(ctx context.Context, card, reply int64) (string, erro
 	return "Descartado", nil
 }
 
-func (b *botState) sendAgain(ctx context.Context, message int64) (string, error) {
+func (b *botState) sendAgain(ctx context.Context, a *account.Account, message int64) (string, error) {
 	err := b.book.Move(message, inbox.Failed, inbox.Queued)
 	r, ok := b.book.Reply(message)
 	switch {
 	case err == nil:
-		b.lanes.Do(laneOf(r), func() { b.send(ctx, r) })
+		b.work(laneOf(r), a, func() { b.send(ctx, a, r) })
 		return "Enviando…", nil
 	case !errors.Is(err, inbox.ErrNotThere):
 		return "", err
@@ -512,7 +521,7 @@ func (b *botState) sendAgain(ctx context.Context, message int64) (string, error)
 		b.redraw(ctx, r.Card)
 		return "Lo descartaste", nil
 	}
-	b.lanes.Do(laneOf(r), func() { b.tellReply(ctx, r.Message, firmly) })
+	b.work(laneOf(r), a, func() { b.tellReply(ctx, r.Message, firmly) })
 	switch r.State {
 	case inbox.Sent:
 		return "Ya se envió", nil
@@ -524,8 +533,8 @@ func (b *botState) sendAgain(ctx context.Context, message int64) (string, error)
 
 func (b *botState) talksHome() panel {
 	keys := &telegram.Keyboard{}
-	for n := range b.accounts {
-		keys.Rows = append(keys.Rows, []telegram.Button{nav("💬 "+b.accountName(n), fmt.Sprint(viewList, n))})
+	for _, a := range b.accounts.List() {
+		keys.Rows = append(keys.Rows, []telegram.Button{nav("💬 "+b.accountName(a), fmt.Sprint(viewList, refOf(a.Name)))})
 	}
 	keys.Rows = append(keys.Rows, menuRow())
 	return panel{text: "💬 <b>Mensajes</b>", keys: keys}
@@ -535,7 +544,7 @@ const laneTalks = "talks"
 
 // openTalks shows something at once: reading the inbox takes a moment.
 func (b *botState) openTalks(ctx context.Context, req commands.Request) (commands.Reply, error) {
-	if len(b.accounts) > 1 {
+	if b.accounts.Several() {
 		_, err := b.fresh(ctx, req.ChatID(), req.MessageID, b.talksHome())
 		return commands.Reply{}, err
 	}
@@ -543,13 +552,14 @@ func (b *botState) openTalks(ctx context.Context, req commands.Request) (command
 	if err != nil {
 		return commands.Reply{}, err
 	}
+	a := b.accounts.List()[0]
 	// Apart, so that the next command does not wait for it.
 	b.lanes.Do(laneTalks, func() {
 		p := panel{}
-		if talks, err := b.talks(ctx, 0); err != nil {
-			p = b.errorPanel(0, err)
+		if talks, err := b.talks(ctx, a); err != nil {
+			p = b.errorPanel(a, err)
 		} else {
-			p = b.talksPanel(0, talks)
+			p = b.talksPanel(a, talks)
 		}
 		if b.panelID() != message {
 			return
@@ -561,9 +571,9 @@ func (b *botState) openTalks(ctx context.Context, req commands.Request) (command
 	return commands.Reply{}, nil
 }
 
-func (b *botState) talks(ctx context.Context, n int) ([]wallapop.Conversation, error) {
-	return bounded(ctx, b, readLimit, func(ctx context.Context) ([]wallapop.Conversation, error) {
-		shop, err := b.shop(ctx, n)
+func (b *botState) talks(ctx context.Context, a *account.Account) ([]wallapop.Conversation, error) {
+	return bounded(ctx, b, a, readLimit, func(ctx context.Context) ([]wallapop.Conversation, error) {
+		shop, err := b.shop(ctx, a)
 		if err != nil {
 			return nil, err
 		}
@@ -571,32 +581,32 @@ func (b *botState) talks(ctx context.Context, n int) ([]wallapop.Conversation, e
 	})
 }
 
-func (b *botState) talksPanel(n int, talks []wallapop.Conversation) panel {
+func (b *botState) talksPanel(a *account.Account, talks []wallapop.Conversation) panel {
 	keys := &telegram.Keyboard{}
 	for _, chat := range talks[:min(len(talks), talksShown)] {
 		label := personOf(chat) + ", " + cmp.Or(chat.Item, "anuncio borrado")
 		if len(chat.Messages) > 0 && !chat.Messages[0].Mine {
 			label = "💬 " + label
 		}
-		keys.Rows = append(keys.Rows, []telegram.Button{nav(telegram.Cut(label, nameLimit), fmt.Sprint(viewTalk, n, ":", refOf(chat.ID)))})
+		keys.Rows = append(keys.Rows, []telegram.Button{nav(telegram.Cut(label, nameLimit), fmt.Sprint(viewTalk, refOf(a.Name), ":", refOf(chat.ID)))})
 	}
 	text := "💬 <b>Mensajes</b>"
-	if label := b.label(n); label != "" {
+	if label := b.label(a); label != "" {
 		text += "\n" + telegram.Escape(label)
 	}
 	if len(keys.Rows) == 0 {
 		text += "\nNo hay conversaciones"
 	}
 	back := nav("‹ Volver", viewTalks)
-	if len(b.accounts) == 1 {
+	if !b.accounts.Several() {
 		back = nav("‹ Menú", viewHome)
 	}
-	keys.Rows = append(keys.Rows, []telegram.Button{nav("🔄 Actualizar", fmt.Sprint(viewList, n)), back})
+	keys.Rows = append(keys.Rows, []telegram.Button{nav("🔄 Actualizar", fmt.Sprint(viewList, refOf(a.Name))), back})
 	return panel{text: text, keys: keys}
 }
 
 // talkPanel shows one page of a conversation, 0 for the newest.
-func (b *botState) talkPanel(n int, chat wallapop.Conversation, page int, now time.Time) panel {
+func (b *botState) talkPanel(a *account.Account, chat wallapop.Conversation, page int, now time.Time) panel {
 	pages := talkPages(chat.Messages)
 	page = max(0, min(page, len(pages)-1))
 	var lines []string
@@ -610,7 +620,7 @@ func (b *botState) talkPanel(n int, chat wallapop.Conversation, page int, now ti
 	slices.Reverse(lines)
 
 	turn := func(label string, to int) telegram.Button {
-		return nav(label, fmt.Sprint(viewTalk, n, ":", refOf(chat.ID), ":", to))
+		return nav(label, fmt.Sprint(viewTalk, refOf(a.Name), ":", refOf(chat.ID), ":", to))
 	}
 	var row []telegram.Button
 	if page < len(pages)-1 {
@@ -621,18 +631,18 @@ func (b *botState) talkPanel(n int, chat wallapop.Conversation, page int, now ti
 	if page > 0 {
 		row = append(row, turn("Siguientes ›", page-1))
 	}
-	keys := talkPanelKeys(n, chat, false)
+	keys := talkPanelKeys(a, chat, false)
 	keys.Rows = slices.Insert(keys.Rows, 0, row)
-	return panel{text: b.talkTitle(n, chat) + "\n\n" + strings.Join(lines, "\n\n"), keys: keys}
+	return panel{text: b.talkTitle(a, chat) + "\n\n" + strings.Join(lines, "\n\n"), keys: keys}
 }
 
 // talkPanelKeys cancels by opening the conversation again: moving in the menu closes its prompt.
-func talkPanelKeys(n int, chat wallapop.Conversation, asking bool) *telegram.Keyboard {
-	talk := nav("✏️ Responder", fmt.Sprint(viewWrite, n, ":", refOf(chat.ID)))
+func talkPanelKeys(a *account.Account, chat wallapop.Conversation, asking bool) *telegram.Keyboard {
+	talk := nav("✏️ Responder", fmt.Sprint(viewWrite, refOf(a.Name), ":", refOf(chat.ID)))
 	if asking {
-		talk = nav("✖️ Cancelar", fmt.Sprint(viewTalk, n, ":", refOf(chat.ID)))
+		talk = nav("✖️ Cancelar", fmt.Sprint(viewTalk, refOf(a.Name), ":", refOf(chat.ID)))
 	}
-	return keyboard(append([]telegram.Button{talk}, openButtons(chat.ItemSlug)...), []telegram.Button{nav("‹ Volver", fmt.Sprint(viewList, n))})
+	return keyboard(append([]telegram.Button{talk}, openButtons(chat.ItemSlug)...), []telegram.Button{nav("‹ Volver", fmt.Sprint(viewList, refOf(a.Name)))})
 }
 
 // refOf shortens an id whose length is not ours to decide, so it fits in a button.

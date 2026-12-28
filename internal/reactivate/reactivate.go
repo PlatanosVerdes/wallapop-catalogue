@@ -215,16 +215,19 @@ func pause(ctx context.Context, min, max time.Duration) error {
 	}
 }
 
+// ResultFile is where the last pass is, in the folder of the account.
+const ResultFile = "last_run.json"
+
 func SaveResult(dir string, res Result) error {
 	raw, err := json.MarshalIndent(res, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "last_run.json"), raw, 0o644)
+	return os.WriteFile(filepath.Join(dir, ResultFile), raw, 0o644)
 }
 
 func LoadResult(dir string) (Result, bool) {
-	raw, err := os.ReadFile(filepath.Join(dir, "last_run.json"))
+	raw, err := os.ReadFile(filepath.Join(dir, ResultFile))
 	if err != nil {
 		return Result{}, false
 	}

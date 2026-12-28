@@ -12,6 +12,9 @@ import (
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/atomicfile"
 )
 
+// File is where the list is, in the folder of the account.
+const File = "let_expire.json"
+
 const (
 	// holdFor is a little under a day, so the next daily pass is not held too.
 	holdFor = 23 * time.Hour
@@ -42,7 +45,7 @@ type State struct {
 	Untold bool
 }
 
-func Open(dir string) *List { return &List{path: filepath.Join(dir, "let_expire.json")} }
+func Open(dir string) *List { return &List{path: filepath.Join(dir, File)} }
 
 func (l *List) load() saved {
 	if l.unsaved != nil {

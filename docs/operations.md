@@ -6,6 +6,7 @@ In `WALLA_DATA_DIR`:
 
 | File | Holds |
 | :--- | :--- |
+| `accounts.json` | Which accounts there are, once one is added or removed in the bot |
 | `session.json` | The session |
 | `last_run.json` | The last pass |
 | `panel.json` | The menu's message id |
@@ -16,7 +17,7 @@ In `WALLA_DATA_DIR`:
 | `*.unreadable` | One of the last three files that could not be read |
 
 `session.json`, `last_run.json`, `inbox.json`, `let_expire.json` and `settings.json` are per account;
-`panel.json` and `chat.json` are at the root. `chat.json` holds names, messages, the text of offers and
+`accounts.json`, `panel.json` and `chat.json` are at the root. `chat.json` holds names, messages, the text of offers and
 replies, so only its owner can read it.
 
 An `inbox.json`, `let_expire.json` or `chat.json` that cannot be read is moved to `*.unreadable`, logged,
@@ -46,6 +47,34 @@ and every other one has a folder with its name. Changing which one is first ther
 sessions: move the files too. These names are only for the folders and the CLI: the bot, the alerts
 and the metrics show the name on the Wallapop profile, read on each pass and when a session is imported.
 
+Accounts are also added and removed in ⚙️ Cuentas. The first time, `accounts.json` is written from
+`WALLA_ACCOUNTS`, which no longer counts from then on. If it cannot be read, neither the service nor
+the CLI start. An account added gets a folder `acc-` and 8 random characters, never used again. The files
+of a removed one go to `removed/<name>` (`removed/no.name` for the account without a name), without its session, which
+is deleted. The others stay where they are, also when the first is removed. A change cut short by a stop
+is ended or undone at the next start.
+
+To mend an `accounts.json` that cannot be read, or that names no account, stop the service, keep a copy, and
+write it by hand with one entry per account folder that has a `session.json`:
+
+```json
+{"accounts": [{"name": "home", "root": true}, {"name": "acc-k3j9x2ab"}]}
+```
+
+`root` is only for the account with its `session.json` at the root of the data folder. Leave it out when
+there is none, and use the name `""` if that account never had a name. The names have to be the same as before,
+or the older cards can no longer be answered. Deleting the file instead goes back to `WALLA_ACCOUNTS`,
+without the accounts added in the bot, and with those removed there again but without a session.
+
+The CLI works with the same accounts, and `--account` also takes the name on the profile. It cannot add
+or remove them.
+
+Going back to a version without `accounts.json`: it only reads `WALLA_ACCOUNTS`, so put there the names
+in that file, in its order. The first has to be the one with `"root": true`; if it was removed, put any
+new name first, which will be an account without a session. A single account without a name cannot be
+listed with others: give it one, and its older messages can no longer be answered. Without that change,
+the removed ones come back without a session and the added ones stop.
+
 ## CLI
 
 ```bash
@@ -64,7 +93,7 @@ wallapop-catalogue session import --account work
 | :--- | :--- | :--- |
 | `WALLA_TELEGRAM_TOKEN` | – | @catapopbot's token (without it and the chat there is no bot, and `/healthz` warns) |
 | `WALLA_TELEGRAM_CHAT` | – | Owner's chat, the only one answered. Only one of the two set is an error |
-| `WALLA_ACCOUNTS` | – | Names of the accounts, comma separated (empty = a single one) |
+| `WALLA_ACCOUNTS` | – | Names of the accounts, comma separated (empty = a single one). Ignored once there is an `accounts.json` |
 | `WALLA_INTERVAL` | `24h` | Time between passes |
 | `WALLA_INBOX` | `on` | `off` stops watching the messages; the menu keeps working |
 | `WALLA_INBOX_EVERY` | `2m` | Time between reads of each inbox, give or take a fifth (at least `20s`) |

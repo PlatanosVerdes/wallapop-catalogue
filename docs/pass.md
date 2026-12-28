@@ -9,8 +9,8 @@ is retried after `WALLA_RETRY_EVERY`, so a session imported by hand works within
 ## Session
 
 The session is the browser cookie `__Secure-next-auth.session-token`. The service renews the
-5-minute access token from it on its own; the cookie lasts about a month. To import it, copy it from
-DevTools (Application → Cookies → es.wallapop.com):
+5-minute access token from it on its own; the cookie lasts about a month. Copy it from DevTools
+(Application → Cookies → es.wallapop.com) and paste it in ⚙️ Cuentas, 🔑 Cambiar sesión, or import it:
 
 ```bash
 docker exec wallapop-catalogue wallapop-catalogue session import --cookie '<value>'

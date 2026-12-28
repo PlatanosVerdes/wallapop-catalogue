@@ -11,6 +11,7 @@ import (
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/commands"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 )
 
@@ -64,10 +65,10 @@ func looseMenu() []telegram.Button {
 
 func (b *botState) loosePanel(why string) panel {
 	keys := &telegram.Keyboard{}
-	for _, link := range b.book.Conversations(looseShown) {
+	for _, link := range b.book.Conversations(looseShown, func(name string) bool { _, ok := b.accountNamed(name); return ok }) {
 		label := "Enviar a " + telegram.Cut(personOf(link.Chat), nameLimit/4)
-		if n, ok := b.accountNamed(link.Account); ok && len(b.accounts) > 1 {
-			label += " desde " + telegram.Cut(b.accountName(n), nameLimit/4)
+		if a, ok := b.accountNamed(link.Account); ok && b.accounts.Several() {
+			label += " desde " + telegram.Cut(b.accountName(a), nameLimit/4)
 		}
 		label += ", " + cmp.Or(link.Chat.Item, "anuncio borrado")
 		keys.Rows = append(keys.Rows, []telegram.Button{nav(telegram.Cut(label, nameLimit), fmt.Sprint(viewLoose, " ", looseTo, " ", link.Message))})
@@ -103,14 +104,20 @@ func (b *botState) onLoose(ctx context.Context, press commands.Press, args []str
 	if theirs == nil || strings.TrimSpace(theirs.Text) == "" {
 		return "Ya no encuentro tu mensaje, escríbelo otra vez", nil
 	}
+	if session.Looks(theirs.Text) {
+		_ = bot.Delete(ctx, hint)
+		b.takeSession(ctx, theirs.MessageID, theirs.Text, 0)
+		return "", nil
+	}
 	link, ok := b.book.Find(to)
 	if !ok {
 		return "Esa conversación ya es antigua, búscala en Mensajes", nil
 	}
-	n, ok := b.accountNamed(link.Account)
+	a, done, ok := b.use(link.Account)
 	if !ok {
-		return "Esa cuenta ya no está", nil
+		return accountGone, nil
 	}
+	defer done()
 	text := strings.TrimSpace(theirs.Text)
 	preview := telegram.Cut(text, bodyLimit)
 	seen := strings.Contains(oneSpace(press.Message.Text), oneSpace(preview))
@@ -120,7 +127,7 @@ func (b *botState) onLoose(ctx context.Context, press commands.Press, args []str
 			notice = "Tu texto ha cambiado, míralo otra vez"
 		}
 		from := ""
-		if label := b.label(n); label != "" {
+		if label := b.label(a); label != "" {
 			from = " desde " + bold(label)
 		}
 		return notice, show(panel{
@@ -140,7 +147,7 @@ func (b *botState) onLoose(ctx context.Context, press commands.Press, args []str
 	if !taken {
 		return "Ese mensaje ya lo tenía", nil
 	}
-	b.lanes.Do(laneOf(reply), func() { b.send(ctx, reply) })
+	b.work(laneOf(reply), a, func() { b.send(ctx, a, reply) })
 	return "Enviando…", nil
 }
 

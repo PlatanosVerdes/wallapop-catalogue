@@ -13,7 +13,7 @@ import (
 
 type Health struct {
 	Version    string
-	Accounts   []*account.Account
+	Accounts   *account.Set
 	WarnBefore time.Duration
 	NextRun    func(account string) time.Time
 	// Inbox is nil when the conversations are not watched.
@@ -55,7 +55,7 @@ func (h *Health) Handler() http.Handler {
 		// Always 200: the blackbox probe reads anything else as down. The session alert
 		// comes from wallapop_last_run_status.
 		body := payload{Status: "ok", Version: h.Version, BotMissing: h.BotMissing}
-		for _, a := range h.Accounts {
+		for _, a := range h.Accounts.List() {
 			st := h.check(a)
 			if st.Status == "down" || body.Status == "ok" {
 				body.Status = st.Status
@@ -79,7 +79,7 @@ func (h *Health) Handler() http.Handler {
 }
 
 func (h *Health) check(a *account.Account) state {
-	st := state{Account: a.Label(), Status: "ok", Session: "ok"}
+	st := state{Account: h.Accounts.Label(a), Status: "ok", Session: "ok"}
 	down := func(why string) {
 		st.Session = why
 		st.Status = "down"

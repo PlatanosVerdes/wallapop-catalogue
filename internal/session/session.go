@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -88,6 +90,24 @@ func (s *Store) Save(sess *Session) error {
 	}
 	defer unlock()
 	return s.write(sess)
+}
+
+// Delete waits for a renewal under way, which could write the session again.
+func (s *Store) Delete() error {
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cur, s.unsaved = nil, nil
+	for _, path := range []string{s.path, s.path + atomicfile.Temporary} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 // lock is taken on the folder, not on the file: the file is replaced on every write. It also keeps
@@ -317,10 +337,13 @@ func (s *Session) Device() string {
 func New(cookieValue string) *Session {
 	return &Session{
 		CookieName:  DefaultCookieName,
-		CookieValue: strings.TrimSpace(cookieValue),
+		CookieValue: squeeze(cookieValue),
 		ImportedAt:  time.Now(),
 	}
 }
+
+// squeeze joins a cookie copied in several lines: it has no spaces of its own.
+func squeeze(text string) string { return strings.Join(strings.Fields(text), "") }
 
 // Parse accepts the bare value, a name=value pair from DevTools, or a JSON object.
 func Parse(input string) (*Session, error) {
@@ -346,15 +369,56 @@ func Parse(input string) (*Session, error) {
 	}
 
 	sess := New(input)
-	if name, value, found := strings.Cut(input, "="); found && strings.HasPrefix(name, "__") {
-		sess.CookieName = strings.TrimSpace(name)
-		sess.CookieValue = strings.TrimSpace(value)
+	if name, value, found := strings.Cut(sess.CookieValue, "="); found && strings.HasPrefix(name, "__") {
+		sess.CookieName, sess.CookieValue = name, value
 	}
 	// A NextAuth cookie is an encrypted JWE: five dot-separated parts.
 	if strings.Count(sess.CookieValue, ".") != 4 {
 		return nil, errors.New("session: that does not look like a NextAuth session cookie (expected five dot-separated parts)")
 	}
 	return sess, nil
+}
+
+var (
+	// wholeToken is a text that is only a NextAuth cookie, with or without its name.
+	wholeToken = regexp.MustCompile(`^(__[\w.-]+=)?"?[\w-]+(\.[\w-]*){3}\.[\w-]+"?;?$`)
+	tokenHead  = regexp.MustCompile(`eyJ[\w-]{10,}(\.[\w-]*){2,}`)
+	// longRun may be a piece of one: Telegram splits a long message.
+	longRun = regexp.MustCompile(`[\w.-]{120,}`)
+	link    = regexp.MustCompile(`https?://\S+`)
+	digit   = regexp.MustCompile(`[0-9]`)
+	lower   = regexp.MustCompile(`[a-z]`)
+	upper   = regexp.MustCompile(`[A-Z]`)
+)
+
+const (
+	// shortestToken is far below a real cookie, of some 3,600 characters, and above a text with four dots.
+	shortestToken = 100
+	// brokenWord is longer than the words of any language, on average.
+	brokenWord = 20
+)
+
+// Looks says whether a text has a session in it. Parse alone would take four sentences for one.
+func Looks(text string) bool {
+	text = strings.TrimSpace(text)
+	if words := strings.Fields(text); len(words) > 1 {
+		if whole := squeeze(text); len(whole) >= brokenWord*len(words) && Looks(whole) {
+			return true
+		}
+	}
+	if strings.HasPrefix(text, "{") {
+		if _, err := Parse(text); err == nil {
+			return true
+		}
+	}
+	if strings.Contains(text, "next-auth.session-token") || tokenHead.MatchString(text) ||
+		(len(text) >= shortestToken && wholeToken.MatchString(text) && lower.MatchString(text)) {
+		return true
+	}
+	text = link.ReplaceAllString(text, "")
+	return slices.ContainsFunc(longRun.FindAllString(text, -1), func(run string) bool {
+		return digit.MatchString(run) && lower.MatchString(run) && upper.MatchString(run)
+	})
 }
 
 func (s *Session) fillFromClaims() {

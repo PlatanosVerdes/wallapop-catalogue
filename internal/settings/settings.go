@@ -10,6 +10,9 @@ import (
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
+// File is where the settings are, in the folder of the account.
+const File = "settings.json"
+
 type Switch string
 
 const (
@@ -40,7 +43,7 @@ type Store struct {
 	mu   sync.Mutex
 }
 
-func Open(dir string) *Store { return &Store{path: filepath.Join(dir, "settings.json")} }
+func Open(dir string) *Store { return &Store{path: filepath.Join(dir, File)} }
 
 // Load answers everything on when there is no file, and also with the error when it cannot be read. That
 // one is not moved aside, or the next read would take it for never written.
