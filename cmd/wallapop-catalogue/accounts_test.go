@@ -78,7 +78,7 @@ func keyDeskAt(t *testing.T, dir string, p *phone) (*desk, int64, *journal) {
 		sess.UserID, sess.Nickname = user, "User <"+user+">"
 		return store.Save(sess)
 	}
-	id, err := d.fresh(t.Context(), "42", 0, d.settingsHome(time.Now()))
+	id, err := d.fresh(t.Context(), "42", 0, d.settingsHome(t.Context()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,12 +127,12 @@ func TestAddingAnAccount(t *testing.T) {
 	d, id, log := keyDesk(t)
 	var started []*account.Account
 	d.start = func(a *account.Account) { started = append(started, a) }
-	wants(t, d.tap(t, id, "Añadir cuenta").text, "Añadir cuenta", session.DefaultCookieName)
-	wants(t, d.phone.last(t).text, "Pégame la sesión de Wallapop")
+	wants(t, d.tap(t, id, "Añadir").text, "Añadir cuenta", session.DefaultCookieName)
+	wants(t, d.phone.last(t).text, "Pega aquí la cookie")
 	d.paste(t, 5, pasted("9"))
 
 	m := d.phone.last(t)
-	wants(t, m.text, "✅ <b>User &lt;9&gt;</b>. ¿Añadirla?")
+	wants(t, m.text, "¿Añadir <b>User &lt;9&gt;</b>?")
 	if !slices.Equal(d.phone.erased(), []int64{5}) || d.phone.count() != 1 || len(d.accounts.List()) != 2 {
 		t.Fatalf("erased %v, %d messages left and %d accounts", d.phone.erased(), d.phone.count(), len(d.accounts.List()))
 	}
@@ -159,7 +159,7 @@ func TestAnAccountNotAdded(t *testing.T) {
 		user string
 		then func(*testing.T, *desk, int64)
 	}{
-		"no":      {"9", func(t *testing.T, d *desk, id int64) { d.tap(t, id, "No") }},
+		"no":      {"9", func(t *testing.T, d *desk, id int64) { d.tap(t, id, "Volver") }},
 		"timeout": {"9", func(t *testing.T, d *desk, _ int64) { d.takeTrial(d.trial.id) }},
 		"dead":    {"dead", nil},
 		"taken":   {"2", nil},
@@ -167,7 +167,7 @@ func TestAnAccountNotAdded(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			d, id, log := keyDesk(t)
-			d.tap(t, id, "Añadir cuenta")
+			d.tap(t, id, "Añadir")
 			d.paste(t, 5, pasted(tc.user))
 			if tc.then != nil {
 				yes := d.phone.message(id).button(t, "Sí")
@@ -190,7 +190,7 @@ func TestATrialEndsByItself(t *testing.T) {
 	t.Parallel()
 	d, id, _ := keyDesk(t)
 	d.trialFor = 0
-	d.tap(t, id, "Añadir cuenta")
+	d.tap(t, id, "Añadir")
 	d.paste(t, 5, pasted("9"))
 	eventually(t, func() string {
 		d.mu.Lock()
@@ -202,7 +202,7 @@ func TestATrialEndsByItself(t *testing.T) {
 func TestARestartForgetsATrial(t *testing.T) {
 	t.Parallel()
 	d, id, _ := keyDesk(t)
-	d.tap(t, id, "Añadir cuenta")
+	d.tap(t, id, "Añadir")
 	d.paste(t, 5, pasted("9"))
 	again, _, _ := keyDeskAt(t, d.cfg.DataDir, d.phone)
 	again.press(id, d.phone.message(id).button(t, "Sí"))
@@ -239,9 +239,9 @@ func TestASessionOutsideItsPrompt(t *testing.T) {
 	card := d.notice(t, 0, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("hi")})
 	d.tap(t, card.id, "Responder")
 	answer := d.phone.last(t).id
-	d.tap(t, id, "Añadir cuenta")
+	d.tap(t, id, "Añadir")
 	closed := d.phone.last(t).id
-	d.tap(t, id, "Cancelar")
+	d.tap(t, id, "Volver")
 	for n, to := range []int64{0, card.id, answer, closed, 999} {
 		message := int64(10 + n)
 		d.reply(message, to, "look: "+pasted("eyJhbGciOiJkaXIifQ"))
@@ -259,7 +259,7 @@ func TestASessionOutsideItsPrompt(t *testing.T) {
 func TestASessionThatCannotBeDeleted(t *testing.T) {
 	t.Parallel()
 	d, id, log := keyDesk(t)
-	d.tap(t, id, "Añadir cuenta")
+	d.tap(t, id, "Añadir")
 	prompt := d.phone.last(t).id
 	d.phone.set(func(p *phone) { p.stuck = true })
 	d.reply(5, prompt, pasted("9"))
@@ -301,7 +301,7 @@ func TestAStuckSessionIsNotSaidToBeDeleted(t *testing.T) {
 	d, _, log := keyDesk(t)
 	d.phone.set(func(p *phone) { p.stuck = true })
 	d.reply(5, 0, loosePaste())
-	if d.times("Borrado") != 0 || d.times("🔒 Sin enviar") != 1 || d.times("bórralo tú") != 1 || len(d.book.Wiping()) != 0 {
+	if d.times("Borrado") != 0 || d.times("Sin enviar") != 1 || d.times("bórralo tú") != 1 || len(d.book.Wiping()) != 0 {
 		t.Errorf("the chat is %+v", d.phone.alive())
 	}
 	d.keepsNoSecret(t, log)
@@ -385,7 +385,7 @@ func TestChangingASession(t *testing.T) {
 	}
 	early = nil
 	alert := d.phone.last(t)
-	d.tap(t, alert.id, "Cambiar sesión")
+	d.tap(t, alert.id, "Nueva sesión")
 	if !d.phone.message(id).gone {
 		t.Error("the menu stays above")
 	}
@@ -393,9 +393,9 @@ func TestChangingASession(t *testing.T) {
 	d.paste(t, 5, pasted("9"))
 	wants(t, d.phone.message(menu).text, "Es de otro usuario")
 
-	d.tap(t, menu, "Otra vez")
+	d.tap(t, menu, "Reintentar")
 	d.paste(t, 6, pasted("2"))
-	wants(t, d.phone.message(menu).text, "✅ Sesión de User &lt;2&gt; cambiada")
+	wants(t, d.phone.message(menu).text, "Sesión de <b>User &lt;2&gt;</b> cambiada")
 	if sess := south.Store.Current(); sess.CookieValue != pasted("2") {
 		t.Error("it was not stored")
 	}
@@ -421,8 +421,8 @@ func TestRemovingAnAccount(t *testing.T) {
 
 	d.press(id, settingsView(refOf("north")))
 	d.lanes.Wait()
-	wants(t, d.tap(t, id, "Quitar cuenta").text, "¿Quitar <b>north</b> del bot? En Wallapop no cambia nada")
-	wants(t, d.tap(t, id, "Sí, quitar").text, "✅ <b>north</b> quitada")
+	wants(t, d.tap(t, id, "Quitar cuenta").text, "¿Quitar <b>north</b> de Catapop?\nEn Wallapop no se borra nada.")
+	wants(t, d.tap(t, id, "Sí, quitar").text, "<b>north</b> quitada")
 
 	for _, m := range []shown{card, alert} {
 		if left := d.phone.message(m.id); len(left.keys.Rows) > 0 {
@@ -450,10 +450,10 @@ func TestRemovingAnAccount(t *testing.T) {
 	if raw, err := os.ReadFile(filepath.Join(d.cfg.DataDir, "chat.json")); err != nil || !bytes.Contains(raw, []byte("south")) {
 		t.Errorf("the chat was lost: %v", err)
 	}
-	if m := d.tap(t, id, "Cuenta"); m.has("Quitar cuenta") || !m.has("Añadir cuenta") {
+	if m := d.tap(t, id, "Cuenta"); m.has("Quitar cuenta") || !m.has("Añadir") {
 		t.Errorf("the last account offers %v", m.keys)
 	}
-	d.press(id, settingsView(refOf("south"), accountRemove, accountYes))
+	d.press(id, settingsView(refOf("south"), accountRemove, pressYes))
 	d.lanes.Wait()
 	if len(d.accounts.List()) != 1 {
 		t.Error("the last account is gone")
@@ -489,7 +489,7 @@ func TestARemovalLetsAnAnswerFinish(t *testing.T) {
 	d.shops[1].sending = make(chan struct{})
 	card := d.notice(t, 1, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("hi")})
 	d.write(5, card.id, "hello", time.Now())
-	d.press(id, settingsView(refOf("south"), accountRemove, accountYes))
+	d.press(id, settingsView(refOf("south"), accountRemove, pressYes))
 	eventually(t, func() string { return d.phone.message(id).text }, "Quitando <b>south</b>…")
 	eventually(t, func() string {
 		done, open := d.at(1).Use()
@@ -505,7 +505,7 @@ func TestARemovalLetsAnAnswerFinish(t *testing.T) {
 	if got := d.shops[1].done(); !slices.Equal(got, []string{"send c: hello"}) || len(d.accounts.List()) != 1 {
 		t.Errorf("did %v, with %d accounts", got, len(d.accounts.List()))
 	}
-	wants(t, d.phone.message(id).text, "✅ <b>south</b> quitada")
+	wants(t, d.phone.message(id).text, "<b>south</b> quitada")
 }
 
 // Everything at once, for the race detector.
@@ -524,7 +524,7 @@ func TestAccountsComeAndGoWhileWorking(t *testing.T) {
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
 	for _, work := range []func(int){
-		func(int) { _ = d.settingsHome(time.Now()); _ = seriesOf(d.accounts); _ = watching.gauges() },
+		func(int) { _ = d.settingsHome(t.Context()); _ = seriesOf(d.accounts); _ = watching.gauges() },
 		func(int) { _ = d.homePanel(ctx); d.wake() },
 		func(int) { d.tellLost(ctx); d.tellPending(ctx); d.closeRemoved(ctx) },
 		func(n int) { d.write(int64(100+n), card.id, "hello", time.Now()) },
@@ -553,7 +553,7 @@ func TestAccountsComeAndGoWhileWorking(t *testing.T) {
 			t.Fatal(p.text)
 		}
 	}
-	d.press(id, settingsView(refOf("south"), accountRemove, accountYes))
+	d.press(id, settingsView(refOf("south"), accountRemove, pressYes))
 	time.Sleep(20 * time.Millisecond)
 	close(stop)
 	wg.Wait()

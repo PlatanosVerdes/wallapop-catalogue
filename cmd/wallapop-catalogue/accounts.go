@@ -19,10 +19,9 @@ import (
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
-// These go in the buttons of ⚙️ Cuentas, after viewSettings. newAccount stands where an account does.
+// These go in the buttons of Cuentas, after viewSettings. newAccount stands where an account does.
 const (
 	newAccount    = "new"
-	accountYes    = "yes"
 	accountNo     = "no"
 	accountKey    = "key"
 	accountRemove = "remove"
@@ -78,15 +77,13 @@ func (b *botState) use(name string) (a *account.Account, done func(), ok bool) {
 	return a, done, ok
 }
 
-func keyButton(a *account.Account) telegram.Button {
-	return nav("🔑 Cambiar sesión", settingsView(refOf(a.Name), accountKey))
+func keyButton(a *account.Account, style string) telegram.Button {
+	return styled("Nueva sesión", settingsView(refOf(a.Name), accountKey), style)
 }
 
-func addButton() telegram.Button { return nav("➕ Añadir cuenta", settingsView(newAccount)) }
+func addButton() telegram.Button { return nav("➕ Añadir", settingsView(newAccount)) }
 
-func accountsRow() []telegram.Button {
-	return append([]telegram.Button{nav("‹ Cuentas", viewSettings)}, menuRow()...)
-}
+func accountsRow() []telegram.Button { return []telegram.Button{backTo(viewSettings)} }
 
 // showInMenu does not turn another message, like a warning, into the menu.
 func (b *botState) showInMenu(ctx context.Context, press commands.Press, p panel) error {
@@ -97,22 +94,30 @@ func (b *botState) showInMenu(ctx context.Context, press commands.Press, p panel
 	return err
 }
 
+// whereFor is the screen a session is asked from.
+func whereFor(who string) string {
+	if who == newAccount {
+		return viewSettings
+	}
+	return settingsView(who)
+}
+
 // askSession asks for the session of an account, or of a new one.
 func (b *botState) askSession(ctx context.Context, press commands.Press, who, title string) error {
 	p := panel{
-		text: title + "\n\nEs la cookie <code>" + session.DefaultCookieName + "</code> de es.wallapop.com",
-		keys: keyboard([]telegram.Button{nav("✖️ Cancelar", viewSettings)}),
+		text: title + "\nHace falta un ordenador: Abre es.wallapop.com con esa cuenta y copia la cookie <code>" + session.DefaultCookieName + "</code>",
+		keys: keyboard([]telegram.Button{backTo(whereFor(who))}),
 	}
 	if err := b.showInMenu(ctx, press, p); err != nil {
 		return err
 	}
-	return b.openPrompt(ctx, "🔑 Pégame la sesión de Wallapop", inbox.Link{Session: who})
+	return b.openPrompt(ctx, "Pega aquí la cookie, la borro al leerla", inbox.Link{Session: who})
 }
 
 func (b *botState) onNewAccount(ctx context.Context, press commands.Press, args []string) (string, error) {
 	show := func(p panel) error { return b.show(ctx, press.Chat, press.Message.MessageID, p) }
 	if len(args) == 0 {
-		return "", b.askSession(ctx, press, newAccount, "➕ <b>Añadir cuenta</b>")
+		return "", b.askSession(ctx, press, newAccount, "<b>Añadir cuenta</b>")
 	}
 	id := ""
 	if len(args) == 2 {
@@ -121,9 +126,9 @@ func (b *botState) onNewAccount(ctx context.Context, press commands.Press, args 
 	waiting := b.takeTrial(id)
 	switch {
 	case waiting == nil:
-		return "Ya no vale, pégala otra vez", show(b.settingsHome(time.Now()))
-	case args[0] != accountYes:
-		return "No la he añadido", show(b.settingsHome(time.Now()))
+		return "Ya no vale, pégala otra vez", show(b.settingsHome(ctx))
+	case args[0] != pressYes:
+		return "No la he añadido", show(b.settingsHome(ctx))
 	}
 	a, err := b.accounts.Add(waiting.sess)
 	if err != nil {
@@ -202,7 +207,7 @@ func (b *botState) wipe(ctx context.Context, message int64) (deleted bool) {
 		}
 	}
 	b.log.Error("could not delete a message with a session", "err", err)
-	if _, err := bot.Reply(ctx, message, "⚠️ <b>No puedo borrar tu mensaje con la sesión, bórralo tú</b>", nil); err != nil {
+	if _, err := bot.Reply(ctx, message, "⚠️ <b>No puedo borrar este mensaje con la sesión, bórralo tú</b>", nil); err != nil {
 		b.log.Error("could not say that a session is still in the chat", "err", err)
 		return false
 	}
@@ -213,11 +218,11 @@ func (b *botState) wipe(ctx context.Context, message int64) (deleted bool) {
 func (b *botState) onSession(ctx context.Context, text string, replyTo int64, deleted bool) {
 	who, ok := b.closeSessionPrompt(ctx, replyTo)
 	if !ok {
-		what := "🔒 Sin enviar"
+		what := "Sin enviar"
 		if deleted {
-			what = "🔒 Borrado y sin enviar"
+			what = "Borrado y sin enviar"
 		}
-		b.hint(ctx, 0, what+": una sesión solo se pega en ⚙️ Cuentas.")
+		b.hint(ctx, 0, what+": Una sesión solo se pega en Cuentas")
 		return
 	}
 	show := func(p panel) {
@@ -231,7 +236,7 @@ func (b *botState) onSession(ctx context.Context, text string, replyTo int64, de
 		show(sessionPanel(who, "Eso no es una sesión"))
 		return
 	}
-	show(panel{text: "🔄 Comprobando…", keys: keyboard(accountsRow())})
+	show(panel{text: "Comprobando…", keys: keyboard(accountsRow())})
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
 	if who == newAccount {
@@ -281,10 +286,8 @@ func (b *botState) tryNew(ctx context.Context, sess *session.Session) panel {
 		return sessionPanel(newAccount, sessionProblem(err))
 	}
 	id := b.keepTrial(fresh).id
-	return panel{
-		text: "✅ " + bold(cmp.Or(fresh.Nickname, "Cuenta sin nombre")) + ". ¿Añadirla?",
-		keys: keyboard([]telegram.Button{nav("✅ Sí", settingsView(newAccount, accountYes, id)), nav("✖️ No", settingsView(newAccount, accountNo, id))}),
-	}
+	return question("¿Añadir "+bold(cmp.Or(fresh.Nickname, "una cuenta sin nombre"))+"?",
+		settingsView(newAccount, accountNo, id), styled("Sí, añadir", settingsView(newAccount, pressYes, id), blue))
 }
 
 func (b *botState) changeSession(ctx context.Context, a *account.Account, sess *session.Session) panel {
@@ -305,7 +308,7 @@ func (b *botState) changeSession(ctx context.Context, a *account.Account, sess *
 		b.passSoon(a)
 	}
 	b.wake()
-	return panel{text: "✅ Sesión" + b.ofAccount(a) + " cambiada", keys: keyboard(accountsRow())}
+	return panel{text: "Sesión" + b.ofAccount(a) + " cambiada", keys: keyboard([]telegram.Button{backTo(settingsView(refOf(a.Name)))})}
 }
 
 func sessionPanel(who, problem string) panel {
@@ -313,7 +316,7 @@ func sessionPanel(who, problem string) panel {
 	if who != newAccount {
 		again = settingsView(who, accountKey)
 	}
-	return panel{text: "⚠️ " + problem, keys: keyboard([]telegram.Button{nav("🔄 Otra vez", again)}, accountsRow())}
+	return panel{text: "⚠️ " + problem, keys: keyboard([]telegram.Button{backTo(whereFor(who)), nav("Reintentar", again)})}
 }
 
 // sessionProblem never has the text of the error, which is about a session.
@@ -322,7 +325,7 @@ func sessionProblem(err error) string {
 	case errors.Is(err, account.ErrTaken):
 		return "Ya tienes esa cuenta"
 	case errors.Is(err, account.ErrOtherUser):
-		return "Es de otro usuario de Wallapop"
+		return "Es de otro usuario de Wallapop, no he cambiado nada"
 	case errors.Is(err, errNoUser):
 		return "No sé de quién es esa sesión"
 	case errors.Is(err, wallapop.ErrUnauthorized):
@@ -332,20 +335,31 @@ func sessionProblem(err error) string {
 }
 
 func (b *botState) confirmRemoval(a *account.Account) panel {
-	return panel{
-		text: "🗑 ¿Quitar " + bold(b.accountName(a)) + " del bot? En Wallapop no cambia nada",
-		keys: keyboard([]telegram.Button{
-			{Text: "🗑 Sí, quitar", Data: settingsView(refOf(a.Name), accountRemove, accountYes), Style: "danger"},
-			nav("‹ Volver", settingsView(refOf(a.Name))),
-		}),
+	text := "¿Quitar " + bold(b.label(a)) + " de Catapop?\n" +
+		"En Wallapop no se borra nada. Dejo de avisar y de renovar, y para volver hará falta la cookie."
+	waiting := 0
+	for _, link := range b.book.Cards() {
+		if link.Account == a.Name && link.Deal.State == inbox.DealOpen && link.Deal.Offer.Answerable() {
+			waiting++
+		}
 	}
+	if waiting > 0 {
+		text += "\n⚠️ Tiene " + count(waiting, "oferta esperando", "ofertas esperando")
+	}
+	b.mu.Lock()
+	deleting := b.deleting[a].now
+	b.mu.Unlock()
+	if deleting {
+		text += "\n⚠️ Se están borrando anuncios"
+	}
+	return question(text, settingsView(refOf(a.Name)), styled("Sí, quitar", settingsView(refOf(a.Name), accountRemove, pressYes), red))
 }
 
 // startRemoval hands it over: what the account has under way may take a while to end.
 func (b *botState) startRemoval(ctx context.Context, press commands.Press, a *account.Account) error {
 	message := press.Message.MessageID
-	name := b.accountName(a)
-	if err := b.show(ctx, press.Chat, message, panel{text: "🗑 Quitando " + bold(name) + "…", keys: keyboard(menuRow())}); err != nil {
+	name := b.label(a)
+	if err := b.show(ctx, press.Chat, message, panel{text: "Quitando " + bold(name) + "…", keys: keyboard(menuRow())}); err != nil {
 		return err
 	}
 	b.lanes.Do("remove "+a.Name, func() {
@@ -359,7 +373,7 @@ func (b *botState) startRemoval(ctx context.Context, press commands.Press, a *ac
 
 func (b *botState) removeAccount(ctx context.Context, a *account.Account, name string) panel {
 	done, err := b.accounts.Remove(ctx, a)
-	text := "✅ " + bold(name) + " quitada"
+	text := bold(name) + " quitada"
 	switch {
 	case errors.Is(err, account.ErrLast):
 		text = "⚠️ Es la única cuenta, no la puedo quitar"

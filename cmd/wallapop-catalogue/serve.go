@@ -58,7 +58,7 @@ func serve(ctx context.Context, cfg config.Config, accounts *account.Set, log *s
 		if err != nil {
 			log.Error("the memory of the chat was lost, starting anew", "err", err)
 		}
-		b = newBotState(cfg, accounts, listener, book, passes.nextRun)
+		b = newBotState(cfg, accounts, listener, book)
 		b.passSoon = passes.soon
 		health.BotFailing = listener.FailingSince
 		if cfg.Inbox {

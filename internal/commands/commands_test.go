@@ -252,7 +252,7 @@ func TestFailedCommandAnswersWhy(t *testing.T) {
 			return Reply{}, errors.New("ya hay una pasada en marcha")
 		}},
 	})
-	if len(sent) != 1 || !strings.Contains(sent[0], "ya hay una pasada") {
+	if len(sent) != 1 || !strings.Contains(sent[0], "Ya hay una pasada") {
 		t.Fatalf("answers were %v", sent)
 	}
 }

@@ -56,33 +56,24 @@ func entriesOf(link inbox.Link, answers []inbox.Reply) []entry {
 }
 
 // exchange writes the messages of a card, each speaker's together.
-func exchange(who string, entries []entry) string {
-	lastCut := -1
-	for i, e := range entries {
-		if e.line.Cut {
-			lastCut = i
-		}
-	}
+func exchange(who string, entries []entry, unsent []inbox.Reply) string {
 	text := ""
 	for i, e := range entries {
 		if e.reply != nil {
-			text += answerBlock(*e.reply)
+			text += answerBlock(*e.reply, numberOf(e.reply.Message, unsent))
 			continue
 		}
 		follows := i > 0 && entries[i-1].reply == nil && entries[i-1].line.Mine == e.line.Mine
 		switch {
 		case follows:
 		case e.line.Mine:
-			text += "\n\n↩️ <b>Tú</b>"
+			text += "\n\n<b>Tú</b>"
 		case i > 0:
-			text += "\n\n💬 " + bold(who)
+			text += "\n\n" + bold(who)
 		default:
 			text += "\n"
 		}
 		text += "\n" + telegram.Escape(e.line.Text)
-		if i == lastCut {
-			text += "\n<i>Sigue en la conversación</i>"
-		}
 	}
 	return text
 }

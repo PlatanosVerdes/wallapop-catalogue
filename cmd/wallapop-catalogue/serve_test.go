@@ -114,6 +114,10 @@ func (w *world) hear(id int64, text string, replyTo int64) {
 func (w *world) tap(id int64, data string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.push(id, data)
+}
+
+func (w *world) push(id int64, data string) {
 	w.updates = append(w.updates, telegram.Update{UpdateID: id, CallbackQuery: &telegram.CallbackQuery{
 		ID: "q", Data: data, Message: &telegram.Message{MessageID: 77, Chat: telegram.Chat{ID: 42}},
 	}})
@@ -229,7 +233,7 @@ func TestServeStartsWorksAndStops(t *testing.T) {
 	w.until(t, "the inbox is read", func() bool { return w.inboxes > 0 })
 	w.until(t, "the pass is pushed", func() bool { return strings.Contains(w.pushed["wallapop-catalogue"], "wallapop_last_run_status 0") })
 	w.hear(2, "/menu", 0)
-	w.until(t, "the menu is sent", func() bool { return w.told("Mis anuncios") > 0 })
+	w.until(t, "the menu is sent", func() bool { return w.told("sin revisar todavía")+w.told("anuncios") > 0 })
 	eventually(t, health, `"status": "ok"`, `"last_read"`)
 	stop()
 	finished(t, done)
@@ -265,7 +269,7 @@ func TestARejectedSessionRaisesTheAlertAtOnce(t *testing.T) {
 	// Nothing else would read the inbox in an hour, so this also shows that /start wakes the watchers.
 	w.hear(3, "/start", 0)
 	w.until(t, "the alert metric is pushed", func() bool { return strings.Contains(w.pushed["wallapop-catalogue"], "wallapop_last_run_status 2") })
-	w.until(t, "the owner is told", func() bool { return w.told("ya no vale") == 1 })
+	w.until(t, "the owner is told", func() bool { return w.told("Hasta entonces no aviso ni renuevo") == 1 })
 	eventually(t, health, `"status": "down"`, `"rejected": true`)
 	stop()
 	finished(t, done)
@@ -329,21 +333,27 @@ func TestAnAccountComesAndGoesWhileServing(t *testing.T) {
 	health, stop, done := service(t, w, func(*inbox.Book) {})
 	w.until(t, "the inbox is read", func() bool { return w.inboxes == 1 })
 	w.tap(2, settingsView(newAccount))
-	w.until(t, "the session is asked for", func() bool { return w.told("Pégame la sesión") == 1 })
+	w.until(t, "the session is asked for", func() bool { return w.told("Pega aquí la cookie") == 1 })
 	w.hear(3, "user-9.b.c.d.e", 77)
-	w.until(t, "it is checked", func() bool { return w.told("¿Añadirla?") == 1 })
+	w.until(t, "it is checked", func() bool { return w.told("¿Añadir <b>") == 1 })
 	w.mu.Lock()
-	_, rest, _ := strings.Cut(w.keys, settingsView(newAccount, accountYes, ""))
+	_, rest, _ := strings.Cut(w.keys, settingsView(newAccount, pressYes, ""))
 	w.mu.Unlock()
 	id, _, _ := strings.Cut(rest, `"`)
-	w.tap(4, settingsView(newAccount, accountYes, strings.TrimSpace(id)))
-	w.until(t, "its inbox is read", func() bool { return w.inboxes == 2 })
+	// The first taps come before the question can be answered.
+	yes := settingsView(newAccount, pressYes, strings.TrimSpace(id))
+	w.until(t, "its inbox is read", func() bool {
+		if w.inboxes < 2 && len(w.updates) == 0 {
+			w.push(4, yes)
+		}
+		return w.inboxes == 2
+	})
 	w.until(t, "its pass is pushed", func() bool {
 		return strings.Count(w.pushed["wallapop-catalogue"], "wallapop_last_run_status{") == 2
 	})
 	eventually(t, func() string { return fmt.Sprint(strings.Count(health(), `"last_read"`)) }, "2")
 
-	w.tap(5, settingsView(refOf(""), accountRemove, accountYes))
+	w.tap(5, settingsView(refOf(""), accountRemove, pressYes))
 	w.until(t, "the first is removed", func() bool { return w.told("quitada") == 1 })
 	w.until(t, "its metrics are gone", func() bool {
 		return !strings.Contains(w.pushed["wallapop-catalogue"], `account="Principal"`) &&

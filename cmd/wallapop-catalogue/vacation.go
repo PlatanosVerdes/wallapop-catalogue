@@ -1,11 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,7 +24,6 @@ const (
 	everyAccount  = "all "
 	vacationEnd   = "end"
 	vacationWrite = "ask"
-	vacationYes   = "yes"
 
 	dayLayout = "2006-01-02"
 	// menuLimit is how long the menu waits to know who is on holiday.
@@ -68,9 +67,14 @@ func allOf(accounts []*account.Account) string {
 	return refOf(who)
 }
 
+func (b *botState) isAll(who string) bool {
+	all := b.accounts.List()
+	return len(all) > 1 && who == allOf(all)
+}
+
 func (b *botState) accountsOf(who string) ([]*account.Account, bool) {
-	if all := b.accounts.List(); len(all) > 1 && who == allOf(all) {
-		return all, true
+	if b.isAll(who) {
+		return b.accounts.List(), true
 	}
 	a, ok := b.accountAt(who)
 	return []*account.Account{a}, ok
@@ -115,29 +119,28 @@ func parseDay(text string, now time.Time) (time.Time, error) {
 	return day, nil
 }
 
-func vacationLine(v wallapop.Vacation) string {
+// untilLine is empty when there are no holidays.
+func untilLine(v wallapop.Vacation) string {
 	switch {
 	case !v.On:
-		return "Sin vacaciones"
+		return ""
 	case v.Until.IsZero():
-		return "🏖 De vacaciones"
+		return "de vacaciones"
 	}
-	return "🏖 Hasta el " + v.Until.Format("02/01")
+	return "hasta el " + v.Until.Format("02/01")
 }
 
 func (b *botState) vacationLines(reads []vacationRead) string {
 	var lines []string
 	for _, r := range reads {
-		line := vacationLine(r.now)
+		line := cmp.Or(untilLine(r.now), "no")
 		if r.err != nil {
-			line = "⚠️ No lo puedo leer: " + reason(r.err)
+			line = "⚠️ no lo puedo leer: " + reason(r.err)
 		}
-		lines = append(lines, titled(b.label(r.account), line))
+		lines = append(lines, named(b.label(r.account), line))
 	}
-	return strings.Join(lines, "\n\n")
+	return strings.Join(lines, "\n")
 }
-
-const vacationTitle = "🏖 <b>Vacaciones</b>\n\n"
 
 func vacationView(parts ...any) string { return viewOf(viewVacation, parts...) }
 
@@ -168,100 +171,141 @@ func (b *botState) onVacation(ctx context.Context, press commands.Press, args []
 	if err != nil || !inVacationRange(day, time.Now()) {
 		return "Esa fecha ya no vale, elige otra", show(b.vacationDates(ctx, who, accounts, ""))
 	}
-	if len(args) == 3 && args[2] == vacationYes {
+	if len(args) == 3 && args[2] == pressYes {
+		if !b.takeYes(press) {
+			return alreadyYes, nil
+		}
 		return "", show(b.setVacations(ctx, who, accounts, day))
 	}
 	return "", show(b.confirmVacation(ctx, who, accounts, day))
 }
 
 func (b *botState) vacationHome(reads []vacationRead) panel {
-	keys := &telegram.Keyboard{}
+	var each []telegram.Button
 	accounts := b.accounts.List()
 	for _, a := range accounts {
-		keys.Rows = append(keys.Rows, []telegram.Button{nav("🏖 "+b.accountName(a), vacationView(refOf(a.Name)))})
+		each = append(each, nav(b.label(a), vacationView(refOf(a.Name))))
 	}
-	all := "🏖 Todas"
-	if len(accounts) == 2 {
-		all = "🏖 Las dos"
+	rows := append(inPairs(each), []telegram.Button{nav("Todas", vacationView(allOf(accounts)))}, accountsRow())
+	return panel{text: "🏖 <b>Vacaciones</b>\n" + b.vacationLines(reads), keys: keyboard(rows...)}
+}
+
+// vacationBack is where the dates were opened from.
+func vacationBack(who string, all bool) string {
+	if all {
+		return viewVacation
 	}
-	keys.Rows = append(keys.Rows, []telegram.Button{nav(all, vacationView(allOf(accounts)))}, menuRow())
-	return panel{text: vacationTitle + b.vacationLines(reads), keys: keys}
+	return settingsView(who)
 }
 
 func (b *botState) vacationDates(ctx context.Context, who string, accounts []*account.Account, note string) panel {
 	reads := b.readVacations(ctx, accounts, readLimit)
-	text := vacationTitle + b.vacationLines(reads) + "\n\n¿Hasta cuándo?"
-	if note != "" {
-		text += "\n\n⚠️ " + note
+	var away, unread []vacationRead
+	for _, r := range reads {
+		switch {
+		case r.err != nil:
+			unread = append(unread, r)
+		case r.now.On:
+			away = append(away, r)
+		}
 	}
-	on := slices.ContainsFunc(reads, func(r vacationRead) bool { return r.now.On })
-	return panel{text: text, keys: vacationKeys(who, on, false, time.Now())}
+	name, line := b.label(accounts[0]), "¿hasta cuándo?"
+	switch {
+	case len(accounts) > 1:
+		name = "Todas"
+	case len(away) > 0:
+		line = untilLine(away[0].now)
+	}
+	text := "🏖 " + sentence(line)
+	if name != "" {
+		text = "🏖 " + bold(name) + ", " + line
+	}
+	if len(accounts) > 1 && len(away) > 0 {
+		text += "\n" + b.vacationLines(away)
+	}
+	if len(unread) > 0 {
+		text += "\n" + b.vacationLines(unread)
+	}
+	if note != "" {
+		text += "\n⚠️ " + note
+	}
+	return panel{text: text, keys: vacationKeys(who, len(accounts) > 1, len(away) > 0, false, time.Now())}
 }
 
-func vacationKeys(who string, on, asking bool, now time.Time) *telegram.Keyboard {
+func vacationKeys(who string, all, on, asking bool, now time.Time) *telegram.Keyboard {
 	today := midnight(now)
 	day := func(label string, until time.Time) telegram.Button {
-		return nav(label+", el "+until.Format("02/01"), vacationView(who, until.Format(dayLayout)))
+		return nav(label+", "+until.Format("02/01"), vacationView(who, until.Format(dayLayout)))
 	}
-	write := nav("📅 Otra fecha", vacationView(who, vacationWrite))
+	last := []telegram.Button{backTo(vacationBack(who, all)), nav("Otra fecha", vacationView(who, vacationWrite))}
 	if asking {
-		write = nav("✖️ Cancelar", vacationView(who))
+		last = []telegram.Button{nav("Cancelar", vacationView(who))}
 	}
-	keys := keyboard(
-		[]telegram.Button{day("1 semana", today.AddDate(0, 0, 7)), day("2 semanas", today.AddDate(0, 0, 14))},
-		[]telegram.Button{day("1 mes", today.AddDate(0, 1, 0)), day("45 días", lastVacationDay(now))},
-		[]telegram.Button{write},
-	)
+	var end []telegram.Button
 	if on {
-		keys.Rows = append(keys.Rows, []telegram.Button{nav("🏁 Acabar las vacaciones", vacationView(who, vacationEnd))})
+		end = []telegram.Button{nav("Acabar ahora", vacationView(who, vacationEnd))}
 	}
-	keys.Rows = append(keys.Rows, menuRow())
-	return keys
+	return keyboard(
+		[]telegram.Button{day("7 días", today.AddDate(0, 0, 7)), day("14 días", today.AddDate(0, 0, 14))},
+		[]telegram.Button{day("1 mes", today.AddDate(0, 1, 0)), day("45 días", lastVacationDay(now))},
+		end, last,
+	)
+}
+
+// inAccounts names the accounts of a question, and nothing with a single one.
+func (b *botState) inAccounts(accounts []*account.Account) string {
+	if !b.accounts.Several() {
+		return ""
+	}
+	text := " en "
+	for i, a := range accounts {
+		switch {
+		case i > 0 && i == len(accounts)-1:
+			text += " y "
+		case i > 0:
+			text += ", "
+		}
+		text += bold(b.label(a))
+	}
+	return text
 }
 
 // confirmVacation shows the site's own conditions, or it would look as if the listings were hidden.
 func (b *botState) confirmVacation(ctx context.Context, who string, accounts []*account.Account, until time.Time) panel {
-	reads := b.readVacations(ctx, accounts, readLimit)
 	var conditions []string
 	var unread []vacationRead
-	for _, r := range reads {
+	for _, r := range b.readVacations(ctx, accounts, readLimit) {
 		if r.err != nil {
 			unread = append(unread, r)
 		}
 		for _, condition := range r.now.Conditions {
-			if line := "- " + telegram.Escape(condition); !slices.Contains(conditions, line) {
+			if line := telegram.Escape(condition); !slices.Contains(conditions, line) {
 				conditions = append(conditions, line)
 			}
 		}
 	}
-	whose := " en las " + strconv.Itoa(len(accounts)) + " cuentas"
-	if len(accounts) == 1 {
-		whose = b.ofAccount(accounts[0])
-	}
-	text := "🏖 ¿Vacaciones" + whose + " hasta el <b>" + until.Format("02/01/2006") + "</b>?"
+	text := "🏖 ¿Vacaciones" + b.inAccounts(accounts) + " hasta el <b>" + until.Format("02/01/2006") + "</b>?"
 	if len(unread) > 0 {
-		text += "\n\n" + b.vacationLines(unread)
+		text += "\n" + b.vacationLines(unread)
 	}
-	back := nav("‹ Volver", vacationView(who))
+	back, day := vacationView(who), until.Format(dayLayout)
 	if len(conditions) == 0 {
-		text += "\n\n⚠️ Wallapop no dice qué supone, así que no sigo."
-		return panel{text: text, keys: keyboard([]telegram.Button{nav("🔄 Otra vez", vacationView(who, until.Format(dayLayout))), back})}
+		return panel{text: text + "\n⚠️ Wallapop no dice qué supone, así que no sigo",
+			keys: keyboard([]telegram.Button{backTo(back), nav("Reintentar", vacationView(who, day))})}
 	}
-	text += "\n\n" + strings.Join(conditions, "\n")
-	return panel{text: text, keys: keyboard([]telegram.Button{nav("🏖 Sí, ponerlo", vacationView(who, until.Format(dayLayout), vacationYes)), back})}
+	text += "\nLos anuncios se siguen viendo, pero nadie puede comprar.\n<blockquote expandable>" + strings.Join(conditions, "\n") + "</blockquote>"
+	return question(text, back, styled("Sí, poner", vacationView(who, day, pressYes), blue))
 }
 
 // setVacations tells how it went account by account. A zero date ends them.
 func (b *botState) setVacations(ctx context.Context, who string, accounts []*account.Account, until time.Time) panel {
-	blocks := make([]string, len(accounts))
+	lines := make([]string, len(accounts))
 	var wg sync.WaitGroup
 	for i, a := range accounts {
-		wg.Go(func() { blocks[i] = titled(b.label(a), b.changeVacation(ctx, a, until)) })
+		wg.Go(func() { lines[i] = b.changeVacation(ctx, a, until) })
 	}
 	wg.Wait()
-	return panel{text: vacationTitle + strings.Join(blocks, "\n\n"), keys: keyboard(
-		[]telegram.Button{nav("📅 Cambiar", vacationView(who))}, menuRow(),
-	)}
+	return panel{text: strings.Join(lines, "\n"), keys: keyboard(append(menuRow(), nav("Cambiar", vacationView(who))))}
 }
 
 // changeVacation says what Wallapop shows afterwards, whatever the call answered.
@@ -272,19 +316,24 @@ func (b *botState) changeVacation(ctx context.Context, a *account.Account, until
 	}
 	read := b.readVacations(context.WithoutCancel(ctx), []*account.Account{a}, callLimit)[0]
 	now := read.now
+	say := func(line string) string { return named(b.label(a), line) }
+	still := ""
+	if now.On {
+		still = ", sigue " + untilLine(now)
+	}
 	switch done := now.On == !until.IsZero() && now.Until.Equal(until); {
 	case read.err != nil && failed != nil:
-		return "⚠️ No lo he podido cambiar ni comprobar: " + reason(failed)
+		return say("⚠️ no lo he podido cambiar ni comprobar: " + reason(failed))
 	case read.err != nil:
-		return "❓ Pedido, pero no lo he podido comprobar: " + reason(read.err)
+		return say("❓ pedido, pero no lo he podido comprobar: " + reason(read.err))
 	case done && now.On:
-		return "✅ " + vacationLine(now)
+		return "🏖 " + say(untilLine(now))
 	case done:
-		return "✅ Sin vacaciones"
+		return say("ya no está de vacaciones")
 	case failed != nil:
-		return "⚠️ Wallapop no lo ha cambiado: " + reason(failed) + "\nAhora: " + vacationLine(now)
+		return say("⚠️ no ha cambiado: " + reason(failed) + still)
 	}
-	return "⚠️ Wallapop no muestra el cambio\nAhora: " + vacationLine(now)
+	return say("⚠️ Wallapop no muestra el cambio" + still)
 }
 
 func (b *botState) setVacation(ctx context.Context, a *account.Account, until time.Time) error {
@@ -303,7 +352,7 @@ func (b *botState) setVacation(ctx context.Context, a *account.Account, until ti
 }
 
 func (b *botState) askDay(ctx context.Context, who string) error {
-	return b.openPrompt(ctx, "📅 ¿Hasta qué día? Como 15/1", inbox.Link{Vacation: who})
+	return b.openPrompt(ctx, "¿Hasta qué día? Como 15/1", inbox.Link{Vacation: who})
 }
 
 // onDay takes the date written for the holidays, and goes on in the menu.
@@ -311,12 +360,12 @@ func (b *botState) onDay(ctx context.Context, req commands.Request, who string) 
 	b.leaveMenuPrompt(ctx)
 	accounts, ok := b.accountsOf(who)
 	if !ok {
-		b.hint(ctx, 0, oldButton+".")
+		b.hint(ctx, 0, oldButton)
 		return
 	}
 	var p panel
 	if day, err := parseDay(req.Args, time.Now()); err != nil {
-		p = b.vacationDates(ctx, who, accounts, "«"+telegram.Escape(telegram.Cut(req.Args, nameLimit))+"» "+telegram.Escape(err.Error())+".")
+		p = b.vacationDates(ctx, who, accounts, "«"+telegram.Escape(telegram.Cut(req.Args, nameLimit))+"» "+telegram.Escape(err.Error()))
 	} else {
 		p = b.confirmVacation(ctx, who, accounts, day)
 	}

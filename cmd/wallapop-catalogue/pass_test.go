@@ -143,7 +143,7 @@ func TestAccountsWithTheSameNameKeepTheirOwnSeries(t *testing.T) {
 }
 
 func TestTheDailyPassWithTheRenewalsOff(t *testing.T) {
-	b, _, c := newBot(t)
+	b, l, c := newBot(t)
 	a := b.at(0)
 	if err := a.Settings.Set(settings.Renewals, false); err != nil {
 		t.Fatal(err)
@@ -156,10 +156,12 @@ func TestTheDailyPassWithTheRenewalsOff(t *testing.T) {
 	rec := httptest.NewRecorder()
 	health.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	wants(t, rec.Body.String(), `"status": "ok"`)
-	wants(t, b.homePanel(t.Context()).text, "Apagado: renovar anuncios")
 
-	passing.Lock(t.Context())
-	b.pass(t.Context(), "42", 0)
+	press(l, viewRenew)
+	if text, _ := c.last(); strings.Contains(text, "N O.") {
+		t.Errorf("the button of the menu went over an account with the renewals off: %s", text)
+	}
+	press(l, viewPass)
 	text, _ := c.last()
-	wants(t, text, "1 de 1 caducado reactivado")
+	wants(t, text, "1 de 1 renovado")
 }

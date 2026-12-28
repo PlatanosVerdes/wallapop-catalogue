@@ -234,20 +234,13 @@ func (w *Watcher) chosen() settings.Settings {
 	return chosen
 }
 
-// silent means that nothing in the inbox is told, so neither is what may be missing from it.
-func (w *Watcher) silent() bool {
-	chosen := w.chosen()
-	return !chosen.On(settings.Messages) && !chosen.On(settings.Offers)
-}
-
+// warnLost warns whatever is off, as a sale may be missing.
 func (w *Watcher) warnLost(ctx context.Context) error {
 	if !w.memory.Lost {
 		return nil
 	}
-	if !w.silent() {
-		if err := w.warn(ctx, MemoryLost, nil); err != nil {
-			return err
-		}
+	if err := w.warn(ctx, MemoryLost, nil); err != nil {
+		return err
 	}
 	w.memory.Lost = false
 	return w.memory.save()
@@ -267,10 +260,8 @@ func (w *Watcher) warnUnreadable(ctx context.Context, seen seen) error {
 			about = &seen.chats[at]
 		}
 	}
-	if !w.silent() {
-		if err := w.warn(ctx, NotReadable, about); err != nil {
-			return err
-		}
+	if err := w.warn(ctx, NotReadable, about); err != nil {
+		return err
 	}
 	w.memory.addUnreadable(seen.unreadable)
 	return w.memory.save()
@@ -371,7 +362,7 @@ func (w *Watcher) tell(ctx context.Context, chats []wallapop.Conversation) error
 	slices.SortStableFunc(all, func(a, b news) int { return a.at.Compare(b.at) })
 	for _, n := range all {
 		for left := n.notice; len(left.Messages) > 0; left.Full = false {
-			left.Quiet = w.chosen().Muted(switchOf(left.Kind), left.Messages[len(left.Messages)-1].At)
+			left.Quiet = left.Kind.quiet(w.chosen(), left.Messages[len(left.Messages)-1].At)
 			told, err := w.Tell(ctx, left)
 			if told > 0 {
 				w.memory.add(n.chat, left.Messages[:told])

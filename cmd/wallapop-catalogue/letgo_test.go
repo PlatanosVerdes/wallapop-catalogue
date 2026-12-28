@@ -16,20 +16,23 @@ func TestLettingAListingExpire(t *testing.T) {
 	t.Parallel()
 	d, id := withItems(t, 2)
 	d.tap(t, id, "Thing <1>")
-	m := d.tap(t, id, "Dejar caducar")
-	wants(t, m.text, "Activo", "⏳ Lo dejo caducar")
-	if !m.has("Volver a renovar") || m.has("Dejar caducar") || !m.has("Reservar") || !m.has("Borrar") {
+	m := d.tap(t, id, "✅ Se renueva")
+	wants(t, d.phone.toast(), "No se renovará")
+	if !m.has("⬜ Se renueva") || !m.has("Reservar") || !m.has("Borrar") {
 		t.Errorf("it offers %+v", m.keys)
 	}
 	list := d.tap(t, id, "‹ Volver")
-	if wants(t, list.text, "2 anuncios"); !list.has("⏳ Thing <1>") || list.has("⏳ Thing <0>") {
+	if wants(t, list.text, "2 anuncios"); !list.has("Thing <1>") {
 		t.Errorf("the list is %+v", list.keys)
 	}
 
 	d.tap(t, id, "Thing <1>")
-	m = d.tap(t, id, "Volver a renovar")
+	off := m.button(t, "⬜ Se renueva")
+	m = d.tap(t, id, "⬜ Se renueva")
 	wants(t, d.phone.toast(), "Se renovará")
-	if !m.has("Dejar caducar") || d.letGo(d.at(1))["item1"] || len(d.shops[1].done()) != 0 {
+	// A second tap does not renew a listing that has not expired.
+	d.hit(id, off)
+	if !m.has("✅ Se renueva") || d.letGo(d.at(1))["item1"] || len(d.shops[1].done()) != 0 {
 		t.Errorf("it offers %+v after %v", m.keys, d.shops[1].done())
 	}
 }
@@ -40,12 +43,12 @@ func TestAnExpiredListingLeftAlone(t *testing.T) {
 	if err := d.at(1).LetGo.Set("item1", true); err != nil {
 		t.Fatal(err)
 	}
-	d.tap(t, id, "Actualizar")
+	d.reload(id)
 	d.tap(t, id, "Thing <1>")
 	// It expires while its page is open.
 	d.shops[1].items[1].Expired = &wallapop.Flag{Flag: true}
 	d.shops[1].fail["reactivate"] = errors.New("boom")
-	d.tap(t, id, "Volver a renovar")
+	d.tap(t, id, "⬜ Se renueva")
 	if d.letGo(d.at(1))["item1"] {
 		t.Error("it would not be renewed in the next pass")
 	}
@@ -53,18 +56,18 @@ func TestAnExpiredListingLeftAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	delete(d.shops[1].fail, "reactivate")
-	list := d.tap(t, id, "Otra vez")
+	list := d.tap(t, id, "Reintentar")
 	wants(t, list.text, "2 anuncios, 1 caducado")
 	if !list.has("💤 Thing <1>") {
 		t.Errorf("the list is %+v", list.keys)
 	}
 	m := d.tap(t, id, "Thing <1>")
-	wants(t, m.text, "💤 Caducado, no lo renuevo")
-	if m.has("Reactivar") || strings.Contains(m.text, "límite") {
+	wants(t, m.text, "10 €, caducado, no se renueva")
+	if m.has("Se renueva") || strings.Contains(m.text, "límite") {
 		t.Errorf("it offers %+v", m.keys)
 	}
-	d.tap(t, id, "Volver a renovar")
-	wants(t, d.phone.toast(), "Reactivado")
+	d.tap(t, id, "Renovar")
+	wants(t, d.phone.toast(), "Renovado")
 	if got := d.shops[1].done(); !slices.Equal(got, []string{"reactivate item1", "reactivate item1"}) || d.letGo(d.at(1))["item1"] {
 		t.Errorf("did %v", got)
 	}
@@ -84,18 +87,17 @@ func TestALostListIsToldOnce(t *testing.T) {
 	if d.phone.count() != 1 {
 		t.Fatalf("told %d times", d.phone.count())
 	}
-	wants(t, d.phone.last(t).text, "He perdido la lista", "de south", "durante un día")
+	wants(t, d.phone.last(t).text, "He perdido la lista", "de <b>south</b>", "durante un día")
 }
 
 func TestThePassCountsTheOnesLeftAloneApart(t *testing.T) {
 	t.Parallel()
 	res := reactivate.Result{Catalogue: 6, LetGo: 2, Inactive: 1}
-	wants(t, outcome(res), "6 anuncios, 💤 2 caducados sin renovar")
-	wants(t, totals(res), "5 anuncios, 💤 1 inactivo, 2 caducados")
+	wants(t, outcome(res), "nada renovado, 2 caducados se quedan así")
 	if !res.OK() || strings.Contains(outcome(res), "fallido") {
 		t.Error("they read as failures")
 	}
-	wants(t, outcome(reactivate.Result{Catalogue: 6, Expired: 1, Held: true}), "Nada renovado")
+	wants(t, outcome(reactivate.Result{Catalogue: 6, Expired: 1, Held: true}), "nada renovado")
 	wants(t, outcome(reactivate.Result{Catalogue: 6, Expired: 2, Reactivated: []string{"a"}, Held: true}), "1 de 2", "he parado")
 }
 

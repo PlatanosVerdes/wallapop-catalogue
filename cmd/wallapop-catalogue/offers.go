@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -135,27 +136,38 @@ func (b *botState) offersOn(a *account.Account) bool {
 }
 
 const (
-	stateRejected = "❌ Rechazada"
-	// oldRejected is how v2026.12.28.3 put it, next to the status.
-	oldRejected = "❌ La has rechazado."
+	stateRejected = "Rechazada"
+	soldTitle     = "🛒 <b>Vendido"
 )
 
+// oldRejected is how older versions saved it.
+var oldRejected = []string{"❌ La has rechazado.", "❌ Rechazada"}
+
 func outcomeOf(deal inbox.Deal) string {
-	if deal.Outcome == oldRejected && deal.Offer.Rejected() {
+	outcome := deal.Outcome
+	if slices.Contains(oldRejected, outcome) {
+		outcome = stateRejected
+	}
+	if outcome == stateRejected && deal.Offer.Rejected() {
 		return ""
 	}
-	return deal.Outcome
+	return outcome
 }
 
 func (b *botState) dealText(a *account.Account, link inbox.Link) string {
 	offer, about := link.Deal.Offer, b.about(a, link.Chat)
-	text := "💶 <b>" + telegram.Escape(euros(offer.Price)) + "</b>"
 	if offer.Asking.Amount > 0 {
-		text += " de " + telegram.Escape(euros(offer.Asking))
 		about = b.which(a, link.Chat)
 	}
-	text += "\n" + about + severalText(offer.Items, false)
-	return text + dealState(link.Deal)
+	return "💶 " + offered(offer) + "\n" + about + severalText(offer.Items, false) + dealState(link.Deal)
+}
+
+func offered(offer wallapop.Offer) string {
+	price := bold(euros(offer.Price))
+	if offer.Asking.Amount > 0 {
+		price += " de " + telegram.Escape(euros(offer.Asking))
+	}
+	return price
 }
 
 // dealState is what the card says last, empty while it only waits for the owner.
@@ -166,15 +178,15 @@ func dealState(deal inbox.Deal) string {
 	case deal.State == inbox.DealAnswering:
 		state = "⏳ Enviando…"
 	case open && deal.Accepted:
-		state = "🤝 Aceptada, tiene 24 h para comprar"
+		state = "Aceptada, tiene 24 h para comprar"
 	case open && deal.Proposed && deal.Read():
 		state = "⏳ Has propuesto " + telegram.Escape(euros(offer.Price))
 	case offer.Rejected():
 		state = stateRejected
 	case offer.Expired():
-		state = "⌛ Caducada"
+		state = "Caducada"
 	case offer.Bought():
-		state = "✅ Comprada"
+		state = "Comprada"
 	case open && offer.Awaiting():
 		state = "⏳ Falta que responda"
 	case offer.Answerable(), offer.Awaiting(), offer.Status == "":
@@ -200,9 +212,9 @@ func (b *botState) unreadOfferText(a *account.Account, link inbox.Link) string {
 func severalText(items int, bundle bool) string {
 	switch {
 	case items > 1:
-		return fmt.Sprintf("\n📦 <b>Es por %d anuncios</b>", items)
+		return fmt.Sprintf("\n<b>Es por %d anuncios</b>", items)
 	case bundle:
-		return "\n📦 <b>Es por varios anuncios</b>"
+		return "\n<b>Es por varios anuncios</b>"
 	}
 	return ""
 }
@@ -213,10 +225,13 @@ func dealRow(deal inbox.Deal) []telegram.Button {
 	}
 	var answer []telegram.Button
 	if deal.Offer.Accept {
-		answer = append(answer, telegram.Button{Text: "✅ Aceptar", Data: pressAccept, Style: "success"})
+		answer = append(answer, styled("Aceptar", pressAccept, green))
+	}
+	if canPress(deal.Offer, pressCounter) {
+		answer = append(answer, nav("Proponer", pressCounter))
 	}
 	if deal.Offer.Decline {
-		answer = append(answer, telegram.Button{Text: "❌ Rechazar", Data: pressDecline, Style: "danger"})
+		answer = append(answer, styled("Rechazar", pressDecline, red))
 	}
 	return answer
 }
@@ -358,7 +373,7 @@ func (b *botState) putOffer(ctx context.Context, link inbox.Link, how placing) e
 	}
 	old.Notice, old.Deal = old.Deal.Said, inbox.Deal{}
 	b.tie(old.Message, old)
-	_ = b.bot.To(b.cfg.TelegramChat).EditKeys(context.WithoutCancel(ctx), old.Message, b.cardKeys(old, answers))
+	_ = b.bot.To(b.cfg.TelegramChat).EditKeys(context.WithoutCancel(ctx), old.Message, b.cardKeys(old, b.unsent(old, answers)))
 	return nil
 }
 
@@ -473,18 +488,18 @@ func (b *botState) onDeal(ctx context.Context, a *account.Account, message int64
 
 func (b *botState) confirmDeal(a *account.Account, link inbox.Link, verb string) panel {
 	offer := link.Deal.Offer
-	question := "¿Rechazar <b>" + telegram.Escape(euros(offer.Price)) + "</b>?"
-	yes := telegram.Button{Text: "❌ Sí, rechazar", Data: pressDeclineYes + " " + link.Deal.Question, Style: "danger"}
+	what := offered(offer)
+	about := "?\n" + b.which(a, link.Chat) + severalText(offer.Items, false)
 	if verb == pressAccept {
-		question = "¿Aceptar <b>" + telegram.Escape(euros(offer.Price)) + "</b>? Tendrá 24 h para comprar"
-		yes = telegram.Button{Text: "✅ Sí, aceptar", Data: pressAcceptYes + " " + link.Deal.Question, Style: "success"}
+		return question("¿Aceptar "+what+about+"\nTendrá 24 h para comprar", pressCard,
+			styled("Sí, aceptar", pressAcceptYes+" "+link.Deal.Question, green))
 	}
-	return panel{text: question + "\n" + b.which(a, link.Chat) + severalText(offer.Items, false), keys: keyboard([]telegram.Button{yes, nav("‹ Volver", pressCard)})}
+	return question("¿Rechazar "+what+about, pressCard, styled("Sí, rechazar", pressDeclineYes+" "+link.Deal.Question, red))
 }
 
 func (b *botState) askCounter(ctx context.Context, a *account.Account, link inbox.Link) error {
 	offer := link.Deal.Offer
-	text := "¿Cuánto propones? Entre " + telegram.Escape(euros(offer.Price)) + " y " + telegram.Escape(euros(offer.Asking)) + "\n" + b.which(a, link.Chat)
+	text := "¿Cuánto propones? Más de " + telegram.Escape(euros(offer.Price)) + " y hasta " + telegram.Escape(euros(offer.Asking)) + "\n" + b.which(a, link.Chat)
 	return b.openPrompt(ctx, text, inbox.Link{Account: link.Account, Chat: link.Chat, Card: link.Message, Counter: offer.ID})
 }
 
@@ -505,8 +520,8 @@ func counterProblem(offer wallapop.Offer, amount wallapop.Price) string {
 
 func (b *botState) counterAgain(a *account.Account, chat wallapop.Conversation, problem string) panel {
 	return panel{
-		text: "⚠️ " + problem + ". No he enviado nada.\n" + b.which(a, chat),
-		keys: keyboard([]telegram.Button{nav("💬 Otra cantidad", pressCounter), nav("‹ Volver", pressCard)}),
+		text: "⚠️ " + problem + ". No he enviado nada\n" + b.which(a, chat),
+		keys: keyboard([]telegram.Button{backTo(pressCard), nav("Otro precio", pressCounter)}),
 	}
 }
 
@@ -542,13 +557,10 @@ func (b *botState) onCounter(ctx context.Context, a *account.Account, req comman
 }
 
 func (b *botState) confirmCounter(a *account.Account, link inbox.Link, amount wallapop.Price) panel {
-	return panel{
-		text: "¿Proponer <b>" + telegram.Escape(euros(amount)) + "</b>?\n" + b.which(a, link.Chat) + severalText(link.Deal.Offer.Items, false),
-		keys: keyboard([]telegram.Button{
-			{Text: "✅ Sí, proponer", Data: fmt.Sprint(pressCounterYes, " ", link.Deal.Question, " ", amount.Cents()), Style: "success"},
-			nav("‹ Volver", pressCard),
-		}),
-	}
+	offer := link.Deal.Offer
+	return question("¿Proponer <b>"+telegram.Escape(euros(amount))+"</b>? Ofrece "+telegram.Escape(euros(offer.Price))+
+		"\n"+b.which(a, link.Chat)+severalText(offer.Items, false),
+		pressCard, styled("Sí, proponer", fmt.Sprint(pressCounterYes, " ", link.Deal.Question, " ", amount.Cents()), green))
 }
 
 // answerOffer writes once and tells what Wallapop shows afterwards. The lock on the offers must be held,
@@ -623,7 +635,7 @@ func answered(link inbox.Link, now wallapop.Offer, verb string, amount wallapop.
 	case pressCounterYes:
 		toast = "Contraoferta enviada"
 		if !now.Awaiting() {
-			outcome = "✅ Has propuesto " + telegram.Escape(euros(amount))
+			outcome = "Has propuesto " + telegram.Escape(euros(amount))
 		}
 		taken = taken && !now.Closed() && now.Price.Cents() == amount.Cents()
 	}
@@ -687,10 +699,10 @@ func (b *botState) findPurchase(ctx context.Context, a *account.Account, chat wa
 }
 
 func (b *botState) paidText(a *account.Account, chat wallapop.Conversation, p wallapop.Purchase) string {
-	text := "🛒 <b>Vendido, " + telegram.Escape(euros(p.Amount)) + "</b>\n" + b.which(a, chat) + severalText(p.Items, p.Bundle)
+	text := soldTitle + ", " + telegram.Escape(euros(p.Amount)) + "</b>\n" + b.which(a, chat) + severalText(p.Items, p.Bundle)
 	if p.ExpiresAt.After(time.Now()) {
 		// The card stays as it is, so "mañana" would soon be wrong.
-		return text + "\nElige el envío antes del " + p.ExpiresAt.Local().Format("02/01 15:04")
+		return text + "\nElige el envío antes del <b>" + p.ExpiresAt.Local().Format("02/01 15:04") + "</b>"
 	}
 	return text + "\nElige el envío en Wallapop"
 }

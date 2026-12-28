@@ -53,6 +53,8 @@ type Press struct {
 	Chat    string
 	Data    string
 	Message *telegram.Message
+	// At is when it was read, however long it waited for its turn.
+	At time.Time
 }
 
 type Listener struct {
@@ -71,6 +73,8 @@ type Listener struct {
 	Backoff  time.Duration
 	// StaleAfter drops older commands: after a restart the queue may hold hours-old ones.
 	StaleAfter time.Duration
+	// Now is time.Now unless a test sets it.
+	Now func() time.Time
 	// Lanes runs what Handle takes, and can be shared for other work.
 	Lanes Lanes
 
@@ -153,7 +157,8 @@ func (l *Listener) Handle(ctx context.Context, update telegram.Update) {
 		if msg := update.CallbackQuery.Message; msg != nil {
 			lane += strconv.FormatInt(msg.MessageID, 10)
 		}
-		l.Lanes.Do(lane, func() { l.press(ctx, *update.CallbackQuery) })
+		at := l.Now()
+		l.Lanes.Do(lane, func() { l.press(ctx, *update.CallbackQuery, at) })
 	case update.Message != nil:
 		if answer := l.handle(ctx, *update.Message); answer != nil {
 			l.Lanes.Do("message", answer)
@@ -167,6 +172,9 @@ func (l *Listener) defaults() {
 	}
 	if l.StaleAfter == 0 {
 		l.StaleAfter = 2 * time.Minute
+	}
+	if l.Now == nil {
+		l.Now = time.Now
 	}
 }
 
@@ -232,7 +240,7 @@ func (l *Listener) handle(ctx context.Context, msg telegram.Message) func() {
 	if l.OnUnknown != nil {
 		return func() { l.OnUnknown(ctx, req) }
 	}
-	return func() { l.answer(ctx, chat, name, Say("No conozco ese comando."), nil) }
+	return func() { l.answer(ctx, chat, name, Say("No conozco ese comando"), nil) }
 }
 
 func (l *Listener) command(name string) *Command {
@@ -251,7 +259,7 @@ func (l *Listener) answer(ctx context.Context, chat, what string, reply Reply, e
 	// What was done is told even when the service is stopping.
 	ctx = context.WithoutCancel(ctx)
 	if err != nil {
-		reply = Reply{Text: "⚠️ " + telegram.Escape(err.Error())}
+		reply = Reply{Text: "⚠️ " + telegram.Escape(telegram.Capitals(err.Error()))}
 	}
 	if reply.Text == "" {
 		return
@@ -261,7 +269,7 @@ func (l *Listener) answer(ctx context.Context, chat, what string, reply Reply, e
 	}
 }
 
-func (l *Listener) press(ctx context.Context, query telegram.CallbackQuery) {
+func (l *Listener) press(ctx context.Context, query telegram.CallbackQuery, at time.Time) {
 	if query.Message == nil || !l.allowed(strconv.FormatInt(query.Message.Chat.ID, 10)) {
 		l.Log.Warn("a button press from a chat not let in was ignored")
 		_ = l.Bot.Answer(ctx, query.ID, "")
@@ -274,10 +282,10 @@ func (l *Listener) press(ctx context.Context, query telegram.CallbackQuery) {
 
 	chat := strconv.FormatInt(query.Message.Chat.ID, 10)
 	l.Log.Info("button", "data", query.Data, "chat", chat)
-	notice, keys, err := l.OnButton(ctx, Press{Chat: chat, Data: query.Data, Message: query.Message})
+	notice, keys, err := l.OnButton(ctx, Press{Chat: chat, Data: query.Data, Message: query.Message, At: at})
 	ctx = context.WithoutCancel(ctx)
 	if err != nil {
-		notice = "no ha podido ser: " + err.Error()
+		notice = telegram.Capitals("No ha podido ser: " + err.Error())
 	}
 	if err := l.Bot.Answer(ctx, query.ID, notice); err != nil {
 		l.Log.Error("could not close the button press", "err", err)

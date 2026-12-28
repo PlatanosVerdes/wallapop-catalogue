@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/settings"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
@@ -37,11 +38,16 @@ type Notice struct {
 	Quiet bool
 }
 
-func switchOf(kind Kind) settings.Switch {
-	if kind == Message {
-		return settings.Messages
+// quiet never holds for a sale, nor for a delivery notice that may be one: the buyer has paid, and there is
+// a deadline.
+func (k Kind) quiet(chosen settings.Settings, at time.Time) bool {
+	switch k {
+	case Message:
+		return chosen.Muted(settings.Messages, at)
+	case Offer, OfferNews:
+		return chosen.Muted(settings.Offers, at)
 	}
-	return settings.Offers
+	return false
 }
 
 // systemKinds are the site's own notices in a conversation, none worth telling. A kind not listed is
@@ -139,7 +145,7 @@ func sift(chat wallapop.Conversation, chosen settings.Settings, isNew func(walla
 		case Shipping:
 			shipping = true
 		}
-		if kind == Message && chosen.Muted(settings.Messages, m.At) {
+		if kind == Message && kind.quiet(chosen, m.At) {
 			kind = Silent
 		}
 		if spoken(m) && (kind == Silent || !isNew(m)) {

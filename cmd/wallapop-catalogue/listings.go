@@ -23,6 +23,7 @@ const (
 	viewDeleteOne   = "b:" // account:listing
 
 	viewPick       = "d:" // account
+	viewPickPage   = "g:" // account:selection:page
 	viewTick       = "x:" // account:selection:position
 	viewDeleteAsk  = "z:" // account:selection
 	viewDeleteYes  = "y:" // account:selection
@@ -53,7 +54,14 @@ func (s selection) chosen() []wallapop.Item {
 }
 
 func newSelection(items []wallapop.Item) *selection {
-	return &selection{id: rand.Text()[:8], at: time.Now(), items: items, ticked: map[string]bool{}}
+	sel := &selection{items: items, ticked: map[string]bool{}}
+	sel.turn(false)
+	return sel
+}
+
+// turn goes from ticking to asking or back. The new id leaves without effect the buttons of before.
+func (s *selection) turn(asked bool) {
+	s.id, s.at, s.asked = rand.Text()[:8], time.Now(), asked
 }
 
 func sameListing(a, b wallapop.Item) bool {
@@ -72,12 +80,12 @@ func (b *botState) onSelection(ctx context.Context, press commands.Press, verb s
 	restart := func(notice string) (string, error) {
 		items, err := b.load(ctx, a)
 		if err != nil {
-			return "", show(b.errorPanel(a, err))
+			return "", show(b.errorPanel(a, err, reloadView(a)))
 		}
-		sel := newSelection(items)
+		sel := newSelection(inOrder(items, b.letGo(a)))
 		b.mu.Lock()
 		b.selections[a] = sel
-		p := b.pickPanel(a, *sel)
+		p := b.pickPanel(a, *sel, 0)
 		b.mu.Unlock()
 		return notice, show(p)
 	}
@@ -106,56 +114,115 @@ func (b *botState) onSelection(ctx context.Context, press commands.Press, verb s
 		}
 		return "", show(p)
 
+	case viewPickPage:
+		page, err := strconv.Atoi(position)
+		p, ok := b.turnPick(a, id, page)
+		if !ok || err != nil {
+			return restart(pickAgain)
+		}
+		return "", show(p)
+
 	case viewDeleteAsk:
-		sel, ok := b.takeSelection(a, id, false)
+		chosen, ok := b.chosenIn(a, id)
 		if !ok {
 			return restart(pickAgain)
 		}
-		chosen := sel.chosen()
 		if len(chosen) == 0 {
 			return restart("No has marcado ninguno")
 		}
 		now, err := b.load(ctx, a)
 		if err != nil {
-			return "", show(b.errorPanel(a, err))
+			return "", show(b.errorPanel(a, err, reloadView(a)))
 		}
 		for _, item := range chosen {
 			if current, ok := find(now, item.ID); !ok || !sameListing(item, current) {
 				return restart(pickAgain)
 			}
 		}
-		return b.askDelete(a, chosen, show)
-
-	case viewDeleteYes:
-		sel, ok := b.takeSelection(a, id, true)
+		asked, ok := b.askSelection(a, id)
 		if !ok {
 			return restart(pickAgain)
 		}
-		return "", b.startDeletion(ctx, a, press.Message.MessageID, sel)
+		return "", show(b.confirmDelete(a, chosen, asked, fmt.Sprint(viewPickPage, refOf(a.Name), ":", asked, ":0")))
+
+	case viewDeleteYes:
+		sel, ok := b.takeAsked(a, id)
+		if !ok {
+			return restart(pickAgain)
+		}
+		return "", b.startDeletion(ctx, a, press.Message.MessageID, sel.id, sel.chosen())
 	}
 	return "", nil
 }
 
-func (b *botState) askDelete(a *account.Account, chosen []wallapop.Item, show func(panel) error) (string, error) {
-	asked := newSelection(chosen)
-	asked.asked = true
+func (b *botState) askDeleteOne(a *account.Account, item wallapop.Item, show func(panel) error) (string, error) {
+	sel := newSelection([]wallapop.Item{item})
+	sel.ticked[item.ID] = true
+	sel.turn(true)
 	b.mu.Lock()
 	busy := b.deleting[a].now
 	if !busy {
-		b.selections[a] = asked
+		b.selections[a] = sel
 	}
 	b.mu.Unlock()
 	if busy {
 		return "Ya se están borrando", nil
 	}
-	return "", show(b.confirmDelete(a, *asked))
+	return "", show(b.confirmDelete(a, sel.items, sel.id, itemView(a, item.ID)))
+}
+
+// selected is the selection a button is about, while it is good. The lock must be held.
+func (b *botState) selected(a *account.Account, id string) (*selection, bool) {
+	sel := b.selections[a]
+	return sel, sel != nil && sel.id == id && time.Since(sel.at) <= selectionValid
+}
+
+// picking is the same while it can still be ticked.
+func (b *botState) picking(a *account.Account, id string) (*selection, bool) {
+	sel, ok := b.selected(a, id)
+	return sel, ok && !sel.asked
+}
+
+func (b *botState) chosenIn(a *account.Account, id string) ([]wallapop.Item, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	sel, ok := b.picking(a, id)
+	if !ok {
+		return nil, false
+	}
+	return sel.chosen(), true
+}
+
+func (b *botState) askSelection(a *account.Account, id string) (asked string, ok bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	sel, ok := b.picking(a, id)
+	if !ok {
+		return "", false
+	}
+	sel.turn(true)
+	return sel.id, true
+}
+
+// turnPick shows another page to tick, or comes back to it from the question.
+func (b *botState) turnPick(a *account.Account, id string, page int) (panel, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	sel, ok := b.selected(a, id)
+	if !ok {
+		return panel{}, false
+	}
+	if sel.asked {
+		sel.turn(false)
+	}
+	return b.pickPanel(a, *sel, page), true
 }
 
 func (b *botState) tick(a *account.Account, id string, at int) (p panel, notice string, ok bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	sel := b.selections[a]
-	if sel == nil || sel.id != id || sel.asked || time.Since(sel.at) > selectionValid || at < 0 || at >= len(sel.items) {
+	sel, ok := b.picking(a, id)
+	if !ok || at < 0 || at >= len(sel.items) {
 		return panel{}, "", false
 	}
 	item := sel.items[at].ID
@@ -163,64 +230,71 @@ func (b *botState) tick(a *account.Account, id string, at int) (p panel, notice 
 		return panel{}, fmt.Sprintf("Como mucho %d a la vez", deletesAtOnce), true
 	}
 	sel.ticked[item] = !sel.ticked[item]
-	return b.pickPanel(a, *sel), "", true
+	return b.pickPanel(a, *sel, at/perPage), "", true
 }
 
-// takeSelection removes the selection, so it can be used only once.
-func (b *botState) takeSelection(a *account.Account, id string, asked bool) (selection, bool) {
+// takeAsked removes the selection confirmed, so it can be used only once.
+func (b *botState) takeAsked(a *account.Account, id string) (selection, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	sel := b.selections[a]
-	if sel == nil || sel.id != id || sel.asked != asked {
+	sel, ok := b.selected(a, id)
+	if !ok || !sel.asked {
 		return selection{}, false
 	}
 	delete(b.selections, a)
-	return *sel, time.Since(sel.at) <= selectionValid
+	return *sel, true
 }
 
-func (b *botState) pickPanel(a *account.Account, sel selection) panel {
-	text := "🗑 ¿Cuáles borro" + b.ofAccount(a) + "?"
+func (b *botState) pickPanel(a *account.Account, sel selection, page int) panel {
+	at := pageOfList(len(sel.items), page)
+	text := "¿Cuáles borro" + b.ofAccount(a) + "?"
+	if note := at.note(); note != "" {
+		text += "\n" + sentence(note)
+	}
 	if len(sel.items) == 0 {
-		text = "🗑 Sin anuncios"
+		text = titled(b.label(a), tally{}.String())
 	}
-	if len(sel.items) > listingsShown {
-		text += fmt.Sprintf("\nSalen los %d primeros", listingsShown)
+	var rows [][]telegram.Button
+	letGo := b.letGo(a)
+	for i := at.from; i < at.to; i++ {
+		item := sel.items[i]
+		rows = append(rows, []telegram.Button{nav(ticked(sel.ticked[item.ID], itemLabel(item, letGo[item.ID])), fmt.Sprint(viewTick, refOf(a.Name), ":", sel.id, ":", i))})
 	}
-	keys, letGo := &telegram.Keyboard{}, b.letGo(a)
-	for at, item := range sel.items[:min(len(sel.items), listingsShown)] {
-		box := "⬜ "
-		if sel.ticked[item.ID] {
-			box = "✅ "
-		}
-		keys.Rows = append(keys.Rows, []telegram.Button{nav(box+itemLabel(item, letGo[item.ID]), fmt.Sprint(viewTick, refOf(a.Name), ":", sel.id, ":", at))})
-	}
-	last := []telegram.Button{nav("‹ Volver", fmt.Sprint(viewAccount, refOf(a.Name)))}
+	turns := at.turns(func(page int) string { return fmt.Sprint(viewPickPage, refOf(a.Name), ":", sel.id, ":", page) })
+	last := []telegram.Button{backTo(fmt.Sprint(viewAccount, refOf(a.Name)))}
 	if chosen := len(sel.chosen()); chosen > 0 {
-		last = append([]telegram.Button{{Text: fmt.Sprintf("🗑 Borrar %d", chosen), Data: fmt.Sprint(viewDeleteAsk, refOf(a.Name), ":", sel.id), Style: "danger"}}, last...)
+		last = append(last, styled(fmt.Sprintf("Borrar %d", chosen), fmt.Sprint(viewDeleteAsk, refOf(a.Name), ":", sel.id), red))
 	}
-	keys.Rows = append(keys.Rows, last)
-	return panel{text: text, keys: keys}
+	return panel{text: text, keys: keyboard(append(rows, turns, last)...)}
 }
 
-func (b *botState) confirmDelete(a *account.Account, sel selection) panel {
-	lines := make([]string, 0, len(sel.items))
-	for _, item := range sel.items {
-		lines = append(lines, "- "+listingLine(item))
+func (b *botState) confirmDelete(a *account.Account, chosen []wallapop.Item, id, back string) panel {
+	const forGood = "\n<b>No se puede deshacer</b>"
+	yes := styled("Sí, borrar", fmt.Sprint(viewDeleteYes, refOf(a.Name), ":", id), red)
+	if len(chosen) == 1 {
+		return question("¿Borrar "+b.listingOf(a, chosen[0])+"?"+forGood, back, yes)
 	}
-	return panel{
-		text: fmt.Sprintf("🗑 ¿Borrar %s%s? <b>No se puede deshacer</b>\n\n%s",
-			count(len(sel.items), "anuncio", "anuncios"), b.ofAccount(a), strings.Join(lines, "\n")),
-		keys: keyboard([]telegram.Button{
-			{Text: fmt.Sprintf("🗑 Sí, borrar %d", len(sel.items)), Data: fmt.Sprint(viewDeleteYes, refOf(a.Name), ":", sel.id), Style: "danger"},
-			nav("‹ Cancelar", fmt.Sprint(viewAccount, refOf(a.Name))),
-		}),
+	text := "¿Borrar " + count(len(chosen), "anuncio", "anuncios") + b.ofAccount(a) + "?" + forGood + "\n"
+	for _, item := range chosen {
+		text += "\n" + listingLine(item)
 	}
+	yes.Text += fmt.Sprint(" ", len(chosen))
+	return question(text, back, yes)
+}
+
+// listingOf names a listing in a question, with its price and its account.
+func (b *botState) listingOf(a *account.Account, item wallapop.Item) string {
+	name := bold(item.Title) + ", " + telegram.Escape(euros(item.Price))
+	if whose := b.ofAccount(a); whose != "" {
+		name += "," + whose
+	}
+	return name
 }
 
 // ofAccount is empty with a single account.
 func (b *botState) ofAccount(a *account.Account) string {
 	if label := b.label(a); label != "" {
-		return " de " + telegram.Escape(label)
+		return " de " + bold(label)
 	}
 	return ""
 }
@@ -260,7 +334,7 @@ func (b *botState) tellLostOf(ctx context.Context, a *account.Account) {
 		return
 	}
 	_, err := b.bot.To(b.cfg.TelegramChat).Send(ctx, "⚠️ He perdido la lista de los que dejas caducar"+b.ofAccount(a)+
-		". Márcalos otra vez: no renuevo nada durante un día.", keyboard(menuRow()))
+		". Márcalos otra vez: No renuevo nada durante un día", keyboard(menuRow()))
 	if err == nil {
 		err = a.LetGo.Told()
 	}
@@ -277,7 +351,7 @@ func (b *botState) tellDamaged(ctx context.Context, a *account.Account) {
 	var err error
 	if damaged != nil {
 		_, err = b.bot.To(b.cfg.TelegramChat).Send(ctx, "⚠️ No puedo leer los ajustes"+b.ofAccount(a)+
-			". Te aviso de todo y no renuevo nada hasta que los guardes.", keyboard([]telegram.Button{nav("⚙️ Ajustes", settingsView(refOf(a.Name))), nav("‹ Menú", viewHome)}))
+			". Te aviso de todo y no renuevo nada hasta que los guardes", keyboard(append(menuRow(), nav("Ajustes", settingsView(refOf(a.Name))))))
 	}
 	if err == nil {
 		err = b.book.SetDamaged(a.Name, damaged != nil)
@@ -304,17 +378,15 @@ func (b *botState) itemActions(ctx context.Context, a *account.Account, id strin
 }
 
 func (b *botState) confirmActivate(a *account.Account, item wallapop.Item) panel {
-	return panel{text: "¿Activar " + bold(item.Title) + b.ofAccount(a) + "?", keys: keyboard([]telegram.Button{
-		nav("▶️ Sí, activar", fmt.Sprint(viewActivateYes, refOf(a.Name), ":", item.ID)),
-		nav("‹ Cancelar", fmt.Sprint(viewItem, refOf(a.Name), ":", item.ID)),
-	})}
+	return question("¿Activar "+b.listingOf(a, item)+"?", itemView(a, item.ID),
+		styled("Sí, activar", fmt.Sprint(viewActivateYes, refOf(a.Name), ":", item.ID), blue))
 }
 
 // activate says what Wallapop shows afterwards, whatever the call answered.
 func (b *botState) activate(ctx context.Context, a *account.Account, item wallapop.Item) (string, panel) {
 	shop, err := b.shop(ctx, a)
 	if err != nil {
-		return "", b.errorPanel(a, err)
+		return "", b.errorPanel(a, err, reloadView(a))
 	}
 	failed := shop.ActivateItem(ctx, item.ID)
 	if failed != nil {
@@ -326,11 +398,11 @@ func (b *botState) activate(ctx context.Context, a *account.Account, item wallap
 	}
 	current, ok := find(items, item.ID)
 	if !ok {
-		return "Ese anuncio ya no está", b.accountPanel(a, items)
+		return "Ese anuncio ya no está", b.accountPanel(a, items, 0)
 	}
 	p := itemPanel(a, current, b.letGo(a)[item.ID], nil)
 	if !current.Inactive() {
-		return "▶️ Activado", p
+		return "Activado", p
 	}
 	p.text += "\n⚠️ Wallapop no lo ha activado"
 	if failed != nil {

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,68 +18,55 @@ import (
 // deleted before it is in a card.
 const (
 	viewLoose  = "loose"
-	looseTo    = "to"  // message tied to the conversation
-	looseYes   = "yes" // message tied to the conversation
+	looseTo    = "to"     // message tied to the conversation
+	looseYes   = pressYes // message tied to the conversation
 	looseBack  = "back"
 	looseTalks = "talks"
+	looseNone  = "none"
 
 	looseShown = 3
 )
 
-const (
-	looseText  = "No lo he enviado a nadie."
-	looseLost  = "No sé para quién es, no lo he enviado."
-	loosePhoto = onlyText
-)
-
-type unasked struct {
-	req commands.Request
-	why string
-}
+const looseText = "No enviado. ¿Para quién es?"
 
 func (b *botState) askLooseAgain(ctx context.Context) {
 	waiting := b.unasked
 	b.unasked = nil
-	for _, u := range waiting {
-		b.askLoose(ctx, u.req, u.why)
+	for _, req := range waiting {
+		b.askLoose(ctx, req)
 	}
 }
 
-func (b *botState) askLoose(ctx context.Context, req commands.Request, why string) {
-	p := panel{text: why, keys: keyboard(looseMenu())}
+func (b *botState) askLoose(ctx context.Context, req commands.Request) {
+	p := panel{text: onlyText}
 	if req.Args != "" {
-		p = b.loosePanel(why)
+		p = b.loosePanel()
 	}
-	if _, err := b.bot.To(b.cfg.TelegramChat).Reply(context.WithoutCancel(ctx), req.MessageID, p.text, p.keys); err != nil {
+	if _, err := b.post(context.WithoutCancel(ctx), b.cfg.TelegramChat, req.MessageID, p); err != nil {
 		b.log.Error("could not say that a text went to nobody", "err", err)
 		if !errors.Is(err, telegram.ErrRefused) {
-			b.unasked = append(b.unasked, unasked{req, why})
+			b.unasked = append(b.unasked, req)
 		}
 	}
 }
 
-func looseMenu() []telegram.Button {
-	return []telegram.Button{nav("💬 Mensajes", viewLoose+" "+looseTalks)}
-}
+func looseView(parts ...any) string { return viewOf(viewLoose, parts...) }
 
-func (b *botState) loosePanel(why string) panel {
+func (b *botState) loosePanel() panel {
 	keys := &telegram.Keyboard{}
 	for _, link := range b.book.Conversations(looseShown, func(name string) bool { _, ok := b.accountNamed(name); return ok }) {
-		label := "Enviar a " + telegram.Cut(personOf(link.Chat), nameLimit/4)
-		if a, ok := b.accountNamed(link.Account); ok && b.accounts.Several() {
-			label += " desde " + telegram.Cut(b.accountName(a), nameLimit/4)
+		if a, ok := b.accountNamed(link.Account); ok {
+			keys.Rows = append(keys.Rows, []telegram.Button{nav(b.talkLabel(a, link.Chat), looseView(looseTo, link.Message))})
 		}
-		label += ", " + cmp.Or(link.Chat.Item, "anuncio borrado")
-		keys.Rows = append(keys.Rows, []telegram.Button{nav(telegram.Cut(label, nameLimit), fmt.Sprint(viewLoose, " ", looseTo, " ", link.Message))})
 	}
-	keys.Rows = append(keys.Rows, looseMenu())
-	return panel{text: why, keys: keys}
+	keys.Rows = append(keys.Rows, []telegram.Button{nav("Para nadie", looseView(looseNone)), nav("Otra persona", looseView(looseTalks))})
+	return panel{text: looseText, keys: keys}
 }
 
 func (b *botState) onLoose(ctx context.Context, press commands.Press, args []string) (string, error) {
 	hint := press.Message.MessageID
 	bot := b.bot.To(press.Chat)
-	show := func(p panel) error { return bot.EditText(ctx, hint, p.text, p.keys) }
+	show := func(p panel) error { return b.edit(ctx, press.Chat, hint, p) }
 	what, to := "", int64(0)
 	if len(args) > 0 {
 		what = args[0]
@@ -91,10 +77,12 @@ func (b *botState) onLoose(ctx context.Context, press commands.Press, args []str
 	switch what {
 	case looseTalks:
 		_ = bot.Delete(ctx, hint)
-		_, err := b.fresh(ctx, press.Chat, 0, b.talksHome())
-		return "", err
+		return "", b.openTalks(ctx, press.Chat, 0)
+	case looseNone:
+		b.erase(context.WithoutCancel(ctx), hint)
+		return "", nil
 	case looseBack:
-		return "", show(b.loosePanel(looseText))
+		return "", show(b.loosePanel())
 	case looseTo, looseYes:
 	default:
 		return "", nil
@@ -130,10 +118,8 @@ func (b *botState) onLoose(ctx context.Context, press commands.Press, args []str
 		if label := b.label(a); label != "" {
 			from = " desde " + bold(label)
 		}
-		return notice, show(panel{
-			text: "¿Enviar a " + bold(personOf(link.Chat)) + from + "?\n" + itemLine(link.Chat) + "\n\n" + telegram.Escape(preview),
-			keys: keyboard([]telegram.Button{nav("✅ Sí", fmt.Sprint(viewLoose, " ", looseYes, " ", to)), nav("✖️ No", viewLoose+" "+looseBack)}),
-		})
+		return notice, show(question("¿Enviar a "+bold(personOf(link.Chat))+from+"?\n"+itemLine(link.Chat)+"\n\n"+telegram.Escape(preview),
+			looseView(looseBack), styled("Sí, enviar", looseView(looseYes, to), blue)))
 	}
 
 	reply := inbox.Reply{Message: theirs.MessageID, Account: link.Account, Chat: link.Chat, Text: text, State: inbox.Queued, At: time.Now()}

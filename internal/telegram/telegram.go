@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -360,6 +361,11 @@ const TextLimit = 4096
 
 // Size is a text's length as Telegram counts it: in UTF-16 units.
 func Size(s string) int { return len(utf16.Encode([]rune(s))) }
+
+var sentenceStart = regexp.MustCompile(`(^|[:.]\s+)\p{Ll}`)
+
+// Capitals begins every sentence with one, also after a colon, as in an error that wraps another.
+func Capitals(s string) string { return sentenceStart.ReplaceAllStringFunc(s, strings.ToUpper) }
 
 // Cut shortens plain text: markup would be left open.
 func Cut(s string, limit int) string {

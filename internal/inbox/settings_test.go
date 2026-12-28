@@ -132,8 +132,8 @@ func TestEachSwitchLeavesTheOtherAlone(t *testing.T) {
 		off         settings.Switch
 		heard, soft []string
 	}{
-		"messages off": {settings.Messages, []string{"a offer 2", "b sale 3"}, nil},
-		"offers off":   {settings.Offers, []string{"a message 1"}, []string{"a offer 2", "b sale 3"}},
+		"messages off": {settings.Messages, []string{"a offer 2", "b sale 3", "c shipping 4"}, nil},
+		"offers off":   {settings.Offers, []string{"a message 1", "b sale 3", "c shipping 4"}, []string{"a offer 2"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -143,6 +143,7 @@ func TestEachSwitchLeavesTheOtherAlone(t *testing.T) {
 			turn(t, w, tc.off, false)
 			s.add("a", text("1", 10), delivery("2", 11, "Ana ha hecho una oferta", "x"))
 			s.add("b", delivery("3", 12, "¡Has hecho una venta!", ""))
+			s.add("c", delivery("4", 13, "Ya puedes preparar el paquete", ""))
 			round(t, w)
 			e.expect(t, tc.heard...)
 			e.quiet.expect(t, tc.soft...)
@@ -169,7 +170,7 @@ func TestAMessageFromBeforeGoesAsContext(t *testing.T) {
 	}
 }
 
-func TestWhatMayBeMissingIsNotToldWithEverythingOff(t *testing.T) {
+func TestWhatMayBeMissingIsToldWhateverIsOff(t *testing.T) {
 	t.Parallel()
 	for name, both := range map[string]bool{"both off": true, "only messages": false} {
 		t.Run(name, func(t *testing.T) {
@@ -180,15 +181,14 @@ func TestWhatMayBeMissingIsNotToldWithEverythingOff(t *testing.T) {
 			}
 			w, e := muted(dir, s)
 			turn(t, w, settings.Messages, false)
-			want := []string{"lost", "unreadable"}
 			if both {
 				turn(t, w, settings.Offers, false)
-				want = nil
 			}
 			round(t, w)
 			s.unreadable = []wallapop.Unreadable{{ConversationID: "x"}}
 			round(t, w)
-			e.expectTroubles(t, want...)
+			round(t, w)
+			e.expectTroubles(t, "lost", "unreadable")
 
 			s.err = wallapop.ErrUnauthorized
 			_ = w.Round(t.Context())
@@ -200,6 +200,24 @@ func TestWhatMayBeMissingIsNotToldWithEverythingOff(t *testing.T) {
 			e.expectTroubles(t, "back")
 		})
 	}
+}
+
+func TestASaleThatMayBeMissingIsToldWithBothOff(t *testing.T) {
+	t.Parallel()
+	s, dir := newSite(), t.TempDir()
+	s.add("a", text("0", 0))
+	w, _ := muted(dir, s)
+	round(t, w)
+	turn(t, w, settings.Messages, false)
+	turn(t, w, settings.Offers, false)
+	if err := os.WriteFile(filepath.Join(dir, "inbox.json"), []byte(`{"primed"`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.add("b", delivery("3", 12, "¡Has hecho una venta!", ""))
+	w, e := muted(dir, s)
+	round(t, w)
+	round(t, w)
+	e.expectTroubles(t, "lost")
 }
 
 func TestDamagedSettingsTellEverythingAndAreLoggedOnce(t *testing.T) {
