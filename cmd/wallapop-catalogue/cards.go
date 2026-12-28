@@ -202,7 +202,7 @@ func (b *botState) dropClosed(ctx context.Context, n int, chat, told string) {
 		deal := link.Deal
 		switch {
 		case link.Account != b.accounts[n].Name, link.Chat.ID != chat, deal.Offer.ID == told, prompt.Card == link.Message,
-			!deal.Offer.Closed(), deal.State != inbox.DealOpen, deal.Untold, deal.Outcome != "",
+			!deal.Offer.Closed(), deal.State != inbox.DealOpen, deal.Untold, outcomeOf(deal) != "",
 			slices.ContainsFunc(b.book.Answers(link.Message), func(r inbox.Reply) bool { return r.State != inbox.Sent || !r.Told }):
 			continue
 		}
@@ -210,21 +210,21 @@ func (b *botState) dropClosed(ctx context.Context, n int, chat, told string) {
 	}
 }
 
-// dropCard deletes a card. What the owner may be writing to it still goes to its conversation.
+// dropCard deletes a card. What the owner may be writing to it still goes to its conversation. It is not
+// noted as gone, or it would take the place of a card that can still be answered.
 func (b *botState) dropCard(ctx context.Context, link inbox.Link) {
 	b.tie(link.Message, inbox.Link{Account: link.Account, Chat: link.Chat})
-	b.eraseCard(context.WithoutCancel(ctx), link.Message)
+	b.erase(context.WithoutCancel(ctx), link.Message)
 }
 
-func (b *botState) eraseCard(ctx context.Context, message int64) {
+// erase leaves without buttons what Telegram does not delete, and then answers false.
+func (b *botState) erase(ctx context.Context, message int64) bool {
 	bot := b.bot.To(b.cfg.TelegramChat)
-	if bot.Delete(ctx, message) != nil {
-		_ = bot.EditKeys(ctx, message, nil)
-		return
+	if bot.Delete(ctx, message) == nil {
+		return true
 	}
-	if err := b.book.Gone(message); err != nil {
-		b.log.Error("could not forget a deleted card", "err", err)
-	}
+	_ = bot.EditKeys(ctx, message, nil)
+	return false
 }
 
 // settleCard notes the message a card is in now and removes the one it was in.
@@ -234,14 +234,17 @@ func (b *botState) settleCard(ctx context.Context, id int64, link inbox.Link) {
 	if err := b.book.Replace(old, link); err != nil {
 		b.log.Error("could not save what a message is about", "err", err)
 	}
-	if old != 0 && old != id {
-		b.eraseCard(ctx, old)
+	if old == 0 || old == id || !b.erase(ctx, old) {
+		return
+	}
+	if err := b.book.Gone(old); err != nil {
+		b.log.Error("could not forget a deleted card", "err", err)
 	}
 }
 
 // ask opens a prompt, the only one at a time. Card is 0 when it comes from the menu.
 func (b *botState) ask(ctx context.Context, n int, chat wallapop.Conversation, card int64) error {
-	return b.openPrompt(ctx, "¿Qué le digo a "+bold(personOf(chat))+"?",
+	return b.openPrompt(ctx, "¿Qué le digo a "+bold(personOf(chat))+"?\n"+itemName(chat),
 		inbox.Link{Account: b.accounts[n].Name, Chat: chat, Card: card})
 }
 
@@ -395,7 +398,7 @@ func (b *botState) showIn(reply, card int64) {
 
 // tellApart hangs how a reply ended from what the owner wrote.
 func (b *botState) tellApart(ctx context.Context, r inbox.Reply) (int64, error) {
-	link := inbox.Link{Message: r.Status, Account: r.Account, Chat: r.Chat, Text: r.Outcome}
+	link := inbox.Link{Message: r.Status, Account: r.Account, Chat: r.Chat, Text: outcomeApart(r)}
 	if r.State != inbox.Sent {
 		link.Reply = r.Message
 	}
@@ -492,14 +495,22 @@ func (b *botState) askAgain(ctx context.Context, message int64, r inbox.Reply) e
 	if !r.At.IsZero() {
 		old = "Es de hace " + agoText(time.Since(r.At)) + "."
 	}
+	who := telegram.Escape(personOf(r.Chat))
+	if n, ok := b.accountNamed(r.Account); ok {
+		who = b.whoLine(n, r.Chat)
+	}
 	return b.cover(ctx, card, panel{
-		text: old + " ¿Enviarlo igual?\n\n" + telegram.Escape(telegram.Cut(r.Text, bodyLimit)),
+		text: "¿Enviarlo igual a " + who + "? " + old + "\n\n" + telegram.Escape(telegram.Cut(r.Text, bodyLimit)),
 		keys: keyboard([]telegram.Button{nav("🔁 Sí, enviar", fmt.Sprint(pressAgainYes, " ", r.Message)), nav("‹ Volver", pressCard)}),
 	})
 }
 
 // cover shows a question in a card for a moment. The lock on the cards must be held.
 func (b *botState) cover(ctx context.Context, card inbox.Link, p panel) error {
+	// Closing its prompt later would put the buttons of the card under the question.
+	if asking, ok := b.book.Card(b.book.OpenPrompt()); ok && asking.Message == card.Message {
+		b.closePrompt(ctx)
+	}
 	id, err := b.place(ctx, card.Message, 0, p)
 	if err == nil {
 		b.settleCard(ctx, id, card)

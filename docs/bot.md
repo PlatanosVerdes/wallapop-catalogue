@@ -33,13 +33,14 @@ switches, all on until pressed, and each account has its own:
 | 🔄 Renovar anuncios | The daily pass renews nothing. `/reactivar` and the buttons of a listing still do |
 
 The inbox is still read while a switch is off. Turning it on again tells only what arrives from then on:
-what came in between, or was waiting to be told when it was turned off, never is. A conversation with a
+what came in between, or was waiting to be told when it was turned off, never is. Something from the
+minute before may still be, as the two clocks may differ. A conversation with a
 message and an offer follows both switches, each for its own part. Answering, 📜 Chat and `/mensajes`
 work as always, and how an answer went is always told. So is a session that has to be signed in again.
 The warnings that some message may be missing stop only when both messages and offers are off.
 
-If the switches cannot be read, everything is told but nothing is renewed, until one is pressed or
-💾 Guardar así saves them all on.
+If the switches cannot be read the bot says so once. Everything is told but nothing is renewed, until one
+is pressed or 💾 Guardar así saves them all on.
 
 ## Messages
 
@@ -129,8 +130,9 @@ is shown as Wallapop writes it. If the offer cannot be read, the notice
 comes with the text of the chat and the link, and the card gets its price and buttons once it can: it is
 tried up to 10 times, and again with any news in that conversation.
 
-- Accepting and rejecting ask first. Once accepted, the buyer has 24 hours to buy at that price. The
-  listing is not reserved meanwhile, so somebody else may buy it.
+- Accepting and rejecting ask first, with the listing, the person and the account. Once accepted, the
+  buyer has 24 hours to buy at that price. The listing is not reserved meanwhile, so somebody else may
+  buy it.
 - 💬 asks for an amount, like `95` or `95,50`: more than what is offered, and no more than what you ask.
   Then it asks for a yes.
 
@@ -139,12 +141,12 @@ for you, nothing is sent and the card shows it as it is now. A question takes on
 restart, and pressing it again sends nothing. Nor is anything sent if the session is now of another
 Wallapop user. The card says ⏳ Enviando… meanwhile, and then what Wallapop shows:
 
-- Done: how the offer stands now, without its buttons. Accepting carries no price, so if the buyer changed it at that moment
-  the card warns with both prices.
+- Done: how the offer stands now, without its buttons. Accepting carries no price, so if the buyer
+  changed it at that moment the card warns with both prices.
 - Refused: ⚠️ with the reason, and the buttons again if it still can be answered.
-- Nobody knows, because of a timeout or an error on their side, or because the service stopped halfway: ❓,
-  without buttons, and it has to be checked in Wallapop. The next news about that offer brings the card
-  up to date.
+- Nobody knows, because of a timeout or an error on their side, or because the service stopped halfway:
+  ❓, without buttons, and it has to be checked in Wallapop. The next news about that offer brings the
+  card up to date.
 
 There is one card per offer. A new price or an acceptance rings in a new card that replaces the old one,
 once for each price and even if Wallapop gives no buttons for it; what you did yourself, a rejection or an
@@ -175,19 +177,20 @@ reservation, delete it or, when expired, reactivate it. Opening one asks Wallapo
 what it refuses is not offered. While it refuses everything, as with a request under way, the listing
 says so.
 
-A 💤 listing is counted apart, and has one of two reasons:
+The menu and the account count the same: 💤 inactivos are those over the limit, and caducados all the
+expired ones, renewed or not. The menu has the numbers of the last pass. A 💤 listing has one of two reasons:
 
 - Wallapop keeps it inactive because the account is over its limit of listings. A pass never touches it.
   ▶️ Activar asks first, and then says what Wallapop shows. The call was read from the site's code.
 - It expired and the owner had asked not to renew it.
 
-Wallapop does not let a private account hide a listing, but it hides the expired ones by itself, some
-two months after they were renewed. ⏳ Dejar caducar leaves a listing out of the passes, the daily one
-and `/reactivar`, so it stays visible until then. ♻️ Volver a renovar undoes it, and reactivates it right
-then if it had expired. The choice is in the account's `let_expire.json`, up to 500 listings, and is
-forgotten when the listing is deleted from the bot. If that file cannot be read it is moved aside, and
-nothing is renewed until the bot has said so and for a day after, not to show what was meant to be
-hidden.
+Wallapop does not let a private account hide a listing, but it hides the expired ones by itself, some two
+months after they were renewed. ⏳ Dejar caducar leaves a listing out of the passes, the daily one and
+`/reactivar`, so it stays visible until then. ♻️ Volver a renovar undoes it, and reactivates it right
+then if it had expired. It says so when the renewals of the account are off. The choice is in the
+account's `let_expire.json`, up to 500 listings, and is forgotten when the listing is deleted from the
+bot. If that file cannot be read it is moved aside, and nothing is renewed until the bot has said so and
+for a day after, not to show what was meant to be hidden.
 
 🗑 Borrar varios ticks up to 25 listings and then shows their titles to confirm. Only those are
 deleted, one by one, and any that changed meanwhile is left out. A list older than 10 minutes, from

@@ -166,9 +166,9 @@ func TestAnsweringAnOffer(t *testing.T) {
 		ask, want          []string
 	}{
 		"accept": {"Aceptar", "accept " + offerID, "Oferta aceptada",
-			[]string{"¿Aceptar <b>90 €</b>? Tendrá 24 h para comprar"}, []string{"🤝 Aceptada, tiene 24 h para comprar"}},
+			[]string{"¿Aceptar <b>90 €</b>? Tendrá 24 h para comprar\nDesk &amp; lamp\nAna &lt;3, para south"}, []string{"🤝 Aceptada, tiene 24 h para comprar"}},
 		"decline": {"Rechazar", "decline " + offerID, "Oferta rechazada",
-			[]string{"¿Rechazar <b>90 €</b>?"}, []string{"❌ Rechazada"}},
+			[]string{"¿Rechazar <b>90 €</b>?\nDesk &amp; lamp\nAna &lt;3, para south"}, []string{"❌ Rechazada"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -65,8 +65,12 @@ func openButtons(slug string) []telegram.Button {
 	return []telegram.Button{{Text: "🔗 Ver anuncio", URL: itemURL(slug)}}
 }
 
+func itemName(chat wallapop.Conversation) string {
+	return telegram.Escape(telegram.Cut(cmp.Or(chat.Item, "Anuncio borrado"), nameLimit))
+}
+
 func itemLine(chat wallapop.Conversation) string {
-	line := telegram.Escape(telegram.Cut(cmp.Or(chat.Item, "Anuncio borrado"), nameLimit))
+	line := itemName(chat)
 	if chat.Price.Amount > 0 {
 		line += ", " + telegram.Escape(euros(chat.Price))
 	}
@@ -88,6 +92,11 @@ func (b *botState) whoLine(n int, chat wallapop.Conversation) string {
 // about names the listing first, and then the people.
 func (b *botState) about(n int, chat wallapop.Conversation) string {
 	return itemLine(chat) + "\n" + b.whoLine(n, chat)
+}
+
+// which is about without the price, for where another one matters.
+func (b *botState) which(n int, chat wallapop.Conversation) string {
+	return itemName(chat) + "\n" + b.whoLine(n, chat)
 }
 
 func (b *botState) talkTitle(n int, chat wallapop.Conversation) string {
@@ -220,7 +229,7 @@ func (b *botState) onText(ctx context.Context, req commands.Request) (commands.R
 	late := time.Since(req.Sent) > lateAfter
 	if late {
 		reply.State = inbox.Failed
-		reply.Outcome = "⏳ No enviado: me ha llegado tarde"
+		reply.Outcome = "⏳ " + notSent + " me ha llegado tarde"
 	}
 	taken, err := b.book.Take(reply)
 	if err != nil {
@@ -257,7 +266,7 @@ func (b *botState) deliver(ctx context.Context, r inbox.Reply) {
 	if ctx.Err() != nil {
 		return
 	}
-	failed := func(why string) { b.settle(r, inbox.Failed, "⚠️ No enviado: "+why) }
+	failed := func(why string) { b.settle(r, inbox.Failed, "⚠️ "+notSent+" "+why) }
 
 	n, ok := b.accountNamed(r.Account)
 	if !ok {
@@ -298,7 +307,18 @@ func (b *botState) settle(r inbox.Reply, state inbox.ReplyState, outcome string)
 	}
 }
 
-const maybeSent = "❓ No sé si le ha llegado, compruébalo en Wallapop"
+const (
+	notSent   = "No enviado:"
+	inDoubt   = "No sé si le ha llegado,"
+	maybeSent = "❓ " + inDoubt + " compruébalo en Wallapop"
+)
+
+// outcomeApart is an outcome that names the person, for where no card does.
+func outcomeApart(r inbox.Reply) string {
+	who := bold(personOf(r.Chat))
+	text := strings.Replace(r.Outcome, notSent, "No enviado a "+who+":", 1)
+	return strings.Replace(text, inDoubt, "No sé si le ha llegado a "+who+",", 1)
+}
 
 // settleUnfinished explains what the last stop left halfway. Nothing is sent or deleted by itself.
 func (b *botState) settleUnfinished() {
@@ -306,7 +326,7 @@ func (b *botState) settleUnfinished() {
 		state, outcome := inbox.Unsure, maybeSent
 		if r.State == inbox.Queued {
 			state = inbox.Failed
-			outcome = "⏳ No enviado: me he reiniciado"
+			outcome = "⏳ " + notSent + " me he reiniciado"
 		}
 		b.settle(r, state, outcome)
 	}

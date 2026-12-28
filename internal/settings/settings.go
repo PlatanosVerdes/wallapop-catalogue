@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/atomicfile"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
 type Switch string
@@ -31,7 +32,7 @@ func (s Settings) On(which Switch) bool { return !s[which].Off }
 
 // Muted says whether something of that moment is not to be told.
 func (s Settings) Muted(which Switch, at time.Time) bool {
-	return s[which].Off || at.Before(s[which].Since)
+	return s[which].Off || at.Before(s[which].Since.Add(-wallapop.ClockSlack))
 }
 
 type Store struct {

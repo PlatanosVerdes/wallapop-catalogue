@@ -338,9 +338,9 @@ func TestEveryButtonFits(t *testing.T) {
 		"account": d.accountPanel(1, d.shops[1].items), "item": itemPanel(1, d.shops[1].items[0], false, nil),
 		"pick": d.pickPanel(1, *sel), "confirm": d.confirmDelete(1, *sel),
 		"card": {keys: d.cardKeys(inbox.Link{Message: 1, Chat: chat, URL: chatsURL, Deal: deal},
-			[]inbox.Reply{{Message: math.MaxInt64, State: inbox.Failed}})}, "accept": confirmDeal(inbox.Link{Chat: chat, Deal: deal}, pressAccept),
-		"decline": confirmDeal(inbox.Link{Chat: chat, Deal: deal}, pressDecline),
-		"counter": confirmCounter(inbox.Link{Chat: chat, Deal: deal}, wallapop.Price{Amount: 1e9}),
+			[]inbox.Reply{{Message: math.MaxInt64, State: inbox.Failed}})}, "accept": d.confirmDeal(1, inbox.Link{Chat: chat, Deal: deal}, pressAccept),
+		"decline": d.confirmDeal(1, inbox.Link{Chat: chat, Deal: deal}, pressDecline),
+		"counter": d.confirmCounter(1, inbox.Link{Chat: chat, Deal: deal}, wallapop.Price{Amount: 1e9}),
 	} {
 		for _, row := range p.keys.Rows {
 			for _, b := range row {

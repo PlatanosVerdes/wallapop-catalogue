@@ -241,9 +241,10 @@ func (b *botState) reserve(ctx context.Context, n int, id string, reserved bool)
 // letGo is what the owner lets expire in an account.
 func (b *botState) letGo(n int) map[string]bool { return b.accounts[n].LetGo.State().IDs }
 
-// tellLost says once that the list of what to let expire was lost.
+// tellLost says once what of an account cannot be read: what to let expire, or its settings.
 func (b *botState) tellLost(ctx context.Context) {
 	for n, a := range b.accounts {
+		b.tellDamaged(ctx, n)
 		if !a.LetGo.State().Untold {
 			continue
 		}
@@ -255,6 +256,25 @@ func (b *botState) tellLost(ctx context.Context) {
 		if err != nil {
 			b.log.Error("could not tell that a list was lost", "err", err)
 		}
+	}
+}
+
+func (b *botState) tellDamaged(ctx context.Context, n int) {
+	a := b.accounts[n]
+	_, damaged := a.Settings.Load()
+	if (damaged != nil) == b.book.Damaged(a.Name) {
+		return
+	}
+	var err error
+	if damaged != nil {
+		_, err = b.bot.To(b.cfg.TelegramChat).Send(ctx, "⚠️ No puedo leer los ajustes"+b.ofAccount(n)+
+			". Te aviso de todo y no renuevo nada hasta que los guardes.", keyboard([]telegram.Button{nav("⚙️ Ajustes", settingsView(n)), nav("‹ Menú", viewHome)}))
+	}
+	if err == nil {
+		err = b.book.SetDamaged(a.Name, damaged != nil)
+	}
+	if err != nil {
+		b.log.Error("could not tell that the settings cannot be read", "err", err)
 	}
 }
 
@@ -274,8 +294,8 @@ func (b *botState) itemActions(ctx context.Context, n int, id string) wallapop.A
 	return actions
 }
 
-func confirmActivate(n int, item wallapop.Item) panel {
-	return panel{text: "¿Activar " + bold(item.Title) + "?", keys: keyboard([]telegram.Button{
+func (b *botState) confirmActivate(n int, item wallapop.Item) panel {
+	return panel{text: "¿Activar " + bold(item.Title) + b.ofAccount(n) + "?", keys: keyboard([]telegram.Button{
 		nav("▶️ Sí, activar", fmt.Sprint(viewActivateYes, n, ":", item.ID)),
 		nav("‹ Cancelar", fmt.Sprint(viewItem, n, ":", item.ID)),
 	})}

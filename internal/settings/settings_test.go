@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
 func load(t *testing.T, s *Store) Settings {
@@ -46,7 +48,7 @@ func TestEverythingIsOnUntilChanged(t *testing.T) {
 
 	set(t, s, Messages, true)
 	got = load(t, Open(dir))
-	if !got.On(Messages) || !got.Muted(Messages, old) || got.Muted(Messages, time.Now().Add(time.Second)) || got.Muted(Offers, old) {
+	if !got.On(Messages) || !got.Muted(Messages, old) || got.Muted(Messages, time.Now().Add(-wallapop.ClockSlack/2)) || got.Muted(Offers, old) {
 		t.Errorf("it has %+v", got)
 	}
 	since := got[Messages].Since

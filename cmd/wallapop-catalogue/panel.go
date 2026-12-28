@@ -194,7 +194,7 @@ func (b *botState) onPanel(ctx context.Context, press commands.Press, view strin
 		case viewItem:
 			return "", show(itemPanel(n, item, b.letGo(n)[id], b.itemActions(ctx, n, id)))
 		case viewActivate:
-			return "", show(confirmActivate(n, item))
+			return "", show(b.confirmActivate(n, item))
 		case viewActivateYes:
 			notice, p := b.activate(ctx, n, item)
 			return notice, show(p)
@@ -222,7 +222,8 @@ func (b *botState) onPanel(ctx context.Context, press commands.Press, view strin
 			}
 			return notice, show(itemPanel(n, item, b.letGo(n)[id], nil))
 		}
-		if b.letGo(n)[id] {
+		undone := b.letGo(n)[id]
+		if undone {
 			// The list may be older than its expiry.
 			if items, err = b.load(ctx, n); err != nil {
 				return "", show(b.errorPanel(n, err))
@@ -234,13 +235,16 @@ func (b *botState) onPanel(ctx context.Context, press commands.Press, view strin
 				return "", fmt.Errorf("no lo puedo guardar: %w", err)
 			}
 			if !item.NeedsReactivation() {
-				return "♻️ Se renovará", show(itemPanel(n, item, false, nil))
+				return cmp.Or(b.renewalsOff(n), "♻️ Se renovará"), show(itemPanel(n, item, false, nil))
 			}
 		}
 		if err := b.revive(ctx, n, id); err != nil {
 			return "", show(b.errorPanel(n, err))
 		}
 		notice := "♻️ Reactivado"
+		if off := b.renewalsOff(n); undone && off != "" {
+			notice += ". " + off
+		}
 		if items, err = b.load(ctx, n); err != nil {
 			return notice, show(b.notReloaded(n, item, notice, err))
 		}
@@ -353,20 +357,20 @@ func totals(last reactivate.Result) string {
 	case last.Catalogue == 0:
 		return "Sin anuncios"
 	}
-	line := listingCount(last.Catalogue, last.Inactive+last.LetGo)
+	line := listingCount(last.Catalogue, last.Inactive, last.Expired-len(last.Reactivated)+last.LetGo)
 	if last.Reserved > 0 {
 		line += ", " + count(last.Reserved, "reservado", "reservados")
-	}
-	if left := last.Expired - len(last.Reactivated); left > 0 {
-		line += ", " + count(left, "caducado", "caducados")
 	}
 	return line
 }
 
-func listingCount(all, hidden int) string {
-	line := count(all-hidden, "anuncio", "anuncios")
-	if hidden > 0 {
-		line += ", 💤 " + count(hidden, "inactivo", "inactivos")
+func listingCount(all, inactive, expired int) string {
+	line := count(all-inactive, "anuncio", "anuncios")
+	if inactive > 0 {
+		line += ", 💤 " + count(inactive, "inactivo", "inactivos")
+	}
+	if expired > 0 {
+		line += ", " + count(expired, "caducado", "caducados")
 	}
 	return line
 }
@@ -393,13 +397,16 @@ const listingsShown = 80
 
 func (b *botState) accountPanel(n int, items []wallapop.Item) panel {
 	letGo := b.letGo(n)
-	hidden := 0
+	inactive, expired := 0, 0
 	for _, item := range items {
-		if item.Inactive() || (item.NeedsReactivation() && letGo[item.ID]) {
-			hidden++
+		switch {
+		case item.Inactive():
+			inactive++
+		case item.NeedsReactivation():
+			expired++
 		}
 	}
-	text := "📦 <b>" + telegram.Escape(b.accountName(n)) + "</b>\n" + listingCount(len(items), hidden)
+	text := "📦 <b>" + telegram.Escape(b.accountName(n)) + "</b>\n" + listingCount(len(items), inactive, expired)
 	if len(items) == 0 {
 		text = "📦 <b>" + telegram.Escape(b.accountName(n)) + "</b>\nSin anuncios"
 	}

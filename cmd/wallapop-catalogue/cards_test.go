@@ -493,7 +493,7 @@ func TestTheBookOfTheVersionBefore(t *testing.T) {
 
 	d.press(1001, "again")
 	d.lanes.Wait()
-	wants(t, p.message(1001).text, "Es antiguo. ¿Enviarlo igual", "unsent")
+	wants(t, p.message(1001).text, "¿Enviarlo igual a Ana, para north? Es antiguo.", "unsent")
 	if left := d.tap(t, 1001, "Volver"); left.text == "" || !left.has("Enviar ahora") {
 		t.Errorf("the old failure is now %+v", left)
 	}

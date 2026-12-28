@@ -171,6 +171,8 @@ type pages struct {
 	Litter []Litter `json:"litter,omitempty"`
 	// Alerts are the warnings about a rejected session still standing, by account.
 	Alerts map[string]int64 `json:"alerts,omitempty"`
+	// Damaged are the accounts whose owner knows that their settings cannot be read.
+	Damaged []string `json:"damaged,omitempty"`
 }
 
 // OpenBook always answers a book that works. The error says that the old one was lost.
@@ -197,7 +199,7 @@ func (b *Book) note(edit func(*pages)) error {
 	next := b.pages
 	next.Links, next.Replies = slices.Clone(b.Links), slices.Clone(b.Replies)
 	next.Deletions, next.Litter = slices.Clone(b.Deletions), slices.Clone(b.Litter)
-	next.Alerts = maps.Clone(b.Alerts)
+	next.Alerts, next.Damaged = maps.Clone(b.Alerts), slices.Clone(b.pages.Damaged)
 	edit(&next)
 	next.Links = lastOf(next.Links, linksKept)
 	next.Replies = lastOf(next.Replies, repliesKept)

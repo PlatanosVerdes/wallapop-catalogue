@@ -798,7 +798,7 @@ func TestALateReplyAsksFirst(t *testing.T) {
 		t.Fatalf("a late reply was sent blindly: %v", got)
 	}
 	ask := d.tap(t, late.id, "Enviar ahora")
-	wants(t, ask.text, "Es de hace 3 horas. ¿Enviarlo igual?\n\nhours")
+	wants(t, ask.text, "¿Enviarlo igual a Ana &lt;3, para north? Es de hace 3 horas.\n\nhours")
 	wants(t, d.tap(t, late.id, "Volver").text, "hi", "hours\n⏳ No enviado: me ha llegado tarde")
 	if got := d.shops[0].done(); len(got) != 1 {
 		t.Fatalf("it was sent without a yes: %v", got)

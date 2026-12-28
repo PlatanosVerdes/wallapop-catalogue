@@ -54,7 +54,7 @@ func TestAnExpiredListingLeftAlone(t *testing.T) {
 	}
 	delete(d.shops[1].fail, "reactivate")
 	list := d.tap(t, id, "Otra vez")
-	wants(t, list.text, "1 anuncio, 💤 1 inactivo")
+	wants(t, list.text, "2 anuncios, 1 caducado")
 	if !list.has("💤 Thing <1>") {
 		t.Errorf("the list is %+v", list.keys)
 	}
@@ -91,7 +91,7 @@ func TestThePassCountsTheOnesLeftAloneApart(t *testing.T) {
 	t.Parallel()
 	res := reactivate.Result{Catalogue: 6, LetGo: 2, Inactive: 1}
 	wants(t, outcome(res), "6 anuncios, 💤 2 caducados sin renovar")
-	wants(t, totals(res), "3 anuncios, 💤 3 inactivos")
+	wants(t, totals(res), "5 anuncios, 💤 1 inactivo, 2 caducados")
 	if !res.OK() || strings.Contains(outcome(res), "fallido") {
 		t.Error("they read as failures")
 	}

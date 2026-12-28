@@ -62,6 +62,18 @@ func offLine(a *account.Account) string {
 	return "\n🔕 Apagado: " + strings.Join(off, ", ")
 }
 
+// renewalsOff is empty when they are on.
+func (b *botState) renewalsOff(n int) string {
+	if chosen, _ := b.accounts[n].Settings.Load(); chosen.On(settings.Renewals) {
+		return ""
+	}
+	text := "🔕 Las renovaciones están apagadas"
+	if label := b.label(n); label != "" {
+		text += " en " + telegram.Cut(label, nameLimit)
+	}
+	return text
+}
+
 func (b *botState) onSettings(ctx context.Context, press commands.Press, args []string) (string, error) {
 	show := func(p panel) error { return b.show(ctx, press.Chat, press.Message.MessageID, p) }
 	if len(args) == 0 {

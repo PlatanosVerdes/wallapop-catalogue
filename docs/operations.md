@@ -12,21 +12,22 @@ In `WALLA_DATA_DIR`:
 | `inbox.json` | What was already told: up to 300 conversations, 60 messages each |
 | `let_expire.json` | The listings left to expire (500) |
 | `settings.json` | What is off in the account; not there until something is turned off |
-| `chat.json` | Which conversation each message of the bot is about (500), what the last 100 cards say, the replies written (200), the offers and how answering them went, and any deletion not yet reported |
+| `chat.json` | Which conversation each message of the bot is about (500), what the last 100 cards say, the replies written (200), the offers and how answering them went, any deletion not yet reported, and whose damaged settings were told |
 | `*.unreadable` | One of the last three files that could not be read |
 
-`session.json`, `last_run.json`, `inbox.json`, `let_expire.json` and `settings.json` are per account; `panel.json` and
-`chat.json` are at the root. `chat.json` holds names, messages, the text of offers and replies, so only
-its owner can read it.
+`session.json`, `last_run.json`, `inbox.json`, `let_expire.json` and `settings.json` are per account;
+`panel.json` and `chat.json` are at the root. `chat.json` holds names, messages, the text of offers and
+replies, so only its owner can read it.
 
 An `inbox.json`, `let_expire.json` or `chat.json` that cannot be read is moved to `*.unreadable`, logged,
 and started anew. Without its `chat.json` the bot no longer knows what its older messages are about.
 Without `let_expire.json` nothing is renewed for a day; deleting only that file while its `.unreadable`
 is there counts as losing it again.
 
-A `settings.json` that cannot be read stays where it is and is logged. Meanwhile everything is told and
-nothing is renewed (`settings_lost` in `last_run`), until a switch is pressed in ⚙️ Cuentas or the file is
-mended or deleted. Nothing from before a switch was turned on again is told, by the clock of the machine.
+A `settings.json` that cannot be read stays where it is, is logged and told once in the chat. Meanwhile
+everything is told and nothing is renewed (`settings_lost` in `last_run`), until a switch is pressed in
+⚙️ Cuentas or the file is mended or deleted. Nothing from before a switch was turned on again is told, by
+the clock of the machine less a minute.
 
 Going back to v2026.12.28.3 or older: those versions ignore `settings.json`, so they tell and renew
 everything.

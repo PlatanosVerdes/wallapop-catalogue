@@ -193,6 +193,23 @@ func (b *Book) SetAlert(account string, message int64) error {
 	})
 }
 
+func (b *Book) Damaged(account string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Contains(b.pages.Damaged, account)
+}
+
+func (b *Book) SetDamaged(account string, damaged bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.note(func(p *pages) {
+		p.Damaged = slices.DeleteFunc(p.Damaged, func(other string) bool { return other == account })
+		if damaged {
+			p.Damaged = append(p.Damaged, account)
+		}
+	})
+}
+
 func (b *Book) Throw(messages ...int64) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
