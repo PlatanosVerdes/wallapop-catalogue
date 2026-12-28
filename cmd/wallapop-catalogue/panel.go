@@ -514,7 +514,7 @@ func itemView(a *account.Account, item string) string {
 
 func (b *botState) accountPanel(a *account.Account, items []wallapop.Item, page int) panel {
 	letGo := b.letGo(a)
-	at := pageOfList(len(items), page)
+	at := pageOfList(len(items), page, perPage)
 	var rows [][]telegram.Button
 	for _, item := range inOrder(items, letGo)[at.from:at.to] {
 		rows = append(rows, []telegram.Button{nav(itemLabel(item, letGo[item.ID]), itemView(a, item.ID))})

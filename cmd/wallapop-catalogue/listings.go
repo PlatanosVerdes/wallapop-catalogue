@@ -246,7 +246,7 @@ func (b *botState) takeAsked(a *account.Account, id string) (selection, bool) {
 }
 
 func (b *botState) pickPanel(a *account.Account, sel selection, page int) panel {
-	at := pageOfList(len(sel.items), page)
+	at := pageOfList(len(sel.items), page, perPage)
 	text := "¿Cuáles borro" + b.ofAccount(a) + "?"
 	if note := at.note(); note != "" {
 		text += "\n" + sentence(note)

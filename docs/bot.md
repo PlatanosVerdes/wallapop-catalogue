@@ -112,7 +112,7 @@ is over, unless it has an answer not sent, refused or in doubt.
 Under a card there are Responder, Chat and Wallapop, which opens the offer when there is one, and the
 listing otherwise. A sale has Elegir envío instead. Where the owner is the buyer there is also Hacer oferta.
 
-Mensajes lists the conversations of all the accounts not hidden together, 10 to a page, the newest first, each with
+Mensajes lists the conversations of all the accounts not hidden together, 5 to a page, the newest first, each with
 its time, `Ayer` or its date. 🔵 marks those where the other person wrote last, and Pendientes leaves only
 those. Marcar todo leído takes the marks away until somebody writes again. It stays in the bot: Wallapop is not
 told. The account is named when more than one is shown. If an account cannot be read it says
