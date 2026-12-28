@@ -817,6 +817,11 @@ Desde south
 ⏳ Has ofrecido 7 €
 [Wallapop]{link}
 
+== Pasted listing with an open offer
+**Bici**, 10 €
+**south** ya tiene una oferta por este anuncio
+[Wallapop]{link}
+
 == Pasted listing without offers
 **Bici**, 10 €
 Este anuncio no admite ofertas

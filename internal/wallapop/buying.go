@@ -138,6 +138,8 @@ func (c *Client) staying(from *url.URL) *http.Client {
 type Terms struct {
 	Price    Price
 	CanOffer bool
+	// HasOffer means that one of theirs is still open, and the site takes one at a time.
+	HasOffer bool
 }
 
 // LowestOffer is the least that can be offered for something at this price.
@@ -160,7 +162,7 @@ func (c *Client) Terms(ctx context.Context, itemID string) (Terms, error) {
 	if _, err := c.do(ctx, http.MethodGet, path, nil, nil, &detail); err != nil {
 		return Terms{}, err
 	}
-	terms := Terms{Price: detail.Price, CanOffer: detail.Offer.Action == "MAKE_OFFER"}
+	terms := Terms{Price: detail.Price, CanOffer: detail.Offer.Action == "MAKE_OFFER", HasOffer: detail.Offer.Action == "VIEW_OFFER"}
 	terms.Price.Currency = cmp.Or(terms.Price.Currency, "EUR")
 	if terms.CanOffer && (terms.Price.Cents() <= 0 || terms.Price.Currency != "EUR") {
 		return Terms{}, errors.New("wallapop: a listing that takes offers came without a price in euros")

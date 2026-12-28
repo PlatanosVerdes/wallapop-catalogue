@@ -86,11 +86,12 @@ func TestListing(t *testing.T) {
 func TestTerms(t *testing.T) {
 	t.Parallel()
 	for body, want := range map[string]*Terms{
-		`{"offer_call_to_action":{"action":"MAKE_OFFER"},"product_price":{"amount":10,"currency":"EUR"}}`: {Price{10, "EUR"}, true},
-		`{"offer_call_to_action":{"action":"MAKE_OFFER"},"product_price":{"amount":10.5}}`:                {Price{10.5, "EUR"}, true},
-		`{"offer_call_to_action":{"action":"SEE_OFFER"},"product_price":{"amount":10}}`:                   {Price{10, "EUR"}, false},
-		`{"offer_call_to_action":null,"product_price":{"amount":10}}`:                                     {Price{10, "EUR"}, false},
-		`{}`: {Price{0, "EUR"}, false},
+		`{"offer_call_to_action":{"action":"MAKE_OFFER"},"product_price":{"amount":10,"currency":"EUR"}}`:              {Price{10, "EUR"}, true, false},
+		`{"offer_call_to_action":{"action":"MAKE_OFFER"},"product_price":{"amount":10.5}}`:                             {Price{10.5, "EUR"}, true, false},
+		`{"offer_call_to_action":{"action":"SEE_OFFER"},"product_price":{"amount":10}}`:                                {Price{10, "EUR"}, false, false},
+		`{"offer_call_to_action":{"action":"VIEW_OFFER","parameters":{"offer_id":"x"}},"product_price":{"amount":10}}`: {Price{10, "EUR"}, false, true},
+		`{"offer_call_to_action":null,"product_price":{"amount":10}}`:                                                  {Price{10, "EUR"}, false, false},
+		`{}`: {Price{0, "EUR"}, false, false},
 		`{"offer_call_to_action":{"action":"MAKE_OFFER"}}`:                                                nil,
 		`{"offer_call_to_action":{"action":"MAKE_OFFER"},"product_price":{"amount":10,"currency":"GBP"}}`: nil,
 		`no`: nil,
