@@ -14,6 +14,7 @@ type Kind int
 const (
 	Silent Kind = iota
 	Message
+	// Offer is the last that happened to an offer, also when the owner did it.
 	Offer
 	// OfferNews talks about an offer without saying which, so it is told just as it came.
 	OfferNews
@@ -50,13 +51,13 @@ var systemKinds = map[string]bool{
 }
 
 var (
-	soldText      = regexp.MustCompile(`(?i)\b(ha comprado|han comprado|has vendido|vendid[oa]|ha pagado|nueva venta|venta (realizada|confirmada|completada))\b`)
+	soldText      = regexp.MustCompile(`(?i)\b(ha comprado|han comprado|has vendido|vendid[oa]|ha pagado|hecho una venta|nueva venta|venta (realizada|confirmada|completada))\b`)
 	offerText     = regexp.MustCompile(`(?i)\boferta`)
 	calledOffText = regexp.MustCompile(`(?i)(cancel|rechaz|caduc|expir|devol|reembols)`)
 )
 
-// offerRef tells the offers of a conversation apart. It is not the id the API knows them by.
-func offerRef(m wallapop.ChatMessage) string {
+// OfferID is the offer a message links to, empty when there is none.
+func OfferID(m wallapop.ChatMessage) string {
 	_, rest, _ := strings.Cut(m.OfferURL, "/chat/offer/")
 	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
 		rest = rest[:end]
@@ -83,10 +84,7 @@ func kindOf(chat wallapop.Conversation, m wallapop.ChatMessage) Kind {
 	// Before the rest: a sale can carry its offer's link, and warn that it may be cancelled.
 	case soldText.MatchString(m.Text):
 		return Sale
-	case offerRef(m) != "":
-		if m.Mine {
-			return Silent
-		}
+	case OfferID(m) != "":
 		return Offer
 	case calledOffText.MatchString(m.Text):
 		return Silent
@@ -100,7 +98,7 @@ func kindOf(chat wallapop.Conversation, m wallapop.ChatMessage) Kind {
 }
 
 // sift splits what is new in a conversation into the notices to send and the messages that need
-// none. What was already there says which sale and offers are known.
+// none. What was already there says whether the sale is known.
 func sift(chat wallapop.Conversation, isNew func(wallapop.ChatMessage) bool) (tell []Notice, skip []wallapop.ChatMessage) {
 	messages := slices.Clone(chat.Messages)
 	slices.Reverse(messages)
@@ -108,21 +106,24 @@ func sift(chat wallapop.Conversation, isNew func(wallapop.ChatMessage) bool) (te
 	full := len(messages) >= perChat && isNew(messages[0])
 	chat.Messages = nil
 
-	offers := map[string]bool{}
+	last := map[string]string{}
+	for _, m := range messages {
+		if kindOf(chat, m) == Offer {
+			last[OfferID(m)] = m.ID
+		}
+	}
 	sold, shipping := false, false
 	var before []wallapop.ChatMessage
 	talk := -1
 	for _, m := range messages {
 		kind := kindOf(chat, m)
 		switch {
-		case kind == Offer && offers[offerRef(m)],
+		case kind == Offer && last[OfferID(m)] != m.ID,
 			kind == Sale && sold,
 			kind == Shipping && (sold || shipping):
 			kind = Silent
 		}
 		switch kind {
-		case Offer:
-			offers[offerRef(m)] = true
 		case Sale:
 			sold = true
 		case Shipping:

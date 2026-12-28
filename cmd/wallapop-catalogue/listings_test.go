@@ -321,12 +321,14 @@ func TestEveryButtonFits(t *testing.T) {
 	chat := talkOf(long)
 	sel := newSelection(d.shops[1].items)
 	sel.ticked["item0"] = true
+	deal := inbox.Deal{Offer: wallapop.Offer{ID: long, Price: wallapop.Price{Amount: 1e9}, Accept: true, Decline: true, Counter: true}}
 	for name, p := range map[string]panel{
 		"home": d.homePanel(t.Context()), "talks": d.talksPanel(1, []wallapop.Conversation{chat}), "talk": d.talkPanel(1, chat, 0, sel.at),
 		"account": d.accountPanel(1, d.shops[1].items), "item": itemPanel(1, d.shops[1].items[0], false, nil),
 		"pick": d.pickPanel(1, *sel), "confirm": d.confirmDelete(1, *sel),
-		"card": {keys: d.cardKeys(inbox.Link{Message: 1, Chat: chat, URL: chatsURL, Offer: &wallapop.Offer{}},
-			[]inbox.Reply{{Message: math.MaxInt64, State: inbox.Failed}})}, "reject": d.confirmReject(1, inbox.Link{Chat: chat, Offer: &wallapop.Offer{}}),
+		"card": {keys: d.cardKeys(inbox.Link{Message: 1, Chat: chat, URL: chatsURL, Deal: deal},
+			[]inbox.Reply{{Message: math.MaxInt64, State: inbox.Failed}})}, "accept": d.confirmDeal(1, inbox.Link{Chat: chat, Deal: deal}, pressAccept),
+		"decline": d.confirmDeal(1, inbox.Link{Chat: chat, Deal: deal}, pressDecline),
 	} {
 		for _, row := range p.keys.Rows {
 			for _, b := range row {

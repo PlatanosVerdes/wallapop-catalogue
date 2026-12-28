@@ -1,132 +1,157 @@
 package wallapop
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
-	"time"
+	"strings"
 )
 
 const (
-	PathOffers = "/api/v3/delivery/seller/requests"
-	PathOffer  = "/api/v3/delivery/seller/requests/%s"
-
-	OfferPending = "pending"
+	PathOffer       = "/bff/delivery/offer-details"
+	PathOfferStatus = "/api/v3/delivery/offers/%s/status"
+	PathOfferPrice  = "/api/v3/delivery/offers/%s/offer-price"
 )
 
-// Offer can be rejected from here but not accepted: that takes a drop-off mode and a carrier picked on
-// a screen of theirs.
+// Offer is a price somebody proposes: nobody has paid yet. Its id is the one in the chat's link.
 type Offer struct {
-	ID      string
-	Status  string // "pending", "accepted"...
-	Amount  Price
-	BuyerID string
-	ItemID  string
-	// Items is how many listings came with it, which a bundle may leave out.
-	Items     int
-	Bundle    bool
-	ExpiresAt time.Time
+	ID    string
+	Price Price
+	// Asking is what the seller asks for it all, zero when the site does not say.
+	Asking Price
+	Items  int
+	// Status is the site's own text, in Spanish.
+	Status string
+	// What the user of the session can do now.
+	Accept, Decline, Counter bool
 }
 
-type sellerRequest struct {
-	ID            id    `json:"id"`
-	BuyerUserHash id    `json:"buyer_user_hash"`
-	OfferedPrice  Price `json:"offered_price"`
-	Status        struct {
-		Request string `json:"request"`
-	} `json:"status"`
-	ExpiresAt json.RawMessage `json:"expires_at"`
-	BundleID  id              `json:"bundle_id"`
-	ItemHash  id              `json:"item_hash"`
-	Items     []struct {
-		ItemHash id `json:"item_hash"`
-	} `json:"items"`
+// Answerable means it is the user's turn.
+func (o Offer) Answerable() bool { return o.Accept || o.Decline }
+
+func (o Offer) Rejected() bool { return o.says("rechazad") }
+
+// Closed means nothing else can happen to it.
+func (o Offer) Closed() bool { return o.Rejected() || o.says("caducad") || o.Bought() }
+
+func (o Offer) Bought() bool { return o.says("canjead") }
+
+func (o Offer) Accepted() bool { return SaysAccepted(o.Status) }
+
+// SaysAccepted reads a status, or what the chat says about an offer.
+func SaysAccepted(text string) bool {
+	return strings.Contains(strings.ToLower(text), "oferta aceptada")
 }
 
-// Offers is how to go from a conversation to its offers: the id in a chat's offer link is not known to
-// be theirs.
-func (c *Client) Offers(ctx context.Context, buyerID, itemID string) ([]Offer, error) {
-	if buyerID == "" || itemID == "" {
-		return nil, errors.New("wallapop: offers need a buyer and a listing")
-	}
-	query := url.Values{}
-	query.Set("buyer_user_hash", buyerID)
-	query.Set("item_hash", itemID)
+func (o Offer) says(word string) bool { return strings.Contains(strings.ToLower(o.Status), word) }
 
-	var requests []sellerRequest
-	if _, err := c.do(ctx, http.MethodGet, PathOffers, query, nil, &requests); err != nil {
-		return nil, err
-	}
-	var offers []Offer
-	for _, r := range requests {
-		offer, err := r.offer()
-		if err != nil {
-			return nil, err
-		}
-		offer.BuyerID = cmp.Or(offer.BuyerID, buyerID)
-		offer.ItemID = cmp.Or(offer.ItemID, itemID)
-		offers = append(offers, offer)
-	}
-	return offers, nil
+type offerDetails struct {
+	Info struct {
+		Price struct {
+			Value string `json:"value"`
+		} `json:"price"`
+		ItemsPrice struct {
+			Value string `json:"value"`
+		} `json:"items_price"`
+		Items []json.RawMessage `json:"items"`
+	} `json:"offer_info"`
+	Status struct {
+		Status  string        `json:"status"`
+		Actions []offerAction `json:"actions"`
+	} `json:"offer_status"`
 }
 
-// Offer reads again one that Offers answered.
-func (c *Client) Offer(ctx context.Context, id string) (Offer, error) {
-	path, err := pathWithID(PathOffer, id)
+type offerAction struct {
+	Action struct {
+		Type    string `json:"action_type"`
+		Payload struct {
+			Name        string `json:"name"`
+			Destination string `json:"destination"`
+			Parameters  struct {
+				OfferID id `json:"offer_id"`
+			} `json:"parameters"`
+		} `json:"payload"`
+	} `json:"action"`
+}
+
+func (c *Client) Offer(ctx context.Context, offerID string) (Offer, error) {
+	if offerID == "" {
+		return Offer{}, errors.New("wallapop: no id for an offer")
+	}
+	var details offerDetails
+	if _, err := c.do(ctx, http.MethodGet, PathOffer, url.Values{"offer_id": {offerID}}, nil, &details); err != nil {
+		return Offer{}, err
+	}
+	return details.offer(offerID)
+}
+
+func (d offerDetails) offer(offerID string) (Offer, error) {
+	price, err := ParsePrice(d.Info.Price.Value)
 	if err != nil {
-		return Offer{}, err
+		return Offer{}, fmt.Errorf("reading an offer: %w", err)
 	}
-	var request sellerRequest
-	if _, err := c.do(ctx, http.MethodGet, path, nil, nil, &request); err != nil {
-		return Offer{}, err
+	if d.Status.Status == "" {
+		return Offer{}, errors.New("wallapop: an offer came without status")
 	}
-	return request.offer()
-}
-
-func (r sellerRequest) offer() (Offer, error) {
-	if r.ID == "" || r.Status.Request == "" {
-		return Offer{}, errors.New("wallapop: an offer came without id or status")
+	offer := Offer{ID: offerID, Price: price, Items: len(d.Info.Items), Status: d.Status.Status}
+	if asking, err := ParsePrice(d.Info.ItemsPrice.Value); err == nil {
+		offer.Asking = asking
 	}
-	offer := Offer{
-		ID:        string(r.ID),
-		Status:    r.Status.Request,
-		Amount:    r.OfferedPrice,
-		BuyerID:   string(r.BuyerUserHash),
-		ExpiresAt: looseTime(r.ExpiresAt),
-		ItemID:    string(r.ItemHash),
-		Items:     len(r.Items),
-		Bundle:    r.BundleID != "",
-	}
-	if offer.ItemID == "" && len(r.Items) > 0 {
-		offer.ItemID = string(r.Items[0].ItemHash)
+	for _, a := range d.Status.Actions {
+		payload := a.Action.Payload
+		if about := string(payload.Parameters.OfferID); about != "" && about != offerID {
+			return Offer{}, errors.New("wallapop: an offer came with the actions of another")
+		}
+		switch a.Action.Type + " " + payload.Name + payload.Destination {
+		case "user_action accept_offer":
+			offer.Accept = true
+		case "user_action decline_offer":
+			offer.Decline = true
+		case "native_navigation counter_offer":
+			offer.Counter = true
+		}
 	}
 	return offer, nil
 }
 
-func (c *Client) RejectOffer(ctx context.Context, id string) error {
-	path, err := pathWithID(PathOffer, id)
+// AcceptOffer lets the buyer buy at that price for 24 hours. The listing is not reserved.
+func (c *Client) AcceptOffer(ctx context.Context, offerID string) error {
+	return c.setOfferStatus(ctx, offerID, "ACCEPTED")
+}
+
+func (c *Client) DeclineOffer(ctx context.Context, offerID string) error {
+	return c.setOfferStatus(ctx, offerID, "DECLINED")
+}
+
+func (c *Client) setOfferStatus(ctx context.Context, offerID, status string) error {
+	return c.changeOffer(ctx, PathOfferStatus, offerID, struct {
+		Status string `json:"status"`
+	}{status})
+}
+
+func (c *Client) CounterOffer(ctx context.Context, offerID string, price Price) error {
+	return c.changeOffer(ctx, PathOfferPrice, offerID, struct {
+		Amount   float64 `json:"offer_price_amount"`
+		Currency string  `json:"offer_price_currency"`
+	}{price.Amount, price.Currency})
+}
+
+// changeOffer answers ErrOutcomeUnknown unless the site took it or clearly refused it.
+func (c *Client) changeOffer(ctx context.Context, format, offerID string, body any) error {
+	path, err := pathWithID(format, offerID)
 	if err != nil {
 		return err
 	}
-	body := struct {
-		Status string `json:"status"`
-	}{"rejected"}
 	_, err = c.do(ctx, http.MethodPatch, path, nil, body, nil)
-	return err
-}
-
-// looseTime takes what the web app does, a date or milliseconds; anything else is no date.
-func looseTime(raw json.RawMessage) time.Time {
-	var ms int64
-	if json.Unmarshal(raw, &ms) == nil {
-		return timeFromMillis(ms)
+	var answer *apiError
+	switch {
+	case err == nil, errors.Is(err, ErrUnauthorized), neverLeft(err):
+		return err
+	case errors.As(err, &answer) && answer.Status < 500 && answer.Status != http.StatusRequestTimeout:
+		return err
 	}
-	var at time.Time
-	if json.Unmarshal(raw, &at) == nil {
-		return at
-	}
-	return time.Time{}
+	return fmt.Errorf("%w: %w", ErrOutcomeUnknown, err)
 }

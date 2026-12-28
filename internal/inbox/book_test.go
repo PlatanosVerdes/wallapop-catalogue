@@ -24,7 +24,7 @@ func TestTheBookSurvivesARestart(t *testing.T) {
 	dir := t.TempDir()
 	b := openBook(t, dir)
 	chat := wallapop.Conversation{ID: "c", With: "Ana", Messages: []wallapop.ChatMessage{{Text: "private"}}}
-	if err := b.Tie(Link{Message: 7, Account: "north", Chat: chat, Offer: &wallapop.Offer{ID: "o"}}); err != nil {
+	if err := b.Tie(Link{Message: 7, Account: "north", Chat: chat, Deal: Deal{Offer: wallapop.Offer{ID: "o"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if taken, err := b.Take(Reply{Message: 9, Chat: chat, Text: "hi", State: Queued}); !taken || err != nil {
@@ -36,7 +36,7 @@ func TestTheBookSurvivesARestart(t *testing.T) {
 
 	b = openBook(t, dir)
 	link, ok := b.Find(7)
-	if !ok || link.Account != "north" || link.Chat.With != "Ana" || link.Offer == nil || link.Chat.Messages != nil {
+	if !ok || link.Account != "north" || link.Chat.With != "Ana" || link.Deal.Offer.ID != "o" || link.Chat.Messages != nil {
 		t.Errorf("the link came back as %+v", link)
 	}
 	if taken, _ := b.Take(Reply{Message: 9, State: Queued}); taken {
@@ -175,5 +175,37 @@ func TestOldCardsLoseTheirText(t *testing.T) {
 	}
 	if got := b.Conversations(2); len(got) != 2 || got[0].Chat.ID != fmt.Sprint(textsKept+2) {
 		t.Errorf("the latest are %+v", got)
+	}
+}
+
+func TestAnOfferIsAnsweredOnce(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	b, err := OpenBook(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Tie(Link{Message: 7, Account: "north", Deal: Deal{Offer: wallapop.Offer{ID: "o"}, Outcome: "old"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Tie(Link{Message: 8, Account: "north", Text: "a sale"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.StartAnswer(7); err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range []int64{7, 8, 9} {
+		if err := b.StartAnswer(message); !errors.Is(err, ErrNotThere) {
+			t.Errorf("%d was answered: %v", message, err)
+		}
+	}
+	if b, err = OpenBook(dir); err != nil {
+		t.Fatal(err)
+	}
+	if link, ok := b.Offer("north", "o"); !ok || link.Deal.State != DealAnswering || link.Deal.Outcome != "" {
+		t.Errorf("after a restart it is %+v", link)
+	}
+	if _, ok := b.Offer("south", "o"); ok {
+		t.Error("the offer is of another account")
 	}
 }

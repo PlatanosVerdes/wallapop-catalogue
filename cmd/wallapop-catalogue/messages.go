@@ -101,38 +101,44 @@ func (b *botState) tell(ctx context.Context, n int, notice inbox.Notice) (int, e
 		return len(notice.Messages), nil
 	}
 	first := notice.Messages[0]
-	about := bold(personOf(notice.Chat)) + "\n" + b.about(n, notice.Chat)
-	switch notice.Kind {
-	case inbox.Offer:
-		link.Notice, link.URL = telegram.Cut(first.Text, bodyLimit), offerURL(first.OfferURL)
-		if link.Offer = b.findOffer(ctx, n, notice.Chat, first.Text); link.Offer == nil {
-			link.Text = b.offerText(n, link)
+	if notice.Kind == inbox.Offer {
+		if err := b.tellOffer(ctx, n, notice); err != nil {
+			return 0, err
 		}
-	case inbox.OfferNews, inbox.Sale, inbox.Shipping:
-		title := map[inbox.Kind]string{
-			inbox.OfferNews: "💶 <b>Novedades de una oferta</b>",
-			inbox.Sale:      "💰 <b>Venta</b>",
-			inbox.Shipping:  "📦 <b>Novedades del envío</b>",
-		}[notice.Kind]
-		link.Text = title + ": " + about + "\n\n" + telegram.Escape(cmp.Or(telegram.Cut(first.Text, bodyLimit), onlyInApp))
+		b.lanes.Do(laneOffers, func() { b.recheckOffers(ctx, n, notice.Chat.ID, inbox.OfferID(first)) })
+		return 1, nil
 	}
-	id, err := b.sendCard(ctx, link)
-	if err != nil {
+	about := bold(personOf(notice.Chat)) + "\n" + b.about(n, notice.Chat)
+	title := map[inbox.Kind]string{
+		inbox.OfferNews: "💶 <b>Novedades de una oferta</b>",
+		inbox.Sale:      "💰 <b>Venta</b>",
+		inbox.Shipping:  "📦 <b>Novedades del envío</b>",
+	}[notice.Kind]
+	link.Text = title + ": " + about
+	if paid := b.findPurchase(ctx, n, notice.Chat); paid != nil {
+		link.Text, link.URL = b.paidText(n, notice.Chat, *paid), offerURL(first.OfferURL)
+	}
+	link.Text += "\n\n" + telegram.Escape(cmp.Or(telegram.Cut(first.Text, bodyLimit), onlyInApp))
+	if err := b.sendCard(ctx, link); err != nil {
 		return 0, err
 	}
-	b.lanes.Do(laneOffers, func() { b.recheckOffers(ctx, n, notice.Chat.ID, id) })
+	b.lanes.Do(laneOffers, func() { b.recheckOffers(ctx, n, notice.Chat.ID, "") })
 	return 1, nil
 }
 
-// sendCard sends something apart from the talk, with a card of its own.
-func (b *botState) sendCard(ctx context.Context, link inbox.Link) (int64, error) {
+// sendCard sends something apart from the talk, with a card of its own. It takes the place of the one
+// in the link, if any.
+func (b *botState) sendCard(ctx context.Context, link inbox.Link) error {
 	b.cards.Lock()
 	defer b.cards.Unlock()
-	id, err := b.putCard(ctx, link, nil, loudly, 0)
-	if errors.Is(err, telegram.ErrRefused) {
-		return 0, b.tellRefused(ctx, link)
+	if old, ok := b.book.Card(link.Message); ok {
+		link.Message = old.Message
 	}
-	return id, err
+	err := b.putOffer(ctx, link, loudly)
+	if errors.Is(err, telegram.ErrRefused) {
+		return b.tellRefused(ctx, link)
+	}
+	return err
 }
 
 // tellRefused says that there is something new without its text.
@@ -164,6 +170,10 @@ func (b *botState) onText(ctx context.Context, req commands.Request) (commands.R
 	}
 	if link.Vacation != "" {
 		b.lanes.Do(laneTidy, func() { b.onDay(ctx, req, link.Vacation) })
+		return commands.Reply{}, nil
+	}
+	if link.Counter != "" {
+		b.lanes.Do(laneOffers, func() { b.onCounter(ctx, req, link) })
 		return commands.Reply{}, nil
 	}
 	if req.Args == "" {
@@ -274,6 +284,7 @@ func (b *botState) settleUnfinished() {
 		}
 		b.settle(r, state, outcome)
 	}
+	b.settleDeals()
 	for _, d := range b.book.PendingDeletions() {
 		if !slices.ContainsFunc(d.Items, func(i inbox.Deleted) bool { return i.State == inbox.Waiting || i.State == inbox.Trying }) {
 			continue
@@ -293,7 +304,6 @@ func (b *botState) keepTelling(ctx context.Context) {
 		b.tellPending(ctx)
 		b.lanes.Do(laneTidy, func() { b.sweep(ctx, time.Now().Add(-litterFor)) })
 		b.lanes.Do(laneTidy, func() { b.tellLost(ctx) })
-		b.lanes.Do(laneOffers, func() { b.expireOffers(ctx, time.Now()) })
 		select {
 		case <-ctx.Done():
 			return
@@ -311,6 +321,7 @@ func (b *botState) tellPending(ctx context.Context) {
 		b.lanes.Do(laneOf(r), func() { b.tellReply(ctx, r.Message, how) })
 	}
 	b.lanes.Do(laneTidy, func() { b.askLooseAgain(ctx) })
+	b.lanes.Do(laneOffers, func() { b.tellDeals(ctx) })
 	for _, d := range b.book.PendingDeletions() {
 		if !b.isDeleting(d.ID) {
 			b.lanes.Do(laneDelete, func() { b.finishDeletion(ctx, d.ID) })
@@ -365,8 +376,7 @@ func (b *botState) warn(ctx context.Context, n int, trouble inbox.Trouble, chat 
 	}
 	if chat != nil {
 		link.Text, link.URL = title+"\n\n"+text, chatsURL
-		_, err := b.sendCard(ctx, link)
-		return err
+		return b.sendCard(ctx, link)
 	}
 	id, err := b.bot.To(b.cfg.TelegramChat).Send(ctx, title+"\n\n"+text, keys)
 	if err == nil && trouble == inbox.SessionRejected {
@@ -399,6 +409,10 @@ func (b *botState) sessionBack(ctx context.Context, n int) {
 
 // onNotice takes the presses on messages tied to a conversation.
 func (b *botState) onNotice(ctx context.Context, press commands.Press, verb string) (string, error) {
+	verb, which, _ := strings.Cut(verb, " ")
+	if oldOfferPresses[verb] {
+		return "Eso ya no se hace desde aquí, míralo en Wallapop", nil
+	}
 	link, ok := b.book.Card(press.Message.MessageID)
 	if !ok {
 		return "Ese mensaje es muy antiguo, búscalo en Mensajes", nil
@@ -407,7 +421,6 @@ func (b *botState) onNotice(ctx context.Context, press commands.Press, verb stri
 	if !ok {
 		return "Esa cuenta ya no está", nil
 	}
-	verb, which, _ := strings.Cut(verb, " ")
 	switch verb {
 	case pressAnswer:
 		return "", b.ask(ctx, n, link.Chat, link.Message)
@@ -435,7 +448,7 @@ func (b *botState) onNotice(ctx context.Context, press commands.Press, verb stri
 		}
 		return b.sendAgain(ctx, reply)
 	}
-	return b.onOffer(ctx, n, link, verb)
+	return b.onDeal(ctx, n, link.Message, verb, which)
 }
 
 func (b *botState) dismiss(ctx context.Context, card, reply int64) (string, error) {

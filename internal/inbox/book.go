@@ -34,8 +34,8 @@ type Link struct {
 	// Notice is what Wallapop wrote about an offer, to show it again.
 	Notice string `json:"notice,omitempty"`
 	URL    string `json:"url,omitempty"`
-	// Offer is the one the message can reject, nil when there is none.
-	Offer *wallapop.Offer `json:"offer,omitempty"`
+	// Deal is the price offer of the message, zero when there is none.
+	Deal Deal `json:"deal,omitzero"`
 	// Reply is the unsent reply the message offers to send.
 	Reply int64 `json:"reply,omitempty"`
 	// Text is what the message says, in HTML. Messages of older versions have none, so they cannot be
@@ -48,12 +48,35 @@ type Link struct {
 	Earlier bool   `json:"earlier,omitempty"`
 	// Card is, in a prompt, the message its answer belongs to.
 	Card int64 `json:"card,omitempty"`
+	// Counter is, in a prompt for a price, the offer it is for.
+	Counter string `json:"counter,omitempty"`
 	// Vacation is, in a prompt for a date, whose holidays it is for.
 	Vacation string `json:"vacation,omitempty"`
 	// Moved is the message that took the place of this one.
 	Moved int64 `json:"moved,omitempty"`
 	// Gone is a moved message no longer in the chat.
 	Gone bool `json:"gone,omitempty"`
+}
+
+type DealState string
+
+const (
+	DealOpen DealState = ""
+	// DealAnswering is saved before the call, so one cut short is never taken for not done.
+	DealAnswering DealState = "answering"
+	// DealUnsure is an answer nobody knows whether Wallapop took.
+	DealUnsure DealState = "unsure"
+)
+
+// Deal is a price offer as its card shows it.
+type Deal struct {
+	Offer wallapop.Offer `json:"offer"`
+	State DealState      `json:"state,omitempty"`
+	// Accepted means the buyer can now buy at that price.
+	Accepted bool `json:"accepted,omitempty"`
+	// Outcome is what became of the owner's answer, in HTML, and Untold that Telegram has not taken it.
+	Outcome string `json:"outcome,omitempty"`
+	Untold  bool   `json:"untold,omitempty"`
 }
 
 // Line is a message of a conversation as a card shows it.
@@ -179,7 +202,7 @@ func (b *Book) note(edit func(*pages)) error {
 func (p *pages) dropTexts() {
 	var cards []int
 	for i, l := range p.Links {
-		if l.Text != "" || len(l.Talk) > 0 {
+		if l.Text != "" || l.Notice != "" || len(l.Talk) > 0 {
 			cards = append(cards, i)
 		}
 	}
@@ -255,7 +278,7 @@ func (b *Book) Reply(message int64) (Reply, bool) {
 	return b.Replies[at], true
 }
 
-var ErrNotThere = errors.New("inbox: that reply is not waiting")
+var ErrNotThere = errors.New("inbox: that is not waiting")
 
 // Move takes a reply from one state to another, so only one of two callers gets it.
 func (b *Book) Move(message int64, from, to ReplyState) error {

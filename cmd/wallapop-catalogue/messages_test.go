@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -27,13 +26,19 @@ import (
 
 // fakeShop is one account in a Wallapop that never leaves the test.
 type fakeShop struct {
-	mu      sync.Mutex
-	talks   []wallapop.Conversation
-	offers  map[string]wallapop.Offer
-	items   []wallapop.Item
-	fail    map[string]error // by listing, or by method
-	did     []string
-	sending chan struct{}
+	mu    sync.Mutex
+	talks []wallapop.Conversation
+	// offers are by the id of the chat's link, which purchases do not share.
+	offers    map[string]wallapop.Offer
+	purchases []wallapop.Purchase
+	// lands has an answer to an offer take effect even when it fails, and deaf none when it works.
+	lands, deaf bool
+	// onAnswer runs when an answer to an offer arrives.
+	onAnswer func()
+	items    []wallapop.Item
+	fail     map[string]error // by listing, or by method
+	did      []string
+	sending  chan struct{}
 	// said is what was written in each conversation, oldest first.
 	said map[string][]wallapop.ChatMessage
 	// deleting holds the deletions until it is closed, and onDelete runs in each.
@@ -88,32 +93,60 @@ func (s *fakeShop) say(chat string, messages ...wallapop.ChatMessage) []wallapop
 	return before
 }
 
-func (s *fakeShop) Offers(context.Context, string, string) ([]wallapop.Offer, error) {
+func (s *fakeShop) Purchases(context.Context, string, string) ([]wallapop.Purchase, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.Collect(maps.Values(s.offers)), s.fail["offers"]
+	return slices.Clone(s.purchases), s.fail["purchases"]
 }
 
 func (s *fakeShop) Offer(_ context.Context, id string) (wallapop.Offer, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.offers[id], s.fail["offer"]
+	offer, ok := s.offers[id]
+	if !ok {
+		return wallapop.Offer{}, errors.Join(wallapop.ErrNotFound, s.fail["offer"])
+	}
+	return offer, s.fail["offer"]
 }
 
-func (s *fakeShop) settle(id, status string) {
+func (s *fakeShop) changeOffer(id string, change func(*wallapop.Offer)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	o := s.offers[id]
-	o.Status = status
+	change(&o)
 	s.offers[id] = o
 }
 
-func (s *fakeShop) RejectOffer(_ context.Context, id string) error {
-	err := s.act("reject", id)
-	if err == nil {
-		s.settle(id, "rejected")
+func (s *fakeShop) answer(method, id, status string, price wallapop.Price) error {
+	if s.onAnswer != nil {
+		s.onAnswer()
+	}
+	what := id
+	if price.Amount > 0 {
+		what += " " + euros(price)
+	}
+	err := s.act(method, what)
+	if (err == nil && !s.deaf) || s.lands {
+		s.changeOffer(id, func(o *wallapop.Offer) {
+			o.Accept, o.Decline, o.Counter, o.Status = false, false, false, status
+			if price.Amount > 0 {
+				o.Price = price
+			}
+		})
 	}
 	return err
+}
+
+func (s *fakeShop) AcceptOffer(_ context.Context, id string) error {
+	return s.answer("accept", id, "Pendiente de compra", wallapop.Price{})
+}
+
+func (s *fakeShop) DeclineOffer(_ context.Context, id string) error {
+	return s.answer("decline", id, "Oferta rechazada", wallapop.Price{})
+}
+
+func (s *fakeShop) CounterOffer(_ context.Context, id string, price wallapop.Price) error {
+	return s.answer("counter", id, "Pendiente de respuesta", price)
 }
 
 func (s *fakeShop) MyItems(context.Context) ([]wallapop.Item, error) {

@@ -317,48 +317,6 @@ func TestAnsweringFromTheMenu(t *testing.T) {
 	}
 }
 
-func TestOffersSettleByThemselves(t *testing.T) {
-	t.Parallel()
-	t.Run("sold", func(t *testing.T) {
-		t.Parallel()
-		d, m := withOffers(t, pendingOffer())
-		d.reply(7, m.id, "deal")
-		d.shops[1].settle(requestID, "accepted")
-		d.notice(t, 1, inbox.Notice{Kind: inbox.Sale, Chat: talkOf("c"), Messages: texts("Has vendido")})
-		d.lanes.Wait()
-		after := d.phone.message(m.id)
-		wants(t, after.text, "Está aceptada", "140,50 €", "deal\n✅ Enviado")
-		if after.has("Rechazar") || after.has("Abrir") {
-			t.Errorf("it offers %+v", after.keys)
-		}
-	})
-	t.Run("still pending", func(t *testing.T) {
-		t.Parallel()
-		d, m := withOffers(t, pendingOffer())
-		d.notice(t, 1, inbox.Notice{Kind: inbox.Sale, Chat: talkOf("c"), Messages: texts("Has vendido")})
-		d.lanes.Wait()
-		if !d.phone.message(m.id).has("Rechazar") {
-			t.Error("a pending offer cannot be rejected")
-		}
-	})
-	t.Run("expired", func(t *testing.T) {
-		t.Parallel()
-		offer := pendingOffer()
-		offer.ExpiresAt = time.Now().Add(time.Hour)
-		d, m := withOffers(t, offer)
-		d.expireOffers(t.Context(), time.Now())
-		if !d.phone.message(m.id).has("Rechazar") {
-			t.Error("it expired too soon")
-		}
-		d.expireOffers(t.Context(), time.Now().Add(2*time.Hour))
-		after := d.phone.message(m.id)
-		wants(t, after.text, "Ha caducado")
-		if after.has("Rechazar") || len(d.shops[1].done()) != 0 {
-			t.Errorf("it offers %+v", after.keys)
-		}
-	})
-}
-
 func TestASessionThatWorksAgainSettlesItsWarning(t *testing.T) {
 	t.Parallel()
 	dir, p := t.TempDir(), &phone{}
@@ -515,27 +473,6 @@ func TestALooseTextCanBeSent(t *testing.T) {
 	wants(t, d.phone.toast(), "Ya no encuentro tu mensaje")
 }
 
-// The offer was read before its card moved with an answer that failed.
-func TestAnOfferSettlesInTheCardItHasNow(t *testing.T) {
-	t.Parallel()
-	d, card := withOffers(t, pendingOffer())
-	stale, _ := d.book.Card(card.id)
-	d.shops[1].fail["send"] = errors.New("boom")
-	d.write(7, card.id, "my words", time.Now().Add(-3*time.Hour))
-	d.lanes.Wait()
-	moved := d.phone.last(t)
-	if moved.id == card.id {
-		t.Fatal("it did not move")
-	}
-	d.settleSeen(t.Context(), stale, "⏰", "Ha caducado.")
-	wants(t, d.phone.message(moved.id).text, "Ha caducado.", "my words\n⏳ Me ha llegado tarde")
-	// Whoever comes later finds it settled.
-	d.coverOffer(t.Context(), card.id, requestID, func(link inbox.Link) panel { return d.confirmReject(1, link) })
-	d.settleSeen(t.Context(), stale, "❌", "Ha quedado rechazada.")
-	wants(t, d.phone.message(moved.id).text, "Ha caducado.", "my words")
-	d.expectChat(t, 1, 7)
-}
-
 func TestTheBookOfTheVersionBefore(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -548,7 +485,6 @@ func TestTheBookOfTheVersionBefore(t *testing.T) {
 	}
 	p := &phone{chat: []shown{{id: 1000, text: "old notice"}, {id: 1001, text: "old failure"}, {id: 1002, text: "old offer"}}}
 	d := openDesk(t, dir, p)
-	d.shops[1].offers = map[string]wallapop.Offer{requestID: pendingOffer()}
 	d.settleUnfinished()
 	d.tellPending(context.Background())
 	d.lanes.Wait()
@@ -578,9 +514,14 @@ func TestTheBookOfTheVersionBefore(t *testing.T) {
 		t.Errorf("did %v", got)
 	}
 
-	d.press(1002, pressOfferReject)
-	d.lanes.Wait()
-	wants(t, d.tap(t, 1002, "Sí").text, "Ha quedado rechazada")
+	for _, old := range []string{"reject", "reject!", "offer"} {
+		d.press(1002, old)
+		d.lanes.Wait()
+		wants(t, d.phone.toast(), "míralo en Wallapop")
+	}
+	if got := d.shops[1].done(); p.message(1002).text != "old offer" || len(got) != 0 {
+		t.Errorf("did %v, and the old offer is %+v", got, p.message(1002))
+	}
 }
 
 func TestALongConversationIsOneCard(t *testing.T) {
@@ -804,17 +745,6 @@ func TestTheQuestionAboutALooseTextIsTriedAgain(t *testing.T) {
 	}
 	d.expectChat(t, 1)
 	wants(t, d.phone.last(t).text, "No he enviado nada a nadie")
-}
-
-func TestOfferCardsAreApart(t *testing.T) {
-	t.Parallel()
-	d, offer := withOffers(t, pendingOffer())
-	d.notice(t, 1, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("hi")})
-	d.notice(t, 1, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("well?")})
-	if !d.phone.message(offer.id).has("Rechazar") {
-		t.Error("the offer cannot be rejected")
-	}
-	d.expectChat(t, 2)
 }
 
 func TestOpeningTheConversationOfACard(t *testing.T) {

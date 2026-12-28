@@ -28,8 +28,8 @@ const (
 )
 
 var (
-	// ErrOutcomeUnknown means the message may or may not have been sent: sending it again could repeat it.
-	ErrOutcomeUnknown = errors.New("wallapop: no confirmation, the message may have been sent")
+	// ErrOutcomeUnknown means that what was asked may or may not have been done: asking again could repeat it.
+	ErrOutcomeUnknown = errors.New("wallapop: no confirmation, it may have been done")
 	// ErrOtherUser means the session no longer belongs to the user the conversation is from.
 	ErrOtherUser = errors.New("wallapop: the conversation belongs to another user than the session")
 )
@@ -153,11 +153,16 @@ func publishFailure(err error) error {
 	if errors.As(err, &urlErr) {
 		err = urlErr.Err
 	}
-	var opErr *net.OpError
-	if errors.As(err, &opErr) && opErr.Op == "dial" {
+	if neverLeft(err) {
 		return fmt.Errorf("wallapop: the message was not sent: %w", err)
 	}
 	return fmt.Errorf("%w: %w", ErrOutcomeUnknown, err)
+}
+
+// neverLeft means there was not even a connection.
+func neverLeft(err error) bool {
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr.Op == "dial"
 }
 
 // confirmed reads [1,"Sent","<timetoken>"], or [0,"<reason>","<timetoken>"] for a refusal.
