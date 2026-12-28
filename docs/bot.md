@@ -97,7 +97,8 @@ A price offer and a paid sale are two things, with ids that have nothing to do w
 Nobody has paid yet. Its card says who offers how much and what you ask, and has a button only for what
 Wallapop lets you do right then: ✅ Aceptar, ❌ Rechazar, 💬 Contraofertar. When it is not your turn, or
 the offer is over, it has none and says Wallapop's own status. If the offer cannot be read, the notice
-comes with the text of the chat and the link.
+comes with the text of the chat and the link, and the card gets its price and buttons once it can: it is
+tried up to 10 times, and again with any news in that conversation.
 
 - Accepting and rejecting ask first. Once accepted (🤝), the buyer has 24 hours to buy at that price, and
   the listing is not reserved.
@@ -105,17 +106,20 @@ comes with the text of the chat and the link.
   Then it asks for a yes.
 
 The offer is read again before each step. If its price or its listings changed, or it no longer waits
-for you, nothing is sent and the card shows it as it is now. Each yes is sent once, and the card then says
-what Wallapop shows:
+for you, nothing is sent and the card shows it as it is now. A question takes one yes, also after a
+restart, and pressing it again sends nothing. Nor is anything sent if the session is now of another
+Wallapop user. The card says ⏳ Enviando… meanwhile, and then what Wallapop shows:
 
-- Done: ✅ or ❌, without buttons.
+- Done: ✅ or ❌, without buttons. Accepting carries no price, so if the buyer changed it at that moment
+  the card warns with both prices.
 - Refused: ⚠️ with the reason, and the buttons again if it still can be answered.
 - Nobody knows, because of a timeout or an error on their side, or because the service stopped halfway: ❓,
   without buttons, and it has to be checked in Wallapop. The next news about that offer brings the card
   up to date.
 
-There is one card per offer. A new price or an acceptance rings in a new card that replaces the old one;
-what you did yourself, a rejection or an expiry change it in place. The bot also looks at the other
+There is one card per offer. A new price or an acceptance rings in a new card that replaces the old one,
+once for each price and even if Wallapop gives no buttons for it; what you did yourself, a rejection or an
+expiry change it in place. A change Telegram does not take is tried again. The bot also looks at the other
 offers of a conversation when there is news about an offer or a sale in it. A notice that does not say
 which offer it is about is told as it came. Offers you make as a buyer are not told.
 

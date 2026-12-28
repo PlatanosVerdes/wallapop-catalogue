@@ -137,15 +137,15 @@ func (s *fakeShop) answer(method, id, status string, price wallapop.Price) error
 	return err
 }
 
-func (s *fakeShop) AcceptOffer(_ context.Context, id string) error {
+func (s *fakeShop) AcceptOffer(_ context.Context, _ wallapop.Conversation, id string) error {
 	return s.answer("accept", id, "Pendiente de compra", wallapop.Price{})
 }
 
-func (s *fakeShop) DeclineOffer(_ context.Context, id string) error {
+func (s *fakeShop) DeclineOffer(_ context.Context, _ wallapop.Conversation, id string) error {
 	return s.answer("decline", id, "Oferta rechazada", wallapop.Price{})
 }
 
-func (s *fakeShop) CounterOffer(_ context.Context, id string, price wallapop.Price) error {
+func (s *fakeShop) CounterOffer(_ context.Context, _ wallapop.Conversation, id string, price wallapop.Price) error {
 	return s.answer("counter", id, "Pendiente de respuesta", price)
 }
 

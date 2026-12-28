@@ -185,24 +185,29 @@ func TestAnOfferIsAnsweredOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Tie(Link{Message: 7, Account: "north", Deal: Deal{Offer: wallapop.Offer{ID: "o"}, Outcome: "old"}}); err != nil {
+	if err := b.Tie(Link{Message: 7, Account: "north", Deal: Deal{Offer: wallapop.Offer{ID: "o"}, Outcome: "old", Question: "q"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.Tie(Link{Message: 8, Account: "north", Text: "a sale"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.StartAnswer(7); err != nil {
+	for _, question := range []string{"", "another"} {
+		if err := b.StartAnswer(7, question); !errors.Is(err, ErrNotThere) {
+			t.Errorf("the question %q was answered: %v", question, err)
+		}
+	}
+	if err := b.StartAnswer(7, "q"); err != nil {
 		t.Fatal(err)
 	}
 	for _, message := range []int64{7, 8, 9} {
-		if err := b.StartAnswer(message); !errors.Is(err, ErrNotThere) {
+		if err := b.StartAnswer(message, "q"); !errors.Is(err, ErrNotThere) {
 			t.Errorf("%d was answered: %v", message, err)
 		}
 	}
 	if b, err = OpenBook(dir); err != nil {
 		t.Fatal(err)
 	}
-	if link, ok := b.Offer("north", "o"); !ok || link.Deal.State != DealAnswering || link.Deal.Outcome != "" {
+	if link, ok := b.Offer("north", "o"); !ok || link.Deal.State != DealAnswering || link.Deal.Outcome != "" || link.Deal.Question != "" {
 		t.Errorf("after a restart it is %+v", link)
 	}
 	if _, ok := b.Offer("south", "o"); ok {

@@ -105,7 +105,7 @@ func (b *botState) tell(ctx context.Context, n int, notice inbox.Notice) (int, e
 		if err := b.tellOffer(ctx, n, notice); err != nil {
 			return 0, err
 		}
-		b.lanes.Do(laneOffers, func() { b.recheckOffers(ctx, n, notice.Chat.ID, inbox.OfferID(first)) })
+		b.lanes.Do(laneOffers(n), func() { b.recheckOffers(ctx, n, notice.Chat.ID, inbox.OfferID(first)) })
 		return 1, nil
 	}
 	about := bold(personOf(notice.Chat)) + "\n" + b.about(n, notice.Chat)
@@ -122,7 +122,7 @@ func (b *botState) tell(ctx context.Context, n int, notice inbox.Notice) (int, e
 	if err := b.sendCard(ctx, link); err != nil {
 		return 0, err
 	}
-	b.lanes.Do(laneOffers, func() { b.recheckOffers(ctx, n, notice.Chat.ID, "") })
+	b.lanes.Do(laneOffers(n), func() { b.recheckOffers(ctx, n, notice.Chat.ID, "") })
 	return 1, nil
 }
 
@@ -173,7 +173,9 @@ func (b *botState) onText(ctx context.Context, req commands.Request) (commands.R
 		return commands.Reply{}, nil
 	}
 	if link.Counter != "" {
-		b.lanes.Do(laneOffers, func() { b.onCounter(ctx, req, link) })
+		if n, ok := b.accountNamed(link.Account); ok {
+			b.lanes.Do(laneOffers(n), func() { b.onCounter(ctx, n, req, link) })
+		}
 		return commands.Reply{}, nil
 	}
 	if req.Args == "" {
@@ -321,7 +323,9 @@ func (b *botState) tellPending(ctx context.Context) {
 		b.lanes.Do(laneOf(r), func() { b.tellReply(ctx, r.Message, how) })
 	}
 	b.lanes.Do(laneTidy, func() { b.askLooseAgain(ctx) })
-	b.lanes.Do(laneOffers, func() { b.tellDeals(ctx) })
+	for n := range b.accounts {
+		b.lanes.Do(laneOffers(n), func() { b.tellDeals(ctx, n) })
+	}
 	for _, d := range b.book.PendingDeletions() {
 		if !b.isDeleting(d.ID) {
 			b.lanes.Do(laneDelete, func() { b.finishDeletion(ctx, d.ID) })

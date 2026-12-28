@@ -126,15 +126,15 @@ func (b *Book) Offer(account, offer string) (Link, bool) {
 	return cards[at], true
 }
 
-// StartAnswer notes that an offer is about to be answered, which only one caller gets to do.
-func (b *Book) StartAnswer(message int64) error {
+// StartAnswer spends the question of an offer that is about to be answered.
+func (b *Book) StartAnswer(message int64, question string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	link, ok := b.card(message)
-	if !ok || link.Deal.Offer.ID == "" || link.Deal.State != DealOpen {
+	if !ok || link.Deal.Offer.ID == "" || link.Deal.State != DealOpen || question == "" || link.Deal.Question != question {
 		return ErrNotThere
 	}
-	link.Deal.State, link.Deal.Outcome = DealAnswering, ""
+	link.Deal.State, link.Deal.Question, link.Deal.Outcome = DealAnswering, "", ""
 	return b.change(func(p *pages) { p.tie(link) })
 }
 

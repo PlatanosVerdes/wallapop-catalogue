@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -56,9 +57,9 @@ func (b *botState) contentOf(link inbox.Link) string {
 		return "💬 " + bold(personOf(link.Chat)) + "\n" + b.about(n, link.Chat)
 	case link.Live:
 		return "💬 " + bold(personOf(link.Chat))
-	case link.Deal.Offer.ID != "" && ok:
+	case link.Deal.Read() && ok:
 		return b.dealText(n, link)
-	case link.Text == "" && link.Notice != "" && ok:
+	case link.Text == "" && cmp.Or(link.Deal.Said, link.Notice) != "" && ok:
 		return b.unreadOfferText(n, link)
 	}
 	return link.Text

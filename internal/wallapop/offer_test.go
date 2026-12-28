@@ -18,7 +18,7 @@ func TestOffer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	open := Offer{ID: "offer-1", Price: Price{90, "EUR"}, Asking: Price{1160.5, "EUR"}, Items: 1,
+	open := Offer{ID: "offer-1", Price: Price{90, "EUR"}, Asking: Price{1160.5, "EUR"}, Items: 1, Listings: "Lamp item-1",
 		Status: "Pendiente de respuesta", Accept: true, Decline: true, Counter: true}
 	with := func(change func(*Offer)) *Offer {
 		o := open
@@ -33,6 +33,11 @@ func TestOffer(t *testing.T) {
 	}{
 		"to answer":           {want: &open},
 		"without accepting":   {old: `"accept_offer"`, new: `"something_else"`, want: with(func(o *Offer) { o.Accept = false })},
+		"with one disabled":   {old: `"style": "primary", "state": "enabled"`, new: `"style": "primary", "state": "disabled"`, want: with(func(o *Offer) { o.Accept = false })},
+		"all disabled":        {old: `"enabled"`, new: `"DISABLED"`, want: with(func(o *Offer) { o.Accept, o.Decline, o.Counter = false, false, false })},
+		"another listing":     {old: `"item-1"`, new: `"item-2"`, want: with(func(o *Offer) { o.Listings = "Lamp item-2" })},
+		"another title":       {old: `"Lamp"`, new: `"Bike"`, want: with(func(o *Offer) { o.Listings = "Bike item-1" })},
+		"listings with ids":   {old: `{"title": "Lamp"}`, new: `{"id": 7, "title": "Lamp"}, {"id": "5"}`, want: with(func(o *Offer) { o.Items, o.Listings = 2, "5 7 item-1" })},
 		"without its asking":  {old: `"1.160,50 €"`, new: `null`, want: with(func(o *Offer) { o.Asking = Price{} })},
 		"an odd price":        {old: `"90,00 €"`, new: `"free"`},
 		"another currency":    {old: `"90,00 €"`, new: `"90,00 $"`},
@@ -119,7 +124,11 @@ func TestAnAnswerToAnOfferInDoubt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			calls := 0
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == PathMe {
+					io.WriteString(w, `{"id": "me-1"}`)
+					return
+				}
 				calls++
 				if tc.status == 0 {
 					panic(http.ErrAbortHandler)
@@ -127,12 +136,12 @@ func TestAnAnswerToAnOfferInDoubt(t *testing.T) {
 				w.WriteHeader(tc.status)
 			}))
 			client := newTestClient(srv.URL, &fakeSession{access: "tok"})
-			err := client.AcceptOffer(context.Background(), "o")
+			err := client.AcceptOffer(context.Background(), testConversation, "o")
 			srv.Close()
 			if err == nil || errors.Is(err, ErrOutcomeUnknown) != tc.doubt || calls != 1 {
 				t.Errorf("after %d calls: %v", calls, err)
 			}
-			if err := client.AcceptOffer(context.Background(), "o"); err == nil || errors.Is(err, ErrOutcomeUnknown) {
+			if err := client.AcceptOffer(context.Background(), testConversation, "o"); err == nil || errors.Is(err, ErrOutcomeUnknown) {
 				t.Errorf("with nobody there: %v", err)
 			}
 		})
@@ -149,9 +158,11 @@ func TestWrites(t *testing.T) {
 		"reserve":   {func(c *Client) error { return c.Reserve(context.Background(), "a/b", true) }, `PUT /api/v3/items/a%2Fb/reserve {"reserved":true}`},
 		"unreserve": {func(c *Client) error { return c.Reserve(context.Background(), "a", false) }, `PUT /api/v3/items/a/reserve {"reserved":false}`},
 		"delete":    {func(c *Client) error { return c.DeleteItem(context.Background(), "a") }, `DELETE /api/v3/items/a `},
-		"accept":    {func(c *Client) error { return c.AcceptOffer(context.Background(), "o") }, `PATCH /api/v3/delivery/offers/o/status {"status":"ACCEPTED"}`},
-		"decline":   {func(c *Client) error { return c.DeclineOffer(context.Background(), "o") }, `PATCH /api/v3/delivery/offers/o/status {"status":"DECLINED"}`},
-		"counter": {func(c *Client) error { return c.CounterOffer(context.Background(), "o", Price{95.5, "EUR"}) },
+		"accept":    {func(c *Client) error { return c.AcceptOffer(context.Background(), testConversation, "o") }, `PATCH /api/v3/delivery/offers/o/status {"status":"ACCEPTED"}`},
+		"decline":   {func(c *Client) error { return c.DeclineOffer(context.Background(), testConversation, "o") }, `PATCH /api/v3/delivery/offers/o/status {"status":"DECLINED"}`},
+		"counter": {func(c *Client) error {
+			return c.CounterOffer(context.Background(), testConversation, "o", Price{95.5, "EUR"})
+		},
 			`PATCH /api/v3/delivery/offers/o/offer-price {"offer_price_amount":95.5,"offer_price_currency":"EUR"}`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -159,6 +170,10 @@ func TestWrites(t *testing.T) {
 			var got []string
 			status := http.StatusNoContent
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == PathMe {
+					io.WriteString(w, `{"id": "me-1"}`)
+					return
+				}
 				body, _ := io.ReadAll(r.Body)
 				got = append(got, r.Method+" "+r.URL.EscapedPath()+" "+string(body))
 				w.WriteHeader(status)
@@ -189,6 +204,35 @@ func TestWrites(t *testing.T) {
 	}
 }
 
+func TestAnOfferOfAnotherUserIsLeftAlone(t *testing.T) {
+	t.Parallel()
+	calls := map[string]func(*Client) error{
+		"accept":  func(c *Client) error { return c.AcceptOffer(context.Background(), testConversation, "o") },
+		"decline": func(c *Client) error { return c.DeclineOffer(context.Background(), testConversation, "o") },
+		"counter": func(c *Client) error {
+			return c.CounterOffer(context.Background(), testConversation, "o", Price{95, "EUR"})
+		},
+	}
+	for user, want := range map[string]error{`{"id": "me-2"}`: ErrOtherUser, `{}`: nil, `not json`: nil} {
+		for name, call := range calls {
+			t.Run(name+" "+user, func(t *testing.T) {
+				t.Parallel()
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path != PathMe {
+						t.Errorf("called %s %s", r.Method, r.URL)
+					}
+					io.WriteString(w, user)
+				}))
+				defer srv.Close()
+				err := call(newTestClient(srv.URL, &fakeSession{access: "tok"}))
+				if err == nil || errors.Is(err, ErrOutcomeUnknown) || (want != nil && !errors.Is(err, want)) {
+					t.Errorf("it ended with %v", err)
+				}
+			})
+		}
+	}
+}
+
 func TestEmptyIDsAreRefusedBeforeCalling(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -206,8 +250,8 @@ func TestEmptyIDsAreRefusedBeforeCalling(t *testing.T) {
 	if _, err := client.Offer(ctx, ""); err == nil {
 		t.Error("an offer was asked without id")
 	}
-	if client.DeleteItem(ctx, "") == nil || client.Reserve(ctx, "", true) == nil || client.AcceptOffer(ctx, "") == nil ||
-		client.DeclineOffer(ctx, "") == nil || client.CounterOffer(ctx, "", Price{1, "EUR"}) == nil {
+	if client.DeleteItem(ctx, "") == nil || client.Reserve(ctx, "", true) == nil || client.AcceptOffer(ctx, testConversation, "") == nil ||
+		client.DeclineOffer(ctx, testConversation, "") == nil || client.CounterOffer(ctx, testConversation, "", Price{1, "EUR"}) == nil {
 		t.Error("an empty id was accepted")
 	}
 }

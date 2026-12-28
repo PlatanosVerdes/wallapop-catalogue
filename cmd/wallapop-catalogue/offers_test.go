@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -122,7 +123,7 @@ func TestAnOfferShowsWhatCanBeDone(t *testing.T) {
 			if raw, _ := json.Marshal(m.keys); !strings.Contains(string(raw), offerLink) {
 				t.Errorf("no link to the offer in %s", raw)
 			}
-			for _, verb := range []string{pressAcceptYes + " 9000/1", pressDeclineYes + " 9000/1", pressCounterYes + " 9000/1 9500"} {
+			for _, verb := range []string{pressAcceptYes + " forged", pressDeclineYes + " forged", pressCounterYes + " forged 9500"} {
 				if canPress(d.shops[1].offers[offerID], strings.Fields(verb)[0]) {
 					continue
 				}
@@ -150,7 +151,7 @@ func TestAnOfferThatCannotBeReadIsStillTold(t *testing.T) {
 			m := d.phone.last(t)
 			wants(t, m.text, "Ana &lt;3 ha hecho una oferta de 90,00€.", "Mírala en Wallapop")
 			expectButtons(t, m, false, false, false)
-			d.hit(m.id, pressAcceptYes+" 9000/1")
+			d.hit(m.id, pressAcceptYes+" forged")
 			d.expectDone(t)
 			d.reply(7, m.id, "hello")
 			wants(t, d.phone.message(m.id).text, "ha hecho una oferta", "hello\n✅ Enviado")
@@ -229,10 +230,13 @@ func TestAPriceThatCannotBeProposed(t *testing.T) {
 		wants(t, d.tap(t, m.id, "Otra cantidad").text, "ha hecho una oferta")
 		d.tap(t, m.id, "Cancelar")
 	}
-	// An old or forged button does not get past the limits either.
-	d.hit(m.id, pressCounterYes+" 9000/1 20000")
-	d.hit(m.id, pressCounterYes+" 9000/1")
-	d.hit(m.id, pressCounterYes)
+	// Nor does a forged button.
+	for _, amount := range []string{" 20000", " 9000", " x", ""} {
+		yes := d.proposes(t, m.id, 30, "95").button(t, "Sí")
+		d.hit(m.id, yes[:strings.LastIndexByte(yes, ' ')]+amount)
+		wants(t, d.phone.message(m.id).text, "No he enviado nada")
+		d.tap(t, m.id, "Volver")
+	}
 	d.expectDone(t)
 }
 
@@ -246,6 +250,7 @@ func TestAnOfferIsReadAgainBeforeAnswering(t *testing.T) {
 	}{
 		"another price":    {change: func(o *wallapop.Offer) { o.Price.Amount = 80 }, toast: "ha cambiado", stays: true},
 		"more listings":    {change: func(o *wallapop.Offer) { o.Items = 3 }, toast: "ha cambiado", stays: true},
+		"another listing":  {change: func(o *wallapop.Offer) { o.Listings = "other" }, toast: "ha cambiado", stays: true},
 		"no longer theirs": {change: func(o *wallapop.Offer) { o.Accept, o.Decline, o.Counter = false, false, false }, toast: "ya no espera"},
 		"expired": {change: func(o *wallapop.Offer) {
 			*o = wallapop.Offer{ID: o.ID, Price: o.Price, Items: 1, Status: "Oferta caducada"}
@@ -416,6 +421,7 @@ func TestAnAnswerIsToldOnceTelegramIsBack(t *testing.T) {
 func TestAnOfferKeepsOneCard(t *testing.T) {
 	t.Parallel()
 	d, m := withOffer(t)
+	yes := d.tap(t, m.id, "Aceptar").button(t, "Sí")
 	echo := wallapop.ChatMessage{Mine: true, Text: "Has hecho una contraoferta de 100,00€.", OfferURL: offerLink}
 	d.set(func(o *wallapop.Offer) { o.Price.Amount, o.Accept, o.Decline, o.Counter = 100, false, false, false })
 	d.offerNotice(t, talkOf("c"), echo)
@@ -436,8 +442,8 @@ func TestAnOfferKeepsOneCard(t *testing.T) {
 	expectButtons(t, loud, true, false, true)
 	d.expectChat(t, 1, 7)
 	// A question about the price before may still be on the phone.
-	d.hit(old.id, pressAcceptYes+" 9000/1")
-	wants(t, d.phone.toast(), "ha cambiado")
+	d.hit(old.id, yes)
+	wants(t, d.phone.toast(), "ya no vale")
 	d.expectDone(t, "send c: deal?")
 
 	d.set(func(o *wallapop.Offer) {
@@ -479,6 +485,318 @@ func TestWhatIsNotNewsAboutAnUnknownOffer(t *testing.T) {
 	d.set(func(o *wallapop.Offer) { *o = wallapop.Offer{ID: o.ID, Price: o.Price, Status: "Oferta caducada"} })
 	d.offerSays(t, "La oferta ha caducado")
 	d.expectChat(t, 0)
+}
+
+// question goes as far as what asks for a yes, and answers the button.
+func (d *desk) question(t *testing.T, card int64, button string) string {
+	t.Helper()
+	if button == "Contraofertar" {
+		return d.proposes(t, card, 7, "95").button(t, "Sí")
+	}
+	return d.tap(t, card, button).button(t, "Sí")
+}
+
+func TestAQuestionIsAnsweredOnce(t *testing.T) {
+	t.Parallel()
+	for button, did := range map[string]string{
+		"Aceptar": "accept " + offerID, "Rechazar": "decline " + offerID, "Contraofertar": "counter " + offerID + " 95 €",
+	} {
+		t.Run(button, func(t *testing.T) {
+			t.Parallel()
+			d, m := withOffer(t)
+			for _, verb := range []string{"accept", "decline", "counter"} {
+				d.shops[1].fail[verb] = errors.New("answered 409")
+			}
+			first := d.question(t, m.id, button)
+			d.tap(t, m.id, "Volver")
+			d.question(t, m.id, button)
+			d.hit(m.id, first)
+			wants(t, d.phone.toast(), "ya no vale")
+			d.expectDone(t)
+			second := d.question(t, m.id, button)
+			d.press(m.id, second)
+			d.press(m.id, second)
+			d.lanes.Wait()
+			d.expectDone(t, did)
+			wants(t, d.phone.toast(), "ya no vale")
+			after := d.phone.message(m.id)
+			wants(t, after.text, "Wallapop no lo ha hecho")
+			expectButtons(t, after, true, true, true)
+			d.hit(m.id, d.question(t, m.id, button))
+			d.expectDone(t, did, did)
+		})
+	}
+}
+
+func TestAQuestionOutlivesARestartButNotItsAnswer(t *testing.T) {
+	t.Parallel()
+	dir, p := t.TempDir(), &phone{}
+	d := openDesk(t, dir, p)
+	d.shops[1].offers = map[string]wallapop.Offer{offerID: openOffer()}
+	d.offerSays(t, offerText)
+	m := p.last(t)
+	yes := d.question(t, m.id, "Rechazar")
+	for i, want := range [][]string{{"decline " + offerID}, nil} {
+		d = openDesk(t, dir, p)
+		d.shops[1].offers = map[string]wallapop.Offer{offerID: openOffer()}
+		d.shops[1].fail["decline"] = errors.New("answered 409")
+		d.settleUnfinished()
+		d.hit(m.id, yes)
+		if got := d.shops[1].done(); !slices.Equal(got, want) {
+			t.Errorf("start %d did %q, want %q", i, got, want)
+		}
+	}
+}
+
+func TestAnAnswerUnderWayIsShown(t *testing.T) {
+	t.Parallel()
+	d, m := withOffer(t)
+	var during shown
+	d.shops[1].onAnswer = func() { during = d.phone.message(m.id) }
+	d.hit(m.id, d.question(t, m.id, "Aceptar"))
+	wants(t, during.text, "Enviando…")
+	expectButtons(t, during, false, false, false)
+	if during.has("Sí") {
+		t.Errorf("it can still be pressed: %+v", during.keys)
+	}
+}
+
+const otherOffer = "ffffffff-1111-2222-3333-444455556666"
+
+func TestANewPriceRings(t *testing.T) {
+	t.Parallel()
+	dearer := func(o *wallapop.Offer) { o.Price.Amount = 120 }
+	for name, seen := range map[string]func(*testing.T, *desk){
+		"unseen":            func(*testing.T, *desk) {},
+		"seen by a recheck": func(t *testing.T, d *desk) { d.recheckOffers(t.Context(), 1, "c", "") },
+		"with an offer beside it": func(t *testing.T, d *desk) {
+			d.offerNotice(t, talkOf("c"), wallapop.ChatMessage{ID: "8", Text: "other", OfferURL: "https://wallapop.com/app/chat/offer/" + otherOffer})
+		},
+		"seen while telegram is down": func(t *testing.T, d *desk) {
+			d.phone.set(func(p *phone) { p.status = http.StatusBadGateway })
+			d.recheckOffers(t.Context(), 1, "c", "")
+			d.phone.set(func(p *phone) { p.status = 0 })
+		},
+		"seen by a press": func(t *testing.T, d *desk) {
+			card, _ := d.book.Offer("south", offerID)
+			d.hit(card.Message, pressAccept)
+		},
+		"without actions": func(_ *testing.T, d *desk) {
+			d.set(func(o *wallapop.Offer) { o.Accept, o.Decline, o.Counter = false, false, false })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d, m := withOffer(t)
+			other := openOffer()
+			other.ID = otherOffer
+			d.shops[1].changeOffer(otherOffer, func(o *wallapop.Offer) { *o = other })
+			d.set(dearer)
+			seen(t, d)
+			d.offerSays(t, "Ana <3 now says 120")
+			card, _ := d.book.Offer("south", offerID)
+			if card.Message == m.id {
+				t.Fatal("it did not ring")
+			}
+			wants(t, d.phone.message(card.Message).text, "120 € de 160 €", "Ana &lt;3 now says 120")
+
+			d.offerSays(t, "again")
+			if again, _ := d.book.Offer("south", offerID); again.Message != card.Message {
+				t.Error("the same price rang twice")
+			}
+		})
+	}
+}
+
+func TestTheOwnersPriceDoesNotRing(t *testing.T) {
+	t.Parallel()
+	d, m := withOffer(t)
+	d.hit(m.id, d.question(t, m.id, "Contraofertar"))
+	d.offerNotice(t, talkOf("c"), wallapop.ChatMessage{Mine: true, Text: "Has hecho una contraoferta", OfferURL: offerLink})
+	d.offerSays(t, "Ana <3 is thinking")
+	wants(t, d.phone.message(m.id).text, "Has propuesto 95 €")
+	d.offerSays(t, "¡Oferta aceptada!")
+	if card, _ := d.book.Offer("south", offerID); card.Message == m.id || !card.Deal.Accepted {
+		t.Errorf("the acceptance did not ring: %+v", card.Deal)
+	}
+}
+
+func TestNewsWithoutChangeKeepAnOpenQuestion(t *testing.T) {
+	t.Parallel()
+	d, m := withOffer(t)
+	d.question(t, m.id, "Rechazar")
+	d.offerSays(t, "Ana <3 is waiting")
+	d.recheckOffers(t.Context(), 1, "c", "")
+	d.tellPending(t.Context())
+	d.lanes.Wait()
+	d.tap(t, m.id, "Sí")
+	d.expectDone(t, "decline "+offerID)
+}
+
+func TestAQuietChangeIsShownOnceTelegramIsBack(t *testing.T) {
+	t.Parallel()
+	d, m := withOffer(t)
+	d.set(func(o *wallapop.Offer) { o.Price.Amount = 120 })
+	d.phone.set(func(p *phone) { p.frozen = true })
+	d.recheckOffers(t.Context(), 1, "c", "")
+	d.phone.set(func(p *phone) { p.frozen = false })
+	wants(t, d.phone.message(m.id).text, "90 € de 160 €")
+	d.tellPending(t.Context())
+	d.lanes.Wait()
+	wants(t, d.phone.message(m.id).text, "120 € de 160 €")
+	d.expectChat(t, 1)
+}
+
+func TestAQuietChangeDoesNotBringBackADeletedCard(t *testing.T) {
+	t.Parallel()
+	d, _ := withOffer(t)
+	d.phone.set(func(p *phone) { p.chat[0].gone = true })
+	d.set(func(o *wallapop.Offer) { o.Price.Amount = 120 })
+	d.recheckOffers(t.Context(), 1, "c", "")
+	d.tellPending(t.Context())
+	d.lanes.Wait()
+	d.expectChat(t, 0)
+	d.offerSays(t, "now 120")
+	wants(t, d.phone.last(t).text, "120 € de 160 €")
+}
+
+func TestAnAcceptanceAtAnotherPrice(t *testing.T) {
+	t.Parallel()
+	for name, fail := range map[string]error{"done": nil, "in doubt": wallapop.ErrOutcomeUnknown} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d, m := withOffer(t)
+			yes := d.question(t, m.id, "Aceptar")
+			d.shops[1].fail["accept"], d.shops[1].lands = fail, true
+			d.shops[1].onAnswer = func() { d.set(func(o *wallapop.Offer) { o.Price.Amount = 50 }) }
+			d.hit(m.id, yes)
+			wants(t, d.phone.message(m.id).text, "has dicho que sí a 90 € y Wallapop muestra 50 €", "Compruébalo en Wallapop")
+			d.expectDone(t, "accept "+offerID)
+		})
+	}
+}
+
+func TestAnUnreadOfferGetsItsButtonsLater(t *testing.T) {
+	t.Parallel()
+	for name, retry := range map[string]func(*testing.T, *desk){
+		"by itself":         func(t *testing.T, d *desk) { d.tellPending(t.Context()) },
+		"with other news":   func(t *testing.T, d *desk) { d.recheckOffers(t.Context(), 1, "c", "") },
+		"with its own news": func(t *testing.T, d *desk) { d.offerSays(t, offerText) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := newDesk(t)
+			d.shops[1].offers = map[string]wallapop.Offer{offerID: openOffer()}
+			d.shops[1].fail["offer"] = errors.New("answered 500")
+			d.offerSays(t, offerText)
+			for range 2 {
+				d.tellPending(t.Context())
+				d.lanes.Wait()
+			}
+			m := d.phone.last(t)
+			wants(t, m.text, "ha hecho una oferta", "Mírala en Wallapop")
+			expectButtons(t, m, false, false, false)
+			delete(d.shops[1].fail, "offer")
+			retry(t, d)
+			d.lanes.Wait()
+			m = d.phone.last(t)
+			wants(t, m.text, "90 € de 160 €", "ha hecho una oferta")
+			expectButtons(t, m, true, true, true)
+			d.expectChat(t, 1)
+		})
+	}
+}
+
+func TestAFailedReadKeepsHowAnAnswerWent(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		fail    error
+		price   float64
+		want    string
+		buttons bool
+	}{
+		"done":                   {price: 90, want: "La has aceptado"},
+		"in doubt":               {fail: wallapop.ErrOutcomeUnknown, price: 90, want: "No sé si Wallapop"},
+		"in doubt, dearer since": {fail: wallapop.ErrOutcomeUnknown, price: 120, want: "120 € de 160 €", buttons: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d, m := withOffer(t)
+			d.shops[1].fail["accept"] = tc.fail
+			d.hit(m.id, d.question(t, m.id, "Aceptar"))
+			d.shops[1].fail["offer"] = errors.New("answered 500")
+			d.set(func(o *wallapop.Offer) { o.Price.Amount = tc.price })
+			d.offerSays(t, "news")
+			if !tc.buttons {
+				wants(t, d.phone.last(t).text, "news", tc.want)
+			}
+			delete(d.shops[1].fail, "offer")
+			d.tellPending(t.Context())
+			d.lanes.Wait()
+			after := d.phone.last(t)
+			wants(t, after.text, tc.want)
+			expectButtons(t, after, tc.buttons, tc.buttons, tc.buttons)
+			d.expectChat(t, 1)
+		})
+	}
+}
+
+func TestAnUnreadOfferIsNotTriedForever(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	d.offerSays(t, offerText)
+	for range unreadTries + 5 {
+		d.tellPending(t.Context())
+		d.lanes.Wait()
+	}
+	if card, _ := d.book.Offer("south", offerID); card.Deal.Tries != unreadTries {
+		t.Errorf("it was tried %d times", card.Deal.Tries)
+	}
+	d.expectChat(t, 1)
+}
+
+// slowShop holds the reading of an offer until it is told to go on.
+type slowShop struct {
+	*fakeShop
+	in, hold chan struct{}
+}
+
+func (s slowShop) Offer(ctx context.Context, id string) (wallapop.Offer, error) {
+	close(s.in)
+	<-s.hold
+	return s.fakeShop.Offer(ctx, id)
+}
+
+func TestAnAccountDoesNotWaitForTheOther(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	notice := inbox.Notice{Kind: inbox.Offer, Chat: talkOf("c"), Messages: []wallapop.ChatMessage{{Text: offerText, OfferURL: offerLink}}}
+	for n, s := range d.shops {
+		s.offers = map[string]wallapop.Offer{offerID: openOffer()}
+		s.fail["offer"] = errors.New("answered 500")
+		if _, err := d.tell(t.Context(), n, notice); err != nil {
+			t.Fatal(err)
+		}
+		d.lanes.Wait()
+		delete(s.fail, "offer")
+	}
+	slow := slowShop{d.shops[1], make(chan struct{}), make(chan struct{})}
+	d.open = func(_ context.Context, n int) (shop, error) {
+		if n == 1 {
+			return slow, nil
+		}
+		return d.shops[n], nil
+	}
+	card, _ := d.book.Offer("north", offerID)
+	d.lanes.Do(laneOffers(1), func() { d.tellDeals(t.Context(), 1) })
+	<-slow.in
+	d.tellPending(t.Context())
+	screen := func() string { return d.phone.message(card.Message).text }
+	eventually(t, screen, "90 € de 160 €")
+	d.press(card.Message, pressAccept)
+	eventually(t, screen, "¿Aceptar")
+	close(slow.hold)
+	d.lanes.Wait()
 }
 
 func pendingPurchase() wallapop.Purchase {

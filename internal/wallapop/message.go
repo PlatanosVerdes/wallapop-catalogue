@@ -69,15 +69,8 @@ func (c *Client) SendMessage(ctx context.Context, conv Conversation, text string
 		return errors.New("wallapop: the conversation has no id, channel or recipient, so it cannot be answered")
 	}
 
-	me, err := c.me(ctx)
-	if err != nil {
+	if err := c.checkUser(ctx, conv); err != nil {
 		return err
-	}
-	if me.ID == "" {
-		return fmt.Errorf("wallapop: %s answered no user id", PathMe)
-	}
-	if me.ID != conv.SelfID {
-		return ErrOtherUser
 	}
 	var chat struct {
 		Token string `json:"token"`
@@ -89,11 +82,25 @@ func (c *Client) SendMessage(ctx context.Context, conv Conversation, text string
 		return fmt.Errorf("wallapop: %s answered no token", PathChatToken)
 	}
 
-	target, err := c.publishURL(conv, text, me.ID, chat.Token)
+	target, err := c.publishURL(conv, text, conv.SelfID, chat.Token)
 	if err != nil {
 		return err
 	}
 	return c.publish(ctx, target)
+}
+
+// checkUser answers ErrOtherUser when the session is not of the user whose conversation it is.
+func (c *Client) checkUser(ctx context.Context, conv Conversation) error {
+	me, err := c.me(ctx)
+	switch {
+	case err != nil:
+		return err
+	case me.ID == "":
+		return fmt.Errorf("wallapop: %s answered no user id", PathMe)
+	case me.ID != conv.SelfID:
+		return ErrOtherUser
+	}
+	return nil
 }
 
 func (c *Client) publishURL(conv Conversation, text, selfID, token string) (string, error) {

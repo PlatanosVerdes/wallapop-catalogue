@@ -1,12 +1,14 @@
 package wallapop
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -23,6 +25,8 @@ type Offer struct {
 	// Asking is what the seller asks for it all, zero when the site does not say.
 	Asking Price
 	Items  int
+	// Listings are the ids of what it is about, or their titles where the site gives none.
+	Listings string
 	// Status is the site's own text, in Spanish.
 	Status string
 	// What the user of the session can do now.
@@ -65,14 +69,13 @@ type offerDetails struct {
 }
 
 type offerAction struct {
+	State  string `json:"state"`
 	Action struct {
 		Type    string `json:"action_type"`
 		Payload struct {
-			Name        string `json:"name"`
-			Destination string `json:"destination"`
-			Parameters  struct {
-				OfferID id `json:"offer_id"`
-			} `json:"parameters"`
+			Name        string          `json:"name"`
+			Destination string          `json:"destination"`
+			Parameters  json.RawMessage `json:"parameters"`
 		} `json:"payload"`
 	} `json:"action"`
 }
@@ -100,10 +103,19 @@ func (d offerDetails) offer(offerID string) (Offer, error) {
 	if asking, err := ParsePrice(d.Info.ItemsPrice.Value); err == nil {
 		offer.Asking = asking
 	}
+	var listings []string
+	for _, item := range d.Info.Items {
+		// The title stands in for an id where the site gives none.
+		listings = append(listings, cmp.Or(idIn(item, "item_hash_id"), idIn(item, "item_id"), idIn(item, "id"), idIn(item, "title")))
+	}
 	for _, a := range d.Status.Actions {
 		payload := a.Action.Payload
-		if about := string(payload.Parameters.OfferID); about != "" && about != offerID {
+		if about := idIn(payload.Parameters, "offer_id"); about != "" && about != offerID {
 			return Offer{}, errors.New("wallapop: an offer came with the actions of another")
+		}
+		listings = append(listings, idIn(payload.Parameters, "item_hash_id"), idIn(payload.Parameters, "bundle_id"))
+		if strings.EqualFold(a.State, "disabled") {
+			continue
 		}
 		switch a.Action.Type + " " + payload.Name + payload.Destination {
 		case "user_action accept_offer":
@@ -114,35 +126,40 @@ func (d offerDetails) offer(offerID string) (Offer, error) {
 			offer.Counter = true
 		}
 	}
+	slices.Sort(listings)
+	offer.Listings = strings.TrimSpace(strings.Join(slices.Compact(listings), " "))
 	return offer, nil
 }
 
 // AcceptOffer lets the buyer buy at that price for 24 hours. The listing is not reserved.
-func (c *Client) AcceptOffer(ctx context.Context, offerID string) error {
-	return c.setOfferStatus(ctx, offerID, "ACCEPTED")
+func (c *Client) AcceptOffer(ctx context.Context, conv Conversation, offerID string) error {
+	return c.setOfferStatus(ctx, conv, offerID, "ACCEPTED")
 }
 
-func (c *Client) DeclineOffer(ctx context.Context, offerID string) error {
-	return c.setOfferStatus(ctx, offerID, "DECLINED")
+func (c *Client) DeclineOffer(ctx context.Context, conv Conversation, offerID string) error {
+	return c.setOfferStatus(ctx, conv, offerID, "DECLINED")
 }
 
-func (c *Client) setOfferStatus(ctx context.Context, offerID, status string) error {
-	return c.changeOffer(ctx, PathOfferStatus, offerID, struct {
+func (c *Client) setOfferStatus(ctx context.Context, conv Conversation, offerID, status string) error {
+	return c.changeOffer(ctx, conv, PathOfferStatus, offerID, struct {
 		Status string `json:"status"`
 	}{status})
 }
 
-func (c *Client) CounterOffer(ctx context.Context, offerID string, price Price) error {
-	return c.changeOffer(ctx, PathOfferPrice, offerID, struct {
+func (c *Client) CounterOffer(ctx context.Context, conv Conversation, offerID string, price Price) error {
+	return c.changeOffer(ctx, conv, PathOfferPrice, offerID, struct {
 		Amount   float64 `json:"offer_price_amount"`
 		Currency string  `json:"offer_price_currency"`
 	}{price.Amount, price.Currency})
 }
 
 // changeOffer answers ErrOutcomeUnknown unless the site took it or clearly refused it.
-func (c *Client) changeOffer(ctx context.Context, format, offerID string, body any) error {
+func (c *Client) changeOffer(ctx context.Context, conv Conversation, format, offerID string, body any) error {
 	path, err := pathWithID(format, offerID)
 	if err != nil {
+		return err
+	}
+	if err := c.checkUser(ctx, conv); err != nil {
 		return err
 	}
 	_, err = c.do(ctx, http.MethodPatch, path, nil, body, nil)

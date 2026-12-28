@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -31,7 +32,7 @@ type Link struct {
 	// Account is its name in the settings.
 	Account string                `json:"account"`
 	Chat    wallapop.Conversation `json:"chat"`
-	// Notice is what Wallapop wrote about an offer, to show it again.
+	// Notice is what Wallapop wrote about an offer that cannot be read.
 	Notice string `json:"notice,omitempty"`
 	URL    string `json:"url,omitempty"`
 	// Deal is the price offer of the message, zero when there is none.
@@ -74,10 +75,24 @@ type Deal struct {
 	State DealState      `json:"state,omitempty"`
 	// Accepted means the buyer can now buy at that price.
 	Accepted bool `json:"accepted,omitempty"`
+	// Said is the last the chat wrote about it.
+	Said string `json:"said,omitempty"`
+	// Rung is the price the owner was last told aloud or set, see Ring.
+	Rung string `json:"rung,omitempty"`
+	// Question is what a yes has to carry. It works once.
+	Question string `json:"question,omitempty"`
+	// Tries counts the failed reads of one not read yet.
+	Tries int `json:"tries,omitempty"`
 	// Outcome is what became of the owner's answer, in HTML, and Untold that Telegram has not taken it.
 	Outcome string `json:"outcome,omitempty"`
 	Untold  bool   `json:"untold,omitempty"`
 }
+
+// Read is false while only its id is known.
+func (d Deal) Read() bool { return d.Offer.Price.Currency != "" }
+
+// Ring is what deserves a sound when it changes.
+func (d Deal) Ring() string { return fmt.Sprint(d.Offer.Price.Cents(), " ", d.Accepted) }
 
 // Line is a message of a conversation as a card shows it.
 type Line struct {
@@ -202,7 +217,7 @@ func (b *Book) note(edit func(*pages)) error {
 func (p *pages) dropTexts() {
 	var cards []int
 	for i, l := range p.Links {
-		if l.Text != "" || l.Notice != "" || len(l.Talk) > 0 {
+		if l.Text != "" || l.Notice != "" || l.Deal.Said != "" || len(l.Talk) > 0 {
 			cards = append(cards, i)
 		}
 	}
@@ -216,7 +231,7 @@ func (p *pages) dropTexts() {
 			continue
 		}
 		l.Earlier = l.Earlier || len(l.Talk) > 0
-		l.Text, l.Talk, l.Notice = "", nil, ""
+		l.Text, l.Talk, l.Notice, l.Deal.Said = "", nil, "", ""
 	}
 }
 
