@@ -126,6 +126,7 @@ func TestAnOfferIsReadAgainBeforeActing(t *testing.T) {
 		"another amount":  {change: func(o *wallapop.Offer) { o.Amount.Amount = 14 }, toast: "ha cambiado"},
 		"another buyer":   {change: func(o *wallapop.Offer) { o.BuyerID = "x" }, toast: "ha cambiado"},
 		"another listing": {change: func(o *wallapop.Offer) { o.ItemID = "x" }, toast: "ha cambiado"},
+		"more listings":   {change: func(o *wallapop.Offer) { o.Items = 3 }, toast: "ha cambiado"},
 		"another id":      {change: func(o *wallapop.Offer) { o.ID = "x" }, toast: "ha cambiado"},
 		"expired":         {change: func(o *wallapop.Offer) { o.Status = "expired" }, toast: "ya no está pendiente"},
 		"withdrawn":       {fail: wallapop.ErrNotFound, toast: "ya no está"},
@@ -148,6 +149,34 @@ func TestAnOfferIsReadAgainBeforeActing(t *testing.T) {
 			wants(t, d.phone.toast(), tc.toast)
 			if after.has("rechazar") != tc.stays {
 				t.Errorf("the buttons are %+v", after.keys)
+			}
+		})
+	}
+}
+
+func TestAnOfferForSeveralListingsSaysSo(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		items  int
+		bundle bool
+		want   string
+	}{
+		"one":                       {items: 1},
+		"unknown":                   {},
+		"several":                   {items: 3, want: "Es por 3 anuncios"},
+		"a bundle":                  {items: 2, bundle: true, want: "Es por 2 anuncios"},
+		"a bundle without its size": {items: 1, bundle: true, want: "Es por varios anuncios"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			offer := pendingOffer()
+			offer.Items, offer.Bundle = tc.items, tc.bundle
+			d, m := withOffers(t, offer)
+			for _, text := range []string{m.text, d.tap(t, m.id, "Rechazar").text} {
+				if tc.want == "" && strings.Contains(text, "Es por") {
+					t.Errorf("one listing reads as several:\n%s", text)
+				}
+				wants(t, text, tc.want)
 			}
 		})
 	}

@@ -42,8 +42,8 @@ wallapop-catalogue session import --account work
 
 | Variable | Default | |
 | :--- | :--- | :--- |
-| `WALLA_TELEGRAM_TOKEN` | – | @catapopbot's token (empty = no bot) |
-| `WALLA_TELEGRAM_CHAT` | – | Owner's chat, the only one answered |
+| `WALLA_TELEGRAM_TOKEN` | – | @catapopbot's token (without it and the chat there is no bot, and `/healthz` warns) |
+| `WALLA_TELEGRAM_CHAT` | – | Owner's chat, the only one answered. Only one of the two set is an error |
 | `WALLA_ACCOUNTS` | – | Names of the accounts, comma separated (empty = a single one) |
 | `WALLA_INTERVAL` | `24h` | Time between passes |
 | `WALLA_INBOX` | `on` | `off` stops watching the messages; the menu keeps working |
@@ -71,8 +71,9 @@ Endpoints can be overridden without a rebuild: `WALLA_TELEGRAM_URL`, `WALLA_BASE
   reason (the network, a 5xx, a 403), or the inbox failed three times in a row.
 - `ok` otherwise.
 
-The top `status` is the worst of them, and at least `warn` when Telegram cannot be read for three
-minutes (`bot_failing_since`). `inbox` has when it was last read, the failures in a row and why.
+The top `status` is the worst of them, and at least `warn` when there is no bot (`bot_missing`) or
+Telegram cannot be read for three minutes (`bot_failing_since`, shown from the first failure). `inbox`
+has when it was last read, the failures in a row and why.
 
 Metrics go to the Pushgateway under the job `wallapop-catalogue`: `wallapop_last_run_status`,
 `wallapop_last_run_timestamp`, `wallapop_expired_listings`, `wallapop_reactivated_listings` and

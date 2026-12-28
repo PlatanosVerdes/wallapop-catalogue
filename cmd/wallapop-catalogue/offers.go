@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"net/url"
 	"regexp"
@@ -91,15 +92,16 @@ func (b *botState) offerPanel(n int, link inbox.Link) panel {
 	title, hint := "💶 <b>Oferta</b>", "Acéptala o recházala en Wallapop."
 	open := telegram.Button{Text: "🔗 Abrir en Wallapop", URL: link.URL}
 	first := []telegram.Button{open}
-	expiry := ""
+	extra := ""
 	if link.Offer != nil {
 		title, hint = "💶 <b>Oferta de "+telegram.Escape(euros(link.Offer.Amount))+"</b>", "Para aceptarla, ábrela en Wallapop."
 		first = []telegram.Button{{Text: "❌ Rechazar", Data: pressOfferReject, Style: "danger"}, open}
 		if link.Offer.ExpiresAt.After(time.Now()) {
-			expiry = "\n⏰ Caduca " + when(link.Offer.ExpiresAt, time.Now())
+			extra = "\n⏰ Caduca " + when(link.Offer.ExpiresAt, time.Now())
 		}
+		extra += covers(*link.Offer)
 	}
-	text := title + "\n" + bold(personOf(link.Chat)) + "\n" + b.about(n, link.Chat) + expiry
+	text := title + "\n" + bold(personOf(link.Chat)) + "\n" + b.about(n, link.Chat) + extra
 	if link.Notice != "" {
 		text += "\n\n" + telegram.Escape(link.Notice)
 	}
@@ -184,13 +186,25 @@ func (b *botState) onOffer(ctx context.Context, n int, link inbox.Link, verb str
 }
 
 func sameOffer(a, b wallapop.Offer) bool {
-	return a.ID == b.ID && a.Amount == b.Amount && a.BuyerID == b.BuyerID && a.ItemID == b.ItemID
+	return a.ID == b.ID && a.Amount == b.Amount && a.BuyerID == b.BuyerID && a.ItemID == b.ItemID &&
+		covers(a) == covers(b)
+}
+
+// covers warns that an offer is for more than the listing of its conversation.
+func covers(o wallapop.Offer) string {
+	switch {
+	case o.Items > 1:
+		return fmt.Sprintf("\n📦 <b>Es por %d anuncios</b>, no solo por este.", o.Items)
+	case o.Bundle:
+		return "\n📦 <b>Es por varios anuncios</b>, no solo por este."
+	}
+	return ""
 }
 
 func (b *botState) confirmReject(n int, link inbox.Link) panel {
 	return panel{
 		text: "¿Rechazar la oferta de <b>" + telegram.Escape(euros(link.Offer.Amount)) + "</b> de " +
-			bold(personOf(link.Chat)) + "?\n" + b.about(n, link.Chat),
+			bold(personOf(link.Chat)) + "?\n" + b.about(n, link.Chat) + covers(*link.Offer),
 		keys: keyboard([]telegram.Button{
 			{Text: "❌ Sí, rechazar", Data: pressRejectYes, Style: "danger"},
 			nav("‹ Volver", pressOfferShow),

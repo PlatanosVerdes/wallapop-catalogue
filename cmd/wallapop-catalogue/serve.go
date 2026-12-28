@@ -62,6 +62,9 @@ func serve(ctx context.Context, cfg config.Config, accounts []*account.Account, 
 			b.wake = inboxes.wake
 			health.Inbox = inboxes.status
 		}
+	} else {
+		health.BotMissing = true
+		log.Error("no Telegram token or chat, so there is no bot and nobody is told anything")
 	}
 
 	srv := &http.Server{

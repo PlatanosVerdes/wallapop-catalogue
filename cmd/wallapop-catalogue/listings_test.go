@@ -186,6 +186,28 @@ func TestTheDeletionReportArrives(t *testing.T) {
 			t.Errorf("did %v and told:\n%s", d.shops[1].done(), m.text)
 		}
 	})
+	t.Run("after a restart with all done", func(t *testing.T) {
+		t.Parallel()
+		dir, p := t.TempDir(), &phone{}
+		d := openDesk(t, dir, p)
+		if _, err := d.fresh(t.Context(), "42", 0, d.homePanel()); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.book.AddDeletion(inbox.Deletion{ID: "x", Account: "south", Message: 1000, Items: []inbox.Deleted{
+			{ID: "1", Title: "One", State: inbox.Gone}, {ID: "2", Title: "Two", State: inbox.Kept},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		d = openDesk(t, dir, p)
+		d.settleUnfinished()
+		d.tellPending(t.Context())
+		d.lanes.Wait()
+		report := p.last(t).text
+		wants(t, report, "1 anuncio borrado", "Sin borrar:\n- Two")
+		if strings.Contains(report, "reiniciado") {
+			t.Errorf("a finished deletion reads as cut:\n%s", report)
+		}
+	})
 	t.Run("without knowing", func(t *testing.T) {
 		t.Parallel()
 		d, id, yes := confirming(t, 1)

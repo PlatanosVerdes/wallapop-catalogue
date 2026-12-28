@@ -62,9 +62,11 @@ bot remembers its last 500 messages; to answer an older one, open the conversati
 
 An offer notice has Wallapop's own text, the amount, and a link to accept it there: accepting asks for a
 drop-off mode and a carrier, so it is not done from here. ❌ Rechazar only appears when exactly one
-pending request has that buyer, that listing and that amount. It asks for a second yes and reads the
-offer again before each step: if it changed, was withdrawn or is no longer pending, nothing is done. A
-notice about an offer that does not say which one is told as it came, without that button.
+pending request has that buyer and that listing, and also that amount when the text has one. It asks for
+a second yes and reads the offer again before each step: if it changed, was withdrawn or is no longer
+pending, nothing is done. A notice about an offer that does not say which one is told as it came,
+without that button. When the offer is for several listings, the notice and the confirmation say how
+many, if Wallapop does.
 
 A sale is told once per conversation. Wallapop writes those texts on its servers and its web app does
 not have them, so they are recognised by their words ("has vendido", "ha comprado", "ha pagado"...). If

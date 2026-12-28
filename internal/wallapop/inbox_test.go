@@ -2,6 +2,7 @@ package wallapop
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -56,7 +57,6 @@ func TestInbox(t *testing.T) {
 	wantMessages := []ChatMessage{
 		{ID: "m3", Kind: "delivery_generic", Text: "Ana ha hecho una oferta de 140,00€.", At: time.UnixMilli(1700000003000), OfferURL: "https://wallapop.com/app/chat/offer/offer-1"},
 		{ID: "m2", Mine: true, Kind: "text", Text: "Sí", At: time.UnixMilli(1700000002000)},
-		{ID: "m1", Kind: "text", Text: "¿Disponible?"},
 		{ID: "m0", Kind: "delivery_generic", Text: "Entregado", At: time.UnixMilli(1700000000000)},
 	}
 	if !reflect.DeepEqual(messages, wantMessages) {
@@ -67,12 +67,13 @@ func TestInbox(t *testing.T) {
 	if !reflect.DeepEqual(got.Conversations[1], bare) {
 		t.Errorf("a sale without its item came as %+v", got.Conversations[1])
 	}
-	numbers := Conversation{ID: "33", SelfID: "me-1", WithID: "44", BuyerID: "me-1", Item: "Bike", Messages: []ChatMessage{{ID: "55", Kind: "text", Text: "ok"}}}
+	numbers := Conversation{ID: "33", SelfID: "me-1", WithID: "44", BuyerID: "me-1", Item: "Bike", Messages: []ChatMessage{{ID: "55", Kind: "text", Text: "ok", At: time.UnixMilli(1700000000000)}}}
 	if !reflect.DeepEqual(got.Conversations[2], numbers) {
 		t.Errorf("a purchase with numeric ids came as %+v", got.Conversations[2])
 	}
 
 	unreadable := []Unreadable{
+		{ConversationID: "conv-1", MessageID: "m1"},
 		{ConversationID: "33", MessageID: "56"},
 		{ConversationID: "33"},
 		{ConversationID: "conv-4"},
@@ -81,6 +82,29 @@ func TestInbox(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Unreadable, unreadable) {
 		t.Errorf("unreadable %+v", got.Unreadable)
+	}
+}
+
+func TestAMessageWithoutAUsableDateIsUnreadable(t *testing.T) {
+	t.Parallel()
+	for name, date := range map[string]string{
+		"absent":  `"sent_at":1700000000000`,
+		"null":    `"timestamp":null`,
+		"zero":    `"timestamp":0`,
+		"below 0": `"timestamp":-1`,
+		"text":    `"timestamp":"2026-12-01T10:00:00Z"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var raw inboxConversation
+			if err := json.Unmarshal([]byte(`{"hash":"c","messages":{"messages":[{"id":"m","type":"text","text":"x",`+date+`}]}}`), &raw); err != nil {
+				t.Fatal(err)
+			}
+			conv, unreadable := raw.conversation("me")
+			if len(conv.Messages) != 0 || !reflect.DeepEqual(unreadable, []Unreadable{{ConversationID: "c", MessageID: "m"}}) {
+				t.Errorf("read %+v and not %+v", conv.Messages, unreadable)
+			}
+		})
 	}
 }
 

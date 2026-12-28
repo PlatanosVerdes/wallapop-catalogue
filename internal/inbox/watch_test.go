@@ -523,6 +523,7 @@ func TestALostMemoryStartsAnewAndIsTold(t *testing.T) {
 func TestWhatCannotBeReadIsToldOnceAndStopsNothing(t *testing.T) {
 	t.Parallel()
 	s, e, dir := newSite(), &ear{failAfter: -1}, t.TempDir()
+	s.add("old", text("0", 0))
 	s.unreadable = []wallapop.Unreadable{{ConversationID: "known"}}
 	w := watcher(dir, s, e)
 	round(t, w)
@@ -538,6 +539,66 @@ func TestWhatCannotBeReadIsToldOnceAndStopsNothing(t *testing.T) {
 	round(t, w)
 	round(t, watcher(dir, s, e))
 	e.expectTroubles(t, "unreadable")
+}
+
+func TestManyUnreadablePartsAreToldOnce(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{unreadableKept, unreadableKept + 1, 3 * unreadableKept} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			t.Parallel()
+			s, e := newSite(), &ear{failAfter: -1}
+			s.add("a", text("1", 1))
+			w := watcher(t.TempDir(), s, e)
+			round(t, w)
+			part := func(i int) wallapop.Unreadable {
+				return wallapop.Unreadable{ConversationID: "a", MessageID: fmt.Sprint(i)}
+			}
+			for i := range n {
+				s.unreadable = append(s.unreadable, part(i))
+			}
+			for range 3 {
+				round(t, w)
+			}
+			e.expectTroubles(t, "unreadable a")
+
+			s.unreadable = append(s.unreadable[1:], part(n))
+			for range 3 {
+				round(t, w)
+			}
+			e.expectTroubles(t, "unreadable a")
+			if len(w.memory.Unreadable) != n {
+				t.Errorf("remembers %d parts", len(w.memory.Unreadable))
+			}
+		})
+	}
+}
+
+func TestTheFirstRunWaitsForADate(t *testing.T) {
+	t.Parallel()
+	s, e, dir := newSite(), &ear{failAfter: -1}, t.TempDir()
+	s.unreadable = []wallapop.Unreadable{{ConversationID: "a"}}
+	w := watcher(dir, s, e)
+	for range 2 {
+		if err := w.Round(t.Context()); !errors.Is(err, errNoStart) {
+			t.Fatalf("got %v", err)
+		}
+	}
+	e.expectTroubles(t, "unreadable")
+	if w.Status().Failures != 2 {
+		t.Errorf("status is %+v", w.Status())
+	}
+
+	s.unreadable = nil
+	for i := range 40 {
+		s.add(fmt.Sprint("old", i), text(fmt.Sprint("m", i), i))
+	}
+	w = watcher(dir, s, e)
+	round(t, w)
+	round(t, w)
+	e.expect(t)
+	s.add("old3", text("new", 100))
+	round(t, w)
+	e.expect(t, "old3 message new")
 }
 
 // A page with nothing readable must not hide the ones behind it.

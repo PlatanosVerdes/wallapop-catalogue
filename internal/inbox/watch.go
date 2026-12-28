@@ -69,7 +69,10 @@ type Status struct {
 	Rejected bool `json:"rejected,omitempty"`
 }
 
-var errTelling = errors.New("telling it")
+var (
+	errTelling = errors.New("telling it")
+	errNoStart = errors.New("nothing in the inbox has a date to start from")
+)
 
 func (w *Watcher) Status() Status {
 	w.mu.Lock()
@@ -238,7 +241,7 @@ func (w *Watcher) warnUnreadable(ctx context.Context, seen seen) error {
 	if err := w.warn(ctx, NotReadable, about); err != nil {
 		return err
 	}
-	w.memory.addUnreadable(list)
+	w.memory.addUnreadable(seen.unreadable)
 	return w.memory.save()
 }
 
@@ -251,7 +254,11 @@ func (w *Watcher) prime(ctx context.Context, reader Reader) (bool, error) {
 	for _, chat := range page.Conversations {
 		w.memory.Floor = max(w.memory.Floor, newest(chat))
 	}
-	w.memory.addUnreadable(w.memory.newUnreadable(page.Unreadable))
+	// Without a date to start from, every old conversation would be news once it can be read.
+	if w.memory.Floor == 0 && len(page.Unreadable) > 0 {
+		return true, errors.Join(errNoStart, w.warnUnreadable(ctx, seen{chats: page.Conversations, unreadable: page.Unreadable}))
+	}
+	w.memory.addUnreadable(page.Unreadable)
 	w.memory.Done = w.memory.Floor
 	w.memory.Primed = true
 	if err := w.memory.save(); err != nil {

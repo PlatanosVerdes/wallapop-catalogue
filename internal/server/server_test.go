@@ -206,7 +206,7 @@ func TestHealthWarnsWhenTheBotCannotBeRead(t *testing.T) {
 	}
 	for want, since := range map[string]time.Time{"ok": time.Now().Add(-time.Minute), "warn": time.Now().Add(-5 * time.Minute)} {
 		_, body := get(t, &Health{Accounts: one(dir, store), BotFailing: func() time.Time { return since }})
-		if body["status"] != want || (body["bot_failing_since"] != nil) != (want == "warn") {
+		if body["status"] != want || body["bot_failing_since"] == nil {
 			t.Errorf("failing since %v it reads %v", since, body)
 		}
 	}

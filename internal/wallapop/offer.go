@@ -20,11 +20,14 @@ const (
 // Offer can be rejected from here but not accepted: that takes a drop-off mode and a carrier picked on
 // a screen of theirs.
 type Offer struct {
-	ID        string
-	Status    string // "pending", "accepted"...
-	Amount    Price
-	BuyerID   string
-	ItemID    string
+	ID      string
+	Status  string // "pending", "accepted"...
+	Amount  Price
+	BuyerID string
+	ItemID  string
+	// Items is how many listings came with it, which a bundle may leave out.
+	Items     int
+	Bundle    bool
 	ExpiresAt time.Time
 }
 
@@ -36,6 +39,7 @@ type sellerRequest struct {
 		Request string `json:"request"`
 	} `json:"status"`
 	ExpiresAt json.RawMessage `json:"expires_at"`
+	BundleID  id              `json:"bundle_id"`
 	ItemHash  id              `json:"item_hash"`
 	Items     []struct {
 		ItemHash id `json:"item_hash"`
@@ -93,6 +97,8 @@ func (r sellerRequest) offer() (Offer, error) {
 		BuyerID:   string(r.BuyerUserHash),
 		ExpiresAt: looseTime(r.ExpiresAt),
 		ItemID:    string(r.ItemHash),
+		Items:     len(r.Items),
+		Bundle:    r.BundleID != "",
 	}
 	if offer.ItemID == "" && len(r.Items) > 0 {
 		offer.ItemID = string(r.Items[0].ItemHash)

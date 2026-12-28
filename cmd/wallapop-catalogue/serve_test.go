@@ -34,6 +34,15 @@ type world struct {
 	// answering holds who the session belongs to, which a reply asks first, until it is closed.
 	answering chan struct{}
 	held      int
+	// noBot starts it without the bot, and deaf makes Telegram fail to be read.
+	noBot, deaf bool
+	logged      strings.Builder
+}
+
+func (w *world) Write(line []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.logged.Write(line)
 }
 
 func (w *world) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -41,6 +50,8 @@ func (w *world) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	switch path := r.URL.Path; {
+	case w.deaf && strings.HasSuffix(path, "/getUpdates"):
+		rw.WriteHeader(http.StatusBadGateway)
 	case strings.HasSuffix(path, "/getUpdates"):
 		updates := w.updates
 		w.updates = nil
@@ -141,10 +152,13 @@ func service(t *testing.T, w *world, prepare func(*inbox.Book)) (health func() s
 		TelegramToken: "token", TelegramChat: "42", TelegramURL: srv.URL + "/bot",
 		Inbox: true, InboxEvery: time.Hour, Interval: time.Hour, RetryEvery: time.Hour,
 	}
+	if w.noBot {
+		cfg.TelegramToken, cfg.TelegramChat = "", ""
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	done = make(chan error, 1)
-	go func() { done <- serve(ctx, cfg, accounts, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
+	go func() { done <- serve(ctx, cfg, accounts, slog.New(slog.NewTextHandler(w, nil))) }()
 	health = func() string {
 		resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/healthz", port))
 		if err != nil {
@@ -198,6 +212,24 @@ func TestServeStartsWorksAndStops(t *testing.T) {
 	eventually(t, health, `"status": "ok"`, `"last_read"`)
 	stop()
 	finished(t, done)
+}
+
+func TestABotThatDoesNotWorkIsNotSilent(t *testing.T) {
+	t.Run("missing", func(t *testing.T) {
+		w := &world{noBot: true}
+		health, stop, done := service(t, w, func(*inbox.Book) {})
+		eventually(t, health, `"status": "warn"`, `"bot_missing": true`)
+		w.until(t, "it is logged", func() bool { return strings.Contains(w.logged.String(), "level=ERROR msg=\"no Telegram token or chat") })
+		stop()
+		finished(t, done)
+	})
+	t.Run("unreadable", func(t *testing.T) {
+		w := &world{deaf: true}
+		health, stop, done := service(t, w, func(*inbox.Book) {})
+		eventually(t, health, `"bot_failing_since"`)
+		stop()
+		finished(t, done)
+	})
 }
 
 func TestARejectedSessionRaisesTheAlertAtOnce(t *testing.T) {

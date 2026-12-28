@@ -2,6 +2,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -88,6 +89,9 @@ func Load() (Config, error) {
 	}
 	if v := env("WALLA_INBOX", "on"); v != "on" && v != "off" {
 		return cfg, fmt.Errorf("WALLA_INBOX %q is not on or off", v)
+	}
+	if (cfg.TelegramToken == "") != (cfg.TelegramChat == "") {
+		return cfg, errors.New("WALLA_TELEGRAM_TOKEN and WALLA_TELEGRAM_CHAT go together, and only one is set")
 	}
 	if cfg.MaxPause < cfg.MinPause {
 		return cfg, fmt.Errorf("WALLA_MAX_PAUSE (%s) is below WALLA_MIN_PAUSE (%s)", cfg.MaxPause, cfg.MinPause)

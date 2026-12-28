@@ -43,6 +43,19 @@ func TestSpinningWaitsAreRefused(t *testing.T) {
 	}
 }
 
+func TestTheTokenAndTheChatGoTogether(t *testing.T) {
+	for _, tc := range []struct {
+		token, chat string
+		fails       bool
+	}{{"", "", false}, {"token", "42", false}, {"token", "", true}, {"", "42", true}} {
+		t.Setenv("WALLA_TELEGRAM_TOKEN", tc.token)
+		t.Setenv("WALLA_TELEGRAM_CHAT", tc.chat)
+		if _, err := Load(); (err != nil) != tc.fails {
+			t.Errorf("token %q and chat %q: %v", tc.token, tc.chat, err)
+		}
+	}
+}
+
 func TestAnUnknownSignSchemeIsRefused(t *testing.T) {
 	t.Setenv("WALLA_SIGN_SCHEME", "nope")
 	if _, err := Load(); err == nil {

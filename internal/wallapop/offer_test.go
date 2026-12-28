@@ -25,11 +25,11 @@ func TestOffers(t *testing.T) {
 	}
 
 	want := []Offer{
-		{ID: "offer-1", Status: "pending", Amount: Price{140.5, "EUR"}, BuyerID: "buyer-1", ItemID: "item-1",
+		{ID: "offer-1", Status: "pending", Amount: Price{140.5, "EUR"}, BuyerID: "buyer-1", ItemID: "item-1", Items: 1,
 			ExpiresAt: time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)},
 		{ID: "offer-2", Status: "pending", Amount: Price{130, "EUR"}, BuyerID: "buyer-1", ItemID: "item-2",
 			ExpiresAt: time.UnixMilli(1700000000000)},
-		{ID: "offer-3", Status: "expired", BuyerID: "buyer-1", ItemID: "item-9"},
+		{ID: "offer-3", Status: "expired", BuyerID: "buyer-1", ItemID: "item-9", Items: 2, Bundle: true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %+v\nwant %+v", got, want)

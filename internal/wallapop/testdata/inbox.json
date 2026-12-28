@@ -19,7 +19,7 @@
     },
     {"hash": "conv-2", "channel": "chat.2", "with_user": null, "item": null, "sale": {"seller": {"hash": "me-1"}, "buyer": {"hash": "buyer-2"}}},
     {"hash": 33, "with_user": {"hash": 44}, "item": {"title": "Bike", "is_mine": true}, "sale": {"seller": {"hash": 44}, "buyer": {"hash": "me-1"}},
-      "messages": {"messages": [{"id": 55, "type": "text", "text": "ok"}, {"id": 56, "text": {"odd": true}}, "odd"]}},
+      "messages": {"messages": [{"id": 55, "type": "text", "text": "ok", "timestamp": 1700000000000}, {"id": 56, "text": {"odd": true}}, "odd"]}},
     {"hash": "conv-4", "item": {"price": "free"}},
     {"channel": "chat.without.hash"},
     7

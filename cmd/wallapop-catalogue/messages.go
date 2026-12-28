@@ -330,6 +330,9 @@ func (b *botState) settleUnfinished() {
 		b.settle(r, state, outcome)
 	}
 	for _, d := range b.book.PendingDeletions() {
+		if !slices.ContainsFunc(d.Items, func(i inbox.Deleted) bool { return i.State == inbox.Waiting || i.State == inbox.Trying }) {
+			continue
+		}
 		d.Cut = true
 		if err := b.book.SaveDeletion(d); err != nil {
 			b.log.Error("could not save how a deletion went", "err", err)

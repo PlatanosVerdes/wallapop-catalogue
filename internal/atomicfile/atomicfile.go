@@ -4,6 +4,7 @@ package atomicfile
 import (
 	"errors"
 	"os"
+	"path/filepath"
 )
 
 // Write leaves the file readable only by its owner. Two writers of the same path must take turns.
@@ -13,7 +14,19 @@ func Write(path string, data []byte) error {
 		os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(path))
+}
+
+// syncDir makes a rename survive a power cut.
+func syncDir(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
 }
 
 func writeSynced(path string, data []byte) error {

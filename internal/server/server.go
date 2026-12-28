@@ -17,7 +17,8 @@ type Health struct {
 	WarnBefore time.Duration
 	NextRun    func(account string) time.Time
 	// Inbox is nil when the conversations are not watched.
-	Inbox func(account string) (inbox.Status, bool)
+	Inbox      func(account string) (inbox.Status, bool)
+	BotMissing bool
 	// BotFailing is since when Telegram cannot be read, zero while it can. Nil without a bot.
 	BotFailing func() time.Time
 }
@@ -26,6 +27,7 @@ type payload struct {
 	// Status is the worst of the accounts.
 	Status     string    `json:"status"`
 	Version    string    `json:"version"`
+	BotMissing bool      `json:"bot_missing,omitempty"`
 	BotFailing time.Time `json:"bot_failing_since,omitzero"`
 	Accounts   []state   `json:"accounts"`
 }
@@ -52,7 +54,7 @@ func (h *Health) Handler() http.Handler {
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		// Always 200: the blackbox probe reads anything else as down. The session alert
 		// comes from wallapop_last_run_status.
-		body := payload{Status: "ok", Version: h.Version}
+		body := payload{Status: "ok", Version: h.Version, BotMissing: h.BotMissing}
 		for _, a := range h.Accounts {
 			st := h.check(a)
 			if st.Status == "down" || body.Status == "ok" {
@@ -61,12 +63,11 @@ func (h *Health) Handler() http.Handler {
 			body.Accounts = append(body.Accounts, st)
 		}
 		if h.BotFailing != nil {
-			if since := h.BotFailing(); !since.IsZero() && time.Since(since) >= botWarnAfter {
-				body.BotFailing = since
-				if body.Status == "ok" {
-					body.Status = "warn"
-				}
-			}
+			body.BotFailing = h.BotFailing()
+		}
+		failing := !body.BotFailing.IsZero() && time.Since(body.BotFailing) >= botWarnAfter
+		if body.Status == "ok" && (body.BotMissing || failing) {
+			body.Status = "warn"
 		}
 
 		w.Header().Set("Content-Type", "application/json")

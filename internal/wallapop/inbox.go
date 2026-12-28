@@ -154,7 +154,7 @@ func (raw inboxConversation) conversation(self string) (conv Conversation, unrea
 	}
 	for _, rawMessage := range raw.Messages.Messages {
 		var m inboxMessage
-		if json.Unmarshal(rawMessage, &m) != nil {
+		if json.Unmarshal(rawMessage, &m) != nil || m.Timestamp <= 0 {
 			unreadable = append(unreadable, Unreadable{ConversationID: conv.ID, MessageID: idIn(rawMessage, "id")})
 			continue
 		}

@@ -60,19 +60,32 @@ func (m *memory) save() error { return save(m.path, m) }
 
 // newUnreadable leaves out what was told. Those without any id cannot be told apart, so only the first
 // counts.
-func (m *memory) newUnreadable(list []wallapop.Unreadable) []wallapop.Unreadable {
+func (m *memory) newUnreadable(read []wallapop.Unreadable) []wallapop.Unreadable {
+	return without(read, m.Unreadable)
+}
+
+// addUnreadable keeps all of the last read, however long: what it forgot would be told again each round.
+func (m *memory) addUnreadable(read []wallapop.Unreadable) {
+	read = without(read, nil)
+	old := without(m.Unreadable, read)
+	room := max(0, unreadableKept-len(read))
+	m.Unreadable = append(old[max(0, len(old)-room):], read...)
+}
+
+// without answers the list with neither the known ones nor repetitions.
+func without(list, known []wallapop.Unreadable) []wallapop.Unreadable {
+	skip := make(map[wallapop.Unreadable]bool, len(known))
+	for _, u := range known {
+		skip[u] = true
+	}
 	var out []wallapop.Unreadable
 	for _, u := range list {
-		if !slices.Contains(m.Unreadable, u) && !slices.Contains(out, u) {
+		if !skip[u] {
+			skip[u] = true
 			out = append(out, u)
 		}
 	}
 	return out
-}
-
-func (m *memory) addUnreadable(list []wallapop.Unreadable) {
-	m.Unreadable = append(m.Unreadable, list...)
-	m.Unreadable = m.Unreadable[max(0, len(m.Unreadable)-unreadableKept):]
 }
 
 func (m *memory) isNew(chat string, msg wallapop.ChatMessage) bool {
