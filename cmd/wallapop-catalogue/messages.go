@@ -76,13 +76,13 @@ func itemLine(chat wallapop.Conversation) string {
 }
 
 // whoLine names the person and the account, and says when the owner is the one buying.
-func (b *botState) whoLine(a *account.Account, chat wallapop.Conversation) string {
+func (b *botState) whoLine(a *account.Account, chat wallapop.Conversation, link string) string {
 	line := personOf(chat)
 	if !chat.Mine {
 		line += " (vende)"
 	}
 	if label := b.label(a); label != "" {
-		line += ", para " + label
+		line += ", " + link + " " + label
 	}
 	return telegram.Escape(telegram.Cut(line, 2*nameLimit))
 }
@@ -102,11 +102,11 @@ func (b *botState) people(a *account.Account, chat wallapop.Conversation) string
 	if chat.ID == "" {
 		return b.fromLine(a, chat)
 	}
-	return "\n" + b.whoLine(a, chat)
+	return "\n" + b.whoLine(a, chat, "para")
 }
 
 func (b *botState) talkTitle(a *account.Account, chat wallapop.Conversation) string {
-	return "💬 <b>" + b.whoLine(a, chat) + "</b>\n" + itemLine(chat)
+	return "💬 <b>" + b.whoLine(a, chat, "para") + "</b>\n" + itemLine(chat)
 }
 
 func personOf(chat wallapop.Conversation) string { return cmp.Or(chat.With, "Alguien") }

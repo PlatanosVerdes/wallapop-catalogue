@@ -162,11 +162,14 @@ func outcomeOf(deal inbox.Deal) string {
 }
 
 func (b *botState) dealText(a *account.Account, link inbox.Link) string {
-	offer, about := link.Deal.Offer, b.about(a, link.Chat)
+	offer, about, people := link.Deal.Offer, itemLine(link.Chat), b.people(a, link.Chat)
 	if offer.Asking.Amount > 0 {
-		about = b.which(a, link.Chat)
+		about = itemName(link.Chat)
 	}
-	return "💶 " + offered(offer) + "\n" + about + severalText(offer.Items, false) + dealState(link)
+	if !link.Chat.Mine && link.Chat.ID != "" {
+		people = "\n" + b.whoLine(a, link.Chat, "desde")
+	}
+	return "💶 " + offered(offer) + "\n" + about + people + severalText(offer.Items, false) + dealState(link)
 }
 
 func offered(offer wallapop.Offer) string {
@@ -193,9 +196,9 @@ func dealState(link inbox.Link) string {
 	case open && deal.Accepted:
 		state = "Aceptada, tiene 24 h para comprar"
 	case open && buying && offer.Awaiting():
-		state = "⏳ Has ofrecido " + price
+		state = "⏳ Oferta enviada"
 	case open && deal.Proposed && deal.Read():
-		state = "⏳ Has propuesto " + price
+		state = "⏳ Contraoferta enviada"
 	case open && buying && offer.Answerable():
 		state = telegram.Escape(telegram.Cut(personOf(link.Chat), nameLimit)) + " propone " + price
 	case offer.Rejected():

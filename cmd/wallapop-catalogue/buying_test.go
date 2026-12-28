@@ -94,14 +94,14 @@ func TestAnOfferFromAConversation(t *testing.T) {
 	d.lanes.Wait()
 	d.expectDone(t, "bid bike 7 €")
 	card := d.phone.message(ask.id)
-	wants(t, card.text, "💶 <b>7 €</b> de 10 €\nBici\nGema (vende), para south\n⏳ Has ofrecido 7 €")
+	wants(t, card.text, "💶 <b>7 €</b> de 10 €\nBici\nGema (vende), desde south\n⏳ Oferta enviada")
 	expectButtons(t, card, false, false, false)
 
 	// The chat then says what the owner already knows.
 	id := d.made()[0].ID
 	d.sellerSays(t, id, "Has enviado tu oferta", nil)
 	d.offerNotice(t, forSale(), wallapop.ChatMessage{ID: "m", Mine: true, Kind: "delivery_generic", Text: "Oferta enviada", OfferURL: "https://wallapop.com/app/chat/offer/" + id})
-	wants(t, d.phone.message(ask.id).text, "⏳ Has ofrecido 7 €")
+	wants(t, d.phone.message(ask.id).text, "⏳ Oferta enviada")
 	d.expectChat(t, 2, 500+talk.id+1)
 	if link, _ := d.book.Offer("south", id); !strings.HasSuffix(link.URL, id) {
 		t.Errorf("the card opens %q", link.URL)
@@ -197,9 +197,9 @@ func TestAnOfferThatFails(t *testing.T) {
 		again               bool
 	}{
 		"refused":               {fail: errors.New("answered <409>"), want: "⚠️ Wallapop no la ha enviado: Answered &lt;409&gt;", again: true},
-		"refused but there":     {fail: errors.New("answered 409"), lands: true, want: "⏳ Has ofrecido 7 €"},
+		"refused but there":     {fail: errors.New("answered 409"), lands: true, want: "⏳ Oferta enviada"},
 		"in doubt":              {fail: wallapop.ErrOutcomeUnknown, want: "❓ No sé si ha llegado"},
-		"in doubt but there":    {fail: wallapop.ErrOutcomeUnknown, lands: true, want: "⏳ Has ofrecido 7 €"},
+		"in doubt but there":    {fail: wallapop.ErrOutcomeUnknown, lands: true, want: "⏳ Oferta enviada"},
 		"taken but not shown":   {deaf: true, want: "no he podido ver cómo ha quedado"},
 		"taken and then unread": {unread: true, want: "no he podido ver cómo ha quedado"},
 	} {
@@ -332,7 +332,7 @@ func TestAnOfferCutShortByAStop(t *testing.T) {
 				d.lanes.Wait()
 			}
 			told, _ = d.book.Offer("south", offer.ID)
-			if got := strings.Contains(p.message(told.Message).text, "Has ofrecido 7 €"); got != landed {
+			if got := strings.Contains(p.message(told.Message).text, "Oferta enviada"); got != landed {
 				t.Errorf("it says %q", p.message(told.Message).text)
 			}
 			d.expectDone(t)
@@ -361,7 +361,7 @@ func TestAPastedListing(t *testing.T) {
 	d.lanes.Wait()
 	m := d.phone.last(t)
 	wants(t, m.text, "<b>Bici</b>, 10 €")
-	d.tap(t, m.id, "Con south")
+	d.tap(t, m.id, "Ofrecer con south")
 	ask := d.phone.last(t)
 	wants(t, ask.text, "¿Cuánto ofreces? Pide 10 €, mínimo 7 €\nBici\nDesde south")
 	d.reply(2, ask.id, "7")
@@ -369,7 +369,10 @@ func TestAPastedListing(t *testing.T) {
 	d.tap(t, m.id, "Sí")
 	d.expectDone(t, "bid bike 7 €")
 	card := d.phone.message(m.id)
-	wants(t, card.text, "Has ofrecido 7 €")
+	wants(t, card.text, "Oferta enviada")
+	if d.phone.empty != 0 {
+		t.Errorf("%d messages without text", d.phone.empty)
+	}
 	if card.has("Responder") || card.has("Chat") {
 		t.Errorf("there is no conversation, and it has %+v", card.keys)
 	}
@@ -392,14 +395,14 @@ func TestWhoCanOfferForAPastedListing(t *testing.T) {
 		buttons []string
 		not     []string
 	}{
-		"both":                     {func(*desk) {}, "10 €", []string{"Con north", "Con south"}, nil},
-		"one of them sells":        {func(d *desk) { d.shops[0].items = append(d.shops[0].items, wallapop.Item{ID: "bike"}) }, "10 €", []string{"Con south"}, []string{"Con north"}},
-		"its owner cannot be told": {func(d *desk) { d.shops[0].fail["items"] = errors.New("answered 502") }, "⚠️ <b>north</b>", []string{"Con south"}, []string{"Con north"}},
-		"no offers":                {func(d *desk) { d.shops[0].terms, d.shops[1].terms = nil, nil }, noOffers, nil, []string{"Con north", "Con south"}},
+		"both":                     {func(*desk) {}, "10 €", []string{"Ofrecer con north", "Ofrecer con south"}, nil},
+		"one of them sells":        {func(d *desk) { d.shops[0].items = append(d.shops[0].items, wallapop.Item{ID: "bike"}) }, "10 €", []string{"Ofrecer con south"}, []string{"Ofrecer con north"}},
+		"its owner cannot be told": {func(d *desk) { d.shops[0].fail["items"] = errors.New("answered 502") }, "⚠️ <b>north</b>", []string{"Ofrecer con south"}, []string{"Ofrecer con north"}},
+		"no offers":                {func(d *desk) { d.shops[0].terms, d.shops[1].terms = nil, nil }, noOffers, nil, []string{"Ofrecer con north", "Ofrecer con south"}},
 		"one is open": {func(d *desk) {
 			d.shops[1].terms = map[string]wallapop.Terms{"bike": {Price: inEuros(10), HasOffer: true}}
-		}, "<b>south</b> ya tiene una oferta por este anuncio", []string{"Con north"}, []string{"Con south"}},
-		"a deleted one": {func(d *desk) { d.shops[0].listing, d.shops[1].listing = nil, nil }, noListing, nil, []string{"Con north", "Con south"}},
+		}, "<b>south</b> ya tiene una oferta por este anuncio", []string{"Ofrecer con north"}, []string{"Ofrecer con south"}},
+		"a deleted one": {func(d *desk) { d.shops[0].listing, d.shops[1].listing = nil, nil }, noListing, nil, []string{"Ofrecer con north", "Ofrecer con south"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -547,7 +550,7 @@ func TestALatePriceLeavesTheCardInDoubt(t *testing.T) {
 	d.write(1, 0, bikeLink, time.Now())
 	d.lanes.Wait()
 	card := d.phone.last(t).id
-	d.tap(t, card, "Con south")
+	d.tap(t, card, "Ofrecer con south")
 	late := d.phone.last(t).id
 	d.tap(t, card, makeBid)
 	d.reply(2, d.phone.last(t).id, "7")
@@ -578,7 +581,7 @@ func TestABuyersCardAfterGoingBackAVersion(t *testing.T) {
 	d = buying(t, dir, p)
 	d.shops[1].offers = offers
 	d.redraw(t.Context(), card)
-	wants(t, p.message(card).text, "⏳ Has ofrecido 7 €")
+	wants(t, p.message(card).text, "⏳ Oferta enviada")
 	d.shops[1].changeOffer(id, func(o *wallapop.Offer) { o.Price, o.Status, o.Accept = inEuros(9), "", true })
 	d.recheckOffer(t.Context(), d.at(1), card)
 	wants(t, p.message(card).text, "Gema propone 9 €")
@@ -625,8 +628,8 @@ func TestAHiddenAccountDoesNotOffer(t *testing.T) {
 	}
 	before := paste()
 	d.turn(t, 1, settings.Shown, false)
-	d.tap(t, before.id, "Con south")
-	if m := paste(); m.has("Con south") || !m.has("Con north") {
+	d.tap(t, before.id, "Ofrecer con south")
+	if m := paste(); m.has("Ofrecer con south") || !m.has("Ofrecer con north") {
 		t.Errorf("it offers %+v", m.keys)
 	}
 	d.turn(t, 0, settings.Shown, false)
@@ -675,7 +678,7 @@ func TestTheSellerIsNamedWhenKnown(t *testing.T) {
 			d.write(1, 0, bikeLink, time.Now())
 			d.lanes.Wait()
 			card := d.phone.last(t).id
-			d.tap(t, card, "Con south")
+			d.tap(t, card, "Ofrecer con south")
 			d.reply(2, d.phone.last(t).id, "7")
 			wants(t, d.phone.message(card).text, "¿Ofrecer", tc.want)
 		})

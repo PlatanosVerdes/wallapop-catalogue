@@ -591,7 +591,7 @@ Carla, para north
 💶 **120 €** de 160 €
 Mesa
 Carla, para north
-⏳ Has propuesto 120 €
+⏳ Contraoferta enviada
 [Responder] [Chat] [Wallapop]{link}
 
 == Offer, the other one has to answer
@@ -731,8 +731,8 @@ Gema, desde south
 == Offer made
 💶 **7 €** de 9 €
 Bici
-Gema (vende), para south
-⏳ Has ofrecido 7 €
+Gema (vende), desde south
+⏳ Oferta enviada
 [Responder] [Chat] [Wallapop]{link}
 
 (toast) Oferta enviada
@@ -740,7 +740,7 @@ Gema (vende), para south
 == Offer made, the seller proposes
 💶 **8 €** de 9 €
 Bici
-Gema (vende), para south
+Gema (vende), desde south
 Gema propone 8 €
 [Aceptar]{green} [Proponer] [Rechazar]{red}
 [Responder] [Chat] [Wallapop]{link}
@@ -766,7 +766,7 @@ Gema (vende), para south
 == Offer made, accepted
 💶 **8 €** de 9 €
 Bici
-Gema (vende), para south
+Gema (vende), desde south
 Aceptada, tienes 24 h para comprar
 [Comprar]{blue}{link}
 [Responder] [Chat]
@@ -774,7 +774,7 @@ Aceptada, tienes 24 h para comprar
 == Offer made, rejected
 💶 **8 €** de 9 €
 Bici
-Gema (vende), para south
+Gema (vende), desde south
 Rechazada
 [Otra oferta]
 [Responder] [Chat] [Wallapop]{link}
@@ -782,7 +782,7 @@ Rechazada
 == Offer to make, refused by Wallapop
 💶 **7 €** de 10 €
 Bici
-Gema (vende), para south
+Gema (vende), desde south
 ⚠️ Wallapop no la ha enviado: Answered 409
 [Otra oferta]
 [Responder] [Chat] [Wallapop]{link}
@@ -790,13 +790,14 @@ Gema (vende), para south
 == Offer to make, in doubt
 💶 **7 €** de 10 €
 Bici
-Gema (vende), para south
+Gema (vende), desde south
 ❓ No sé si ha llegado. Compruébalo en Wallapop.
 [Responder] [Chat] [Wallapop]{link}
 
 == Pasted listing
 **Bici**, 10 €
-[Con north] [Con south]
+[Ofrecer con north]
+[Ofrecer con south]
 [Wallapop]{link}
 
 == Pasted listing, prompt
@@ -814,7 +815,7 @@ Desde south
 💶 **7 €** de 10 €
 Bici
 Desde south
-⏳ Has ofrecido 7 €
+⏳ Oferta enviada
 [Wallapop]{link}
 
 == Pasted listing with an open offer

@@ -184,7 +184,7 @@ func TestTheCardsAreCompact(t *testing.T) {
 	d.reply(7, d.phone.last(t).id, "95")
 	d.tap(t, ask.id, "Sí")
 	m = d.phone.message(m.id)
-	if m.text != "💶 <b>95 €</b> de 160 €\nDesk &amp; lamp\nAna &lt;3, para south\n⏳ Has propuesto 95 €" || !slices.Equal(rowsOf(m), []string{one}) {
+	if m.text != "💶 <b>95 €</b> de 160 €\nDesk &amp; lamp\nAna &lt;3, para south\n⏳ Contraoferta enviada" || !slices.Equal(rowsOf(m), []string{one}) {
 		t.Errorf("it shows %q\n%s", rowsOf(m), m.text)
 	}
 	d.shops[1].fail["send"] = errors.New("boom")
