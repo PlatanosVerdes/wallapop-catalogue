@@ -22,7 +22,13 @@ const (
 	pressStop   = "stop"
 	// pressAgain is followed by the reply to send, except in messages of older versions.
 	pressAgain = "again"
-	pressTalk  = "talk"
+	// pressAgainYes is the same once the owner has seen how old it is.
+	pressAgainYes = "resend"
+	// pressDrop is followed by the reply to dismiss.
+	pressDrop = "drop"
+	pressTalk = "talk"
+	// pressCard brings the card back after a question.
+	pressCard = "card"
 
 	// outcomeRoom is kept for how each answer under way may end.
 	outcomeRoom = 500
@@ -88,7 +94,7 @@ func (b *botState) render(link inbox.Link, answers []inbox.Reply) (p panel, show
 			}
 		}
 		fits = visibleSize(text)+room <= telegram.TextLimit
-		oldest := slices.IndexFunc(entries, func(e entry) bool { return !e.must() })
+		oldest := slices.IndexFunc(entries, func(e entry) bool { return !e.must() && (!fits || !e.line.Due) })
 		if (fits && len(entries) <= cardMessages) || oldest < 0 || oldest == len(entries)-1 {
 			return panel{text: text, keys: b.cardKeys(link, shown)}, shown, fits
 		}
@@ -115,16 +121,20 @@ func (b *botState) cardKeys(link inbox.Link, answers []inbox.Reply) *telegram.Ke
 		keys.Rows = append(keys.Rows, first)
 	}
 
-	if r, ok := b.book.Reply(link.Reply); ok {
+	if r, ok := b.book.Reply(link.Reply); ok && !r.Past {
 		answers = append(slices.Clone(answers), r)
 	}
-	unsent := slices.DeleteFunc(slices.Clone(answers), func(r inbox.Reply) bool { return r.State != inbox.Failed })
+	unsent := slices.DeleteFunc(slices.Clone(answers), func(r inbox.Reply) bool { return r.State != inbox.Failed && r.State != inbox.Unsure })
 	for _, r := range unsent {
-		label := "🔁 Enviar ahora"
+		which := ""
 		if len(unsent) > 1 {
-			label += ": " + telegram.Cut(r.Text, nameLimit/4)
+			which = ": " + telegram.Cut(r.Text, nameLimit/4)
 		}
-		keys.Rows = append(keys.Rows, []telegram.Button{nav(label, fmt.Sprint(pressAgain, " ", r.Message))})
+		var row []telegram.Button
+		if r.State == inbox.Failed {
+			row = append(row, nav("🔁 Enviar ahora"+which, fmt.Sprint(pressAgain, " ", r.Message)))
+		}
+		keys.Rows = append(keys.Rows, append(row, nav("✖️ Descartar"+which, fmt.Sprint(pressDrop, " ", r.Message))))
 	}
 
 	talk := nav("✏️ Responder", pressAnswer)
@@ -321,7 +331,7 @@ func (b *botState) tellReply(ctx context.Context, message int64, how placing) {
 	defer b.cards.Unlock()
 	r, ok := b.book.Reply(message)
 	settled := r.State.Settled()
-	if !ok || settled == (how == softly) || (settled && r.Told) {
+	if !ok || r.Past || settled == (how == softly) || (settled && r.Told) {
 		return
 	}
 	// Those without a card were told by an older version.
@@ -358,6 +368,9 @@ func (b *botState) tellReply(ctx context.Context, message int64, how placing) {
 // tellInCard gives the reply a card of its own when it was not written to one.
 func (b *botState) tellInCard(ctx context.Context, r inbox.Reply, how placing) (int64, error) {
 	if card, ok := b.book.Card(r.Card); ok {
+		if card.Message != r.Card {
+			b.showIn(r.Message, card.Message)
+		}
 		return b.putCard(ctx, card, b.book.Answers(card.Message), how, 0)
 	}
 	cards := b.book.Talks(r.Account, r.Chat.ID)
@@ -382,7 +395,7 @@ func (b *botState) showIn(reply, card int64) {
 // tellApart hangs how a reply ended from what the owner wrote.
 func (b *botState) tellApart(ctx context.Context, r inbox.Reply) (int64, error) {
 	link := inbox.Link{Message: r.Status, Account: r.Account, Chat: r.Chat, Text: r.Outcome}
-	if r.State == inbox.Failed {
+	if r.State != inbox.Sent {
 		link.Reply = r.Message
 	}
 	if r.Cleared {
@@ -447,4 +460,53 @@ func (b *botState) sweep(ctx context.Context, before time.Time) {
 	for _, id := range litter {
 		_ = b.bot.To(b.cfg.TelegramChat).Delete(ctx, id)
 	}
+}
+
+// redraw shows the card a message belongs to as it is now.
+func (b *botState) redraw(ctx context.Context, message int64) {
+	b.cards.Lock()
+	defer b.cards.Unlock()
+	card, ok := b.book.Card(message)
+	if !ok {
+		return
+	}
+	if _, err := b.putCard(ctx, card, b.book.Answers(card.Message), firmly, 0); err != nil {
+		b.log.Error("could not redraw a card", "err", err)
+	}
+}
+
+// askAgain asks before sending an answer written for a talk that may have moved on.
+func (b *botState) askAgain(ctx context.Context, message int64, r inbox.Reply) error {
+	b.cards.Lock()
+	defer b.cards.Unlock()
+	card, ok := b.book.Card(message)
+	if !ok {
+		return nil
+	}
+	// The card of an older version could not be brought back.
+	if b.contentOf(card) == "" {
+		card.Text = r.Outcome
+	}
+	old := "Es antiguo."
+	if !r.At.IsZero() {
+		old = "Es de hace " + agoText(time.Since(r.At)) + "."
+	}
+	id, err := b.place(ctx, card.Message, 0, panel{
+		text: old + " ¿Enviarlo igual a " + bold(personOf(r.Chat)) + "?\n\n" + telegram.Escape(telegram.Cut(r.Text, bodyLimit)),
+		keys: keyboard([]telegram.Button{nav("🔁 Sí, enviar", fmt.Sprint(pressAgainYes, " ", r.Message)), nav("‹ Volver", pressCard)}),
+	})
+	if err == nil {
+		b.settleCard(ctx, id, card)
+	}
+	return err
+}
+
+func agoText(d time.Duration) string {
+	switch {
+	case d >= 24*time.Hour:
+		return count(int(d/(24*time.Hour)), "día", "días")
+	case d >= time.Hour:
+		return count(int(d/time.Hour), "hora", "horas")
+	}
+	return count(int(d/time.Minute), "minuto", "minutos")
 }

@@ -107,7 +107,7 @@ func (b *botState) replaceTalk(ctx context.Context, n int, notice inbox.Notice) 
 			link.Message = old.Message
 		}
 		link.Talk, kept, past = weave(notice, replies, b.book.Written(link.Account, link.Chat.ID))
-		link.Earlier = notice.Full
+		link.Talk, link.Earlier = trim(link.Talk, notice.Full)
 		if _, _, fits := b.render(link, kept); fits || len(olds) == 0 {
 			break
 		}
@@ -187,7 +187,41 @@ func weave(notice inbox.Notice, replies, written []inbox.Reply) (lines []inbox.L
 		lines = append(lines, line)
 	}
 	slices.SortStableFunc(lines, func(a, b inbox.Line) int { return a.At.Compare(b.At) })
+	markDue(lines, written)
 	return lines, kept, past
+}
+
+// markDue marks what the person has said since the owner last wrote, as much as fits in a card.
+func markDue(lines []inbox.Line, written []inbox.Reply) {
+	var last time.Time
+	for _, r := range written {
+		if r.State == inbox.Sent && r.At.After(last) {
+			last = r.At
+		}
+	}
+	size := 0
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := &lines[i]
+		size += telegram.Size(line.Text) + 1
+		if line.New {
+			continue
+		}
+		if line.Mine || line.At.Before(last) || size > bodyLimit {
+			return
+		}
+		line.Due = true
+	}
+}
+
+// trim leaves the new lines, those still due and the last ones, and says whether there were more.
+func trim(lines []inbox.Line, earlier bool) ([]inbox.Line, bool) {
+	var left []inbox.Line
+	for i, line := range lines {
+		if line.New || line.Due || i >= len(lines)-cardMessages {
+			left = append(left, line)
+		}
+	}
+	return left, earlier || len(left) < len(lines)
 }
 
 func wordsOf(m wallapop.ChatMessage) string { return cmp.Or(strings.TrimSpace(m.Text), onlyInApp) }

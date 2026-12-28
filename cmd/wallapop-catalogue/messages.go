@@ -310,6 +310,7 @@ func (b *botState) tellPending(ctx context.Context) {
 		}
 		b.lanes.Do(laneOf(r), func() { b.tellReply(ctx, r.Message, how) })
 	}
+	b.lanes.Do(laneTidy, func() { b.askLooseAgain(ctx) })
 	for _, d := range b.book.PendingDeletions() {
 		if !b.isDeleting(d.ID) {
 			b.lanes.Do(laneDelete, func() { b.finishDeletion(ctx, d.ID) })
@@ -417,14 +418,36 @@ func (b *botState) onNotice(ctx context.Context, press commands.Press, verb stri
 		defer b.cards.Unlock()
 		b.closePrompt(ctx)
 		return "", nil
-	case pressAgain:
+	case pressCard:
+		b.redraw(ctx, link.Message)
+		return "", nil
+	case pressAgain, pressAgainYes, pressDrop:
 		reply := link.Reply
 		if which != "" {
 			reply, _ = strconv.ParseInt(which, 10, 64)
 		}
+		if verb == pressDrop {
+			return b.dismiss(ctx, link.Message, reply)
+		}
+		r, ok := b.book.Reply(reply)
+		if ok && verb == pressAgain && r.State == inbox.Failed && !r.Past && time.Since(r.At) > lateAfter {
+			return "", b.askAgain(ctx, link.Message, r)
+		}
 		return b.sendAgain(ctx, reply)
 	}
 	return b.onOffer(ctx, n, link, verb)
+}
+
+func (b *botState) dismiss(ctx context.Context, card, reply int64) (string, error) {
+	err := b.book.Dismiss(reply)
+	if err != nil && !errors.Is(err, inbox.ErrNotThere) {
+		return "", fmt.Errorf("no lo puedo guardar: %w", err)
+	}
+	b.redraw(ctx, card)
+	if err != nil {
+		return "Ya no está pendiente", nil
+	}
+	return "Descartado", nil
 }
 
 func (b *botState) sendAgain(ctx context.Context, message int64) (string, error) {
@@ -438,6 +461,9 @@ func (b *botState) sendAgain(ctx context.Context, message int64) (string, error)
 		return "", err
 	case !ok:
 		return "Ese mensaje ya no está pendiente", nil
+	case r.Past && r.State != inbox.Sent:
+		b.redraw(ctx, r.Card)
+		return "Lo descartaste", nil
 	}
 	b.lanes.Do(laneOf(r), func() { b.tellReply(ctx, r.Message, firmly) })
 	switch r.State {

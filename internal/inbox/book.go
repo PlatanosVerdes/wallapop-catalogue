@@ -61,8 +61,10 @@ type Line struct {
 	Mine bool      `json:"mine,omitempty"`
 	Text string    `json:"text"`
 	At   time.Time `json:"at,omitzero"`
-	// New is one that the card was sent to tell, and Cut one that goes on.
+	// New is one that the card was sent to tell, Due an older one still without an answer, and Cut one that
+	// goes on.
 	New bool `json:"new,omitempty"`
+	Due bool `json:"due,omitempty"`
 	Cut bool `json:"cut,omitempty"`
 }
 
@@ -101,7 +103,7 @@ type Reply struct {
 	Apart bool `json:"apart,omitempty"`
 	// Cleared is set once the owner's message was deleted, so the card has the only copy.
 	Cleared bool `json:"cleared,omitempty"`
-	// Past is a sent reply that its card shows as Wallapop has it.
+	// Past is a reply no longer shown with its state: Wallapop shows it as sent, or the owner dismissed it.
 	Past bool `json:"past,omitempty"`
 }
 
@@ -187,7 +189,7 @@ func (p *pages) dropTexts() {
 	slices.SortFunc(cards, func(a, b int) int { return cmp.Compare(p.Links[a].Message, p.Links[b].Message) })
 	for _, i := range cards[:len(cards)-textsKept] {
 		l := &p.Links[i]
-		if slices.ContainsFunc(p.Replies, func(r Reply) bool { return r.Card == l.Message && r.State != Sent }) {
+		if slices.ContainsFunc(p.Replies, func(r Reply) bool { return r.Card == l.Message && r.State != Sent && !r.Past }) {
 			continue
 		}
 		l.Earlier = l.Earlier || len(l.Talk) > 0
@@ -260,7 +262,7 @@ func (b *Book) Move(message int64, from, to ReplyState) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	at := b.reply(message)
-	if at < 0 || b.Replies[at].State != from {
+	if at < 0 || b.Replies[at].State != from || b.Replies[at].Past {
 		return ErrNotThere
 	}
 	return b.change(func(p *pages) {
@@ -269,6 +271,17 @@ func (b *Book) Move(message int64, from, to ReplyState) error {
 			p.Replies[at].At = time.Now()
 		}
 	})
+}
+
+// Dismiss has a reply that was not sent, or is in doubt, shown no more. It cannot be sent afterwards.
+func (b *Book) Dismiss(message int64) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	at := b.reply(message)
+	if at < 0 || b.Replies[at].Past || (b.Replies[at].State != Failed && b.Replies[at].State != Unsure) {
+		return ErrNotThere
+	}
+	return b.change(func(p *pages) { p.Replies[at].Past = true })
 }
 
 // Settle records how a reply ended, which is still to be told.
@@ -303,7 +316,7 @@ func (b *Book) Unfinished() []Reply {
 
 // Untold answers the replies whose outcome the owner does not know yet.
 func (b *Book) Untold() []Reply {
-	return b.replies(func(r Reply) bool { return r.State.Settled() && !r.Told })
+	return b.replies(func(r Reply) bool { return r.State.Settled() && !r.Told && !r.Past })
 }
 
 func (b *Book) replies(wanted func(Reply) bool) []Reply {

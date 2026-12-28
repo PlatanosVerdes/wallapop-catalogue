@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -31,6 +32,19 @@ const (
 	loosePhoto = "Solo puedo enviar texto, así que eso no lo ha recibido nadie."
 )
 
+type unasked struct {
+	req commands.Request
+	why string
+}
+
+func (b *botState) askLooseAgain(ctx context.Context) {
+	waiting := b.unasked
+	b.unasked = nil
+	for _, u := range waiting {
+		b.askLoose(ctx, u.req, u.why)
+	}
+}
+
 func (b *botState) askLoose(ctx context.Context, req commands.Request, why string) {
 	p := panel{text: why, keys: keyboard(looseMenu())}
 	if req.Args != "" {
@@ -38,6 +52,9 @@ func (b *botState) askLoose(ctx context.Context, req commands.Request, why strin
 	}
 	if _, err := b.bot.To(b.cfg.TelegramChat).Reply(context.WithoutCancel(ctx), req.MessageID, p.text, p.keys); err != nil {
 		b.log.Error("could not say that a text went to nobody", "err", err)
+		if !errors.Is(err, telegram.ErrRefused) {
+			b.unasked = append(b.unasked, unasked{req, why})
+		}
 	}
 }
 
@@ -48,7 +65,11 @@ func looseMenu() []telegram.Button {
 func (b *botState) loosePanel(why string) panel {
 	keys := &telegram.Keyboard{}
 	for _, link := range b.book.Conversations(looseShown) {
-		label := "Enviar a " + personOf(link.Chat) + ", " + cmp.Or(link.Chat.Item, "anuncio borrado")
+		label := "Enviar a " + telegram.Cut(personOf(link.Chat), nameLimit/4)
+		if n, ok := b.accountNamed(link.Account); ok && len(b.accounts) > 1 {
+			label += " desde " + telegram.Cut(b.accountName(n), nameLimit/4)
+		}
+		label += ", " + cmp.Or(link.Chat.Item, "anuncio borrado")
 		keys.Rows = append(keys.Rows, []telegram.Button{nav(telegram.Cut(label, nameLimit), fmt.Sprint(viewLoose, " ", looseTo, " ", link.Message))})
 	}
 	keys.Rows = append(keys.Rows, looseMenu())
@@ -91,9 +112,15 @@ func (b *botState) onLoose(ctx context.Context, press commands.Press, args []str
 		return "Esa cuenta ya no está", nil
 	}
 	text := strings.TrimSpace(theirs.Text)
-	if what == looseTo {
-		return "", show(panel{
-			text: "¿Enviar esto a " + bold(personOf(link.Chat)) + "?\n" + b.about(n, link.Chat) + "\n\n" + telegram.Escape(telegram.Cut(text, bodyLimit)),
+	preview := telegram.Cut(text, bodyLimit)
+	seen := strings.Contains(oneSpace(press.Message.Text), oneSpace(preview))
+	if what == looseTo || !seen {
+		notice := ""
+		if what == looseYes {
+			notice = "Tu texto ha cambiado, míralo otra vez"
+		}
+		return notice, show(panel{
+			text: "¿Enviar esto a " + bold(personOf(link.Chat)) + "?\n" + b.about(n, link.Chat) + "\n\n" + telegram.Escape(preview),
 			keys: keyboard([]telegram.Button{nav("✅ Sí", fmt.Sprint(viewLoose, " ", looseYes, " ", to)), nav("✖️ No", viewLoose+" "+looseBack)}),
 		})
 	}
@@ -112,3 +139,5 @@ func (b *botState) onLoose(ctx context.Context, press commands.Press, args []str
 	b.lanes.Do(laneOf(reply), func() { b.send(ctx, reply) })
 	return "Enviando…", nil
 }
+
+func oneSpace(s string) string { return strings.Join(strings.Fields(s), " ") }

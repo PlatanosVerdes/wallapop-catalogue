@@ -26,7 +26,8 @@ whether it was already read in the app or not. Several in a row from one person 
 
 Each conversation has one card, which changes as things happen. When the person writes again, answered
 or not, a new card rings at the bottom and the old one is deleted once Telegram has taken the new one.
-It shows the last 6 messages of both, also those you wrote in the app, and always every new one. "Hay
+It shows the last 6 messages of both, also those you wrote in the app, and always every new one. All
+that the person said since you last wrote stays too, while it fits. "Hay
 mensajes anteriores" says that there are more, and a text too long is cut with "…". 📜 Ver conversación
 opens it in the menu, page by page, up to the 30 messages Wallapop gives; older ones are in the app.
 
@@ -63,7 +64,8 @@ Reply to a notice, or press ✏️ Responder. The text goes to that person, from
 be sent.
 
 Text that is not a reply goes to nobody. The bot says so, offers the last 3 conversations, and sends it
-to one only after a yes. It stays in the chat meanwhile.
+to one only after a yes. If you edit it meanwhile, the bot asks again with the new text. It stays in the
+chat until then.
 
 What you wrote appears in the card with its state. The question goes away at once, and your message only
 when Telegram has taken the card that has it. If there is no room for an answer, or Telegram refuses
@@ -72,11 +74,14 @@ to the card of its conversation, or gets a new one.
 
 - ⏳: on its way.
 - ✅: sent.
-- Not sent: ⚠️ with the reason and 🔁 to send the same text.
+- Not sent: ⚠️ with the reason and 🔁 to send the same text. After 10 minutes it asks first, and says how
+  old it is.
 - Nobody knows, because the connection was cut halfway: ❓, and it has to be checked in Wallapop. There
-  is no button, because it could send it twice.
+  is no 🔁, because it could send it twice.
 - Written while the service was down: sent if it is less than 10 minutes old. If it is older, or the
   service stopped before sending it, the bot asks first, in a card sent again so that it rings.
+
+✖️ Descartar takes away an answer not sent or in doubt, which can no longer be sent from the bot.
 
 If Telegram does not take the outcome, only the telling is tried again, every minute. The same Telegram
 message is never sent twice, even across restarts. Each conversation remembers which Wallapop user it

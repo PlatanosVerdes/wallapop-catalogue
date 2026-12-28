@@ -55,6 +55,9 @@ type botState struct {
 	// pause goes between deletions, and before trying Telegram again.
 	pause time.Duration
 
+	// unasked are the texts to nobody that Telegram did not let the bot ask about. Only the tidy lane
+	// uses it.
+	unasked []unasked
 	// cards is held while a card is drawn, so two changes at once do not undo each other.
 	cards sync.Mutex
 
