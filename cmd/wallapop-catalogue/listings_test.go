@@ -347,7 +347,7 @@ func TestEveryButtonFits(t *testing.T) {
 	sel.ticked["item0"] = true
 	deal := inbox.Deal{Offer: wallapop.Offer{ID: long, Price: wallapop.Price{Amount: 1e9}, Accept: true, Decline: true, Counter: true}, Question: rand.Text()}
 	for name, p := range map[string]panel{
-		"home": d.homePanel(t.Context()), "talks": d.talksPanel(t.Context(), 0), "talk": d.talkPanel(d.at(1), chat, 0, sel.at),
+		"home": d.homePanel(t.Context()), "talks": d.talksPanel(t.Context(), 0, false), "talk": d.talkPanel(d.at(1), chat, 0, sel.at),
 		"account": d.accountPanel(d.at(1), d.shops[1].items, 0), "item": itemPanel(d.at(1), d.shops[1].items[0], false, nil),
 		"pick": d.pickPanel(d.at(1), *sel, 0), "confirm": d.confirmDelete(d.at(1), sel.items, sel.id, itemView(d.at(1), "item0")),
 		"card": {keys: d.cardKeys(inbox.Link{Message: 1, Chat: chat, URL: chatsURL, Deal: deal},

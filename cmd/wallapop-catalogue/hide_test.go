@@ -31,7 +31,7 @@ func TestAHiddenAccountIsOnlyInCuentas(t *testing.T) {
 	if want := []string{"♻️ Renovar 2 caducados", "📦 Anuncios", "💬 Mensajes | ⚙️ Cuentas"}; m.text != menuTitle+"<b>north</b> 2 anuncios activos, 2 caducados" || !slices.Equal(rowsOf(m), want) {
 		t.Errorf("the menu has %q under\n%s", rowsOf(m), m.text)
 	}
-	if got := rowsOf(d.tap(t, id, "Mensajes")); !slices.Equal(got, []string{"Ana <3, Desk & lamp, north", "‹ Menú"}) {
+	if got := rowsOf(d.tap(t, id, "Mensajes")); !slices.Equal(got, []string{"Ana <3, Desk & lamp", "‹ Menú"}) {
 		t.Errorf("Mensajes has %q", got)
 	}
 
@@ -115,7 +115,7 @@ func TestALooseTextIsNotForAHiddenAccount(t *testing.T) {
 	d.notice(t, 0, inbox.Notice{Kind: inbox.Message, Chat: person("c1", "Ana", "Desk", 5), Messages: texts("hi")})
 	d.turn(t, 1, settings.Shown, false)
 	d.reply(7, 0, "at five")
-	if got := rowsOf(d.phone.last(t)); !slices.Equal(got, []string{"Ana, Desk, north", "🚫 Para nadie", "💬 Otra persona"}) {
+	if got := rowsOf(d.phone.last(t)); !slices.Equal(got, []string{"Ana, Desk", "🚫 Para nadie", "💬 Otra persona"}) {
 		t.Errorf("it offers %q", got)
 	}
 	d.reply(8, card.id, "at six")

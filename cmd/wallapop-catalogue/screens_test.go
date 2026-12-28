@@ -35,6 +35,7 @@ var (
 	boldTags  = regexp.MustCompile(`</?b>`)
 	years     = regexp.MustCompile(`\d{2}/\d{2}/\d{4}`)
 	dates     = regexp.MustCompile(`\d{2}/\d{2}`)
+	talkDays  = regexp.MustCompile(`\d{1,2}/\d{1,2}(/\d{2})?  `)
 	hours     = regexp.MustCompile(`((hoy|ayer) )?\d{2}:\d{2}`)
 	firstWord = regexp.MustCompile(`^[^\p{L}\p{N}]*(\p{Ll}+)`)
 	afterStop = regexp.MustCompile(`[:.] +\p{Ll}`)
@@ -60,6 +61,7 @@ func (f *film) shot(name string, m shown) {
 			}
 		}
 	}
+	text = talkDays.ReplaceAllString(text, "d/m  ")
 	text = dates.ReplaceAllString(years.ReplaceAllString(text, "dd/mm/yyyy"), "dd/mm")
 	fmt.Fprintf(f, "== %s\n%s\n\n", name, hours.ReplaceAllString(text, "hh:mm"))
 }
@@ -333,12 +335,14 @@ func filmMessages(t *testing.T, f *film) {
 	d.shops[0].talks = []wallapop.Conversation{ana}
 	for i := range 12 {
 		who := person(fmt.Sprint("t", i), fmt.Sprint("Luis ", i+1), "Libro 3", 5)
-		who.Messages = []wallapop.ChatMessage{{ID: "1", Kind: "text", Text: "Vale", At: now.Add(-time.Duration(i+1) * time.Hour), Mine: true}}
+		who.Messages = []wallapop.ChatMessage{{ID: "1", Kind: "text", Text: "Vale", At: now.AddDate(0, 0, -i-2), Mine: i != 3}}
 		d.shops[1].talks = append(d.shops[1].talks, who)
 	}
 	id, _ := d.menu(t)
 	f.shot("Messages", d.tap(t, id, "Mensajes"))
-	f.shot("Messages, second page", d.tap(t, id, "Siguientes"))
+	f.shot("Messages, second page", d.tap(t, id, "Antiguas"))
+	f.shot("Messages without an answer", d.tap(t, id, "Sin responder"))
+	d.tap(t, id, "Todas")
 	d.shops[1].fail["open"] = errors.New("answered 500")
 	f.shot("Messages, an account fails", d.through(t, id, "Menú", "Mensajes"))
 	delete(d.shops[1].fail, "open")

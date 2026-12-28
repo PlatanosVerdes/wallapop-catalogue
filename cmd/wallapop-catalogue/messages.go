@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	viewTalks = "m"  // and a page
+	viewTalks = "m"  // and a page, and onlyWaiting
 	viewTalk  = "t:" // account:conversation
 	viewList  = "l:" // account, of up to v2026.12.28.5
 	viewWrite = "w:" // account:conversation
@@ -554,7 +554,7 @@ func (b *botState) openTalks(ctx context.Context, chat string, theirs int64) err
 		return err
 	}
 	// Apart, so that the next command does not wait for it.
-	b.showLater(ctx, laneTalks, chat, message, func() panel { return b.talksPanel(ctx, 0) })
+	b.showLater(ctx, laneTalks, chat, message, func() panel { return b.talksPanel(ctx, 0, false) })
 	return nil
 }
 
@@ -570,7 +570,7 @@ func (b *botState) talks(ctx context.Context, a *account.Account) ([]wallapop.Co
 
 func (b *botState) talkLabel(a *account.Account, chat wallapop.Conversation) string {
 	label := telegram.Cut(personOf(chat), nameLimit/4) + ", " + telegram.Cut(cmp.Or(chat.Item, "anuncio borrado"), nameLimit/2)
-	if name := b.label(a); name != "" {
+	if name := b.label(a); name != "" && len(b.visible()) > 1 {
 		label += ", " + telegram.Cut(name, nameLimit/4)
 	}
 	return label
@@ -590,22 +590,23 @@ type talkList struct {
 }
 
 // talksPage reads the inboxes only when what was read is no longer good.
-func (b *botState) talksPage(ctx context.Context, page int) panel {
+func (b *botState) talksPage(ctx context.Context, page int, waiting bool) panel {
 	b.mu.Lock()
 	list := b.talkList
 	b.mu.Unlock()
 	if time.Since(list.at) > listedFor {
-		return b.talksPanel(ctx, page)
+		return b.talksPanel(ctx, page, waiting)
 	}
-	return list.panel(page)
+	return list.panel(page, waiting)
 }
 
-// talksPanel has the conversations of every account, first those that wait for an answer.
-func (b *botState) talksPanel(ctx context.Context, page int) panel {
+// talksPanel has the conversations of every account, the newest first.
+func (b *botState) talksPanel(ctx context.Context, page int, waiting bool) panel {
 	accounts := b.visible()
 	if len(accounts) == 0 {
 		return b.hiddenPanel()
 	}
+	now := time.Now()
 	read, failed := make([][]talkRow, len(accounts)), make([]string, len(accounts))
 	var wg sync.WaitGroup
 	for i, a := range accounts {
@@ -618,9 +619,11 @@ func (b *botState) talksPanel(ctx context.Context, page int) panel {
 				r := talkRow{label: b.talkLabel(a, chat), view: talkView(a, chat)}
 				if len(chat.Messages) > 0 {
 					r.waits, r.at = !chat.Messages[0].Mine, chat.Messages[0].At
+					// First, so that a long name does not cut it.
+					r.label = day(r.at, now) + "  " + r.label
 				}
 				if r.waits {
-					r.label = iconMessages + r.label
+					r.label = iconWaiting + r.label
 				}
 				read[i] = append(read[i], r)
 			}
@@ -628,33 +631,42 @@ func (b *botState) talksPanel(ctx context.Context, page int) panel {
 	}
 	wg.Wait()
 	rows := slices.Concat(read...)
-	slices.SortStableFunc(rows, func(a, b talkRow) int {
-		if a.waits != b.waits {
-			if a.waits {
-				return -1
-			}
-			return 1
-		}
-		return b.at.Compare(a.at)
-	})
+	slices.SortStableFunc(rows, func(a, b talkRow) int { return b.at.Compare(a.at) })
 	list := talkList{rows: rows, trouble: strings.Join(failed, ""), at: time.Now()}
 	b.mu.Lock()
 	b.talkList = list
 	b.mu.Unlock()
-	return list.panel(page)
+	return list.panel(page, waiting)
 }
 
-func (l talkList) panel(page int) panel {
-	at := pageOfList(len(l.rows), page)
+// onlyWaiting leaves the conversations where the last word is not the owner's.
+const onlyWaiting = "w"
+
+func (l talkList) panel(page int, waiting bool) panel {
+	unanswered := slices.DeleteFunc(slices.Clone(l.rows), func(r talkRow) bool { return !r.waits })
+	shown, filter := l.rows, ""
+	if waiting {
+		shown, filter = unanswered, onlyWaiting
+	}
+	at := pageOfList(len(shown), page)
 	text := titleOf(iconMessages, "Mensajes")
 	if note := at.note(); note != "" {
 		text += ", " + note
 	}
+	if len(unanswered) > 0 {
+		text += fmt.Sprintf("\n%d sin responder", len(unanswered))
+	}
 	var rows [][]telegram.Button
-	for _, r := range l.rows[at.from:at.to] {
+	for _, r := range shown[at.from:at.to] {
 		rows = append(rows, []telegram.Button{nav(r.label, r.view)})
 	}
-	rows = append(rows, at.turns(func(page int) string { return viewOf(viewTalks, page) }))
+	rows = append(rows, at.turnsNamed("Recientes", "Antiguas", func(page int) string { return viewOf(viewTalks, page, filter) }))
+	switch {
+	case waiting:
+		rows = append(rows, []telegram.Button{nav(iconMessages+"Todas", viewOf(viewTalks, 0))})
+	case len(unanswered) > 0 && len(unanswered) < len(l.rows):
+		rows = append(rows, []telegram.Button{nav(iconWaiting+"Sin responder", viewOf(viewTalks, 0, onlyWaiting))})
+	}
 	last := menuRow()
 	switch {
 	case l.trouble != "":
@@ -662,6 +674,8 @@ func (l talkList) panel(page int) panel {
 		last = append(last, nav(iconRetry+"Reintentar", viewTalks))
 	case len(l.rows) == 0:
 		text += "\nNo hay conversaciones"
+	case len(shown) == 0:
+		text += "\nNo te queda ninguna sin responder"
 	}
 	return panel{text: text, keys: keyboard(append(rows, last)...)}
 }

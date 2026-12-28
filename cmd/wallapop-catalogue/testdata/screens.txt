@@ -369,31 +369,44 @@ Seguirán visibles
 
 == Messages
 💬 **Mensajes**, página 1 de 2
-[💬 Ana, Mesa, north]
-[Luis 1, Libro 3, south]
-[Luis 2, Libro 3, south]
-[Luis 3, Libro 3, south]
-[Luis 4, Libro 3, south]
-[Luis 5, Libro 3, south]
-[Luis 6, Libro 3, south]
-[Luis 7, Libro 3, south]
-[Luis 8, Libro 3, south]
-[Luis 9, Libro 3, south]
-[➡️ Siguientes]
+2 sin responder
+[🔵 hh:mm  Ana, Mesa, north]
+[d/m  Luis 1, Libro 3, south]
+[d/m  Luis 2, Libro 3, south]
+[d/m  Luis 3, Libro 3, south]
+[🔵 d/m  Luis 4, Libro 3, south]
+[d/m  Luis 5, Libro 3, south]
+[d/m  Luis 6, Libro 3, south]
+[d/m  Luis 7, Libro 3, south]
+[d/m  Luis 8, Libro 3, south]
+[d/m  Luis 9, Libro 3, south]
+[➡️ Antiguas]
+[🔵 Sin responder]
 [‹ Menú]
 
 == Messages, second page
 💬 **Mensajes**, página 2 de 2
-[Luis 10, Libro 3, south]
-[Luis 11, Libro 3, south]
-[Luis 12, Libro 3, south]
-[⬅️ Anteriores]
+2 sin responder
+[d/m  Luis 10, Libro 3, south]
+[d/m  Luis 11, Libro 3, south]
+[d/m  Luis 12, Libro 3, south]
+[⬅️ Recientes]
+[🔵 Sin responder]
+[‹ Menú]
+
+== Messages without an answer
+💬 **Mensajes**
+2 sin responder
+[🔵 hh:mm  Ana, Mesa, north]
+[🔵 d/m  Luis 4, Libro 3, south]
+[💬 Todas]
 [‹ Menú]
 
 == Messages, an account fails
 💬 **Mensajes**
+1 sin responder
 ⚠️ **south** Answered 500
-[💬 Ana, Mesa, north]
+[🔵 hh:mm  Ana, Mesa, north]
 [‹ Menú] [🔄 Reintentar]
 
 == Conversation

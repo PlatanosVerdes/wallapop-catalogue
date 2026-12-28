@@ -112,8 +112,9 @@ is over, unless it has an answer not sent, refused or in doubt.
 Under a card there are Responder, Chat and Wallapop, which opens the offer when there is one, and the
 listing otherwise. A sale has Elegir envío instead. Where the owner is the buyer there is also Hacer oferta.
 
-Mensajes lists the conversations of all the accounts not hidden together, 10 to a page: first 💬 those where the
-other person wrote last, and then the rest, each from the newest. If an account cannot be read it says
+Mensajes lists the conversations of all the accounts not hidden together, 10 to a page, the newest first, each with
+its time, `Ayer` or its date. 🔵 marks those where the other person wrote last, and Sin responder leaves only
+those. The account is named when more than one is shown. If an account cannot be read it says
 so, and shows those of the others.
 
 A message counts as told only when Telegram takes it. If Telegram or Wallapop fail, the next rounds try
