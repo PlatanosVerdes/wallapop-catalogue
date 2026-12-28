@@ -21,6 +21,7 @@ const (
 	iconListings    = "📦 "
 	iconMessages    = "💬 "
 	iconWaiting     = "🔵 "
+	iconRead        = "☑️ "
 	iconAccounts    = "⚙️ "
 	iconHolidays    = "🏖 "
 	iconEndHolidays = "🏁 "

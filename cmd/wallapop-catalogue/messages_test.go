@@ -947,14 +947,14 @@ func TestTheListOfConversationsGoesByDate(t *testing.T) {
 		return got
 	}
 	all := d.tap(t, id, "Mensajes")
-	wants(t, all.text, "2 sin responder")
+	wants(t, all.text, "2 pendientes")
 	if got := names(all); !slices.Equal(got, []string{"Carla", "Dani", "Bea", "Ana"}) {
 		t.Errorf("the list goes %v", got)
 	}
 	if !all.has("🔵 Ayer  Dani, Mesa, south") {
 		t.Errorf("it shows %+v", all.keys)
 	}
-	if got := names(d.tap(t, id, "Sin responder")); !slices.Equal(got, []string{"Dani", "Ana"}) {
+	if got := names(d.tap(t, id, "Pendientes")); !slices.Equal(got, []string{"Dani", "Ana"}) {
 		t.Errorf("without an answer there are %v", got)
 	}
 	if got := names(d.tap(t, id, "Todas")); len(got) != 4 {
@@ -974,4 +974,48 @@ func TestDay(t *testing.T) {
 			t.Errorf("%v reads %q, want %q", at, got, want)
 		}
 	}
+}
+
+func TestMarkingTheConversationsAsRead(t *testing.T) {
+	t.Parallel()
+	d := stocked(t)
+	now := time.Now()
+	says := func(id, who string, at time.Time) wallapop.Conversation {
+		c := person(id, who, "Mesa", 40)
+		c.Messages = []wallapop.ChatMessage{{ID: "1", Kind: "text", Text: "Hola", At: at}}
+		return c
+	}
+	d.shops[0].talks = []wallapop.Conversation{says("c1", "Ana", now.Add(-2*time.Second))}
+	d.shops[1].talks = []wallapop.Conversation{says("c2", "Bea", now.AddDate(0, 0, -40))}
+	id, _ := d.menu(t)
+	mark := d.tap(t, id, "Mensajes").button(t, "Marcar todo leído")
+
+	// Carla writes after the list was drawn, so she was not on it.
+	d.shops[1].talks = append(d.shops[1].talks, says("c3", "Carla", now))
+	d.hit(id, mark)
+	if got := d.phone.toast(); got != "Todo leído" {
+		t.Errorf("it says %q", got)
+	}
+	m := d.phone.message(id)
+	wants(t, m.text, "1 pendiente")
+	for _, row := range m.keys.Rows {
+		if text := row[0].Text; strings.HasPrefix(text, iconWaiting) && !strings.Contains(text, "Carla") && !strings.Contains(text, "Pendientes") {
+			t.Errorf("still waiting: %q", text)
+		}
+	}
+	d.hit(id, mark)
+	wants(t, d.phone.message(id).text, "1 pendiente")
+	if m = d.tap(t, id, "Marcar todo leído"); m.has("☑️ Marcar todo leído") || strings.Contains(m.text, "pendiente") {
+		t.Errorf("with all read it shows %q and %+v", m.text, m.keys)
+	}
+
+	// Ana again.
+	d.shops[0].talks = []wallapop.Conversation{says("c1", "Ana", now.Add(time.Minute))}
+	wants(t, d.through(t, id, "Menú", "Mensajes").text, "1 pendiente")
+
+	d.shops[1].fail["open"] = errors.New("answered 500")
+	if m = d.through(t, id, "Menú", "Mensajes"); m.has("☑️ Marcar todo leído") {
+		t.Error("it can mark an account that was not read")
+	}
+	d.expectDone(t)
 }

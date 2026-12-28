@@ -369,7 +369,7 @@ Seguirán visibles
 
 == Messages
 💬 **Mensajes**, página 1 de 2
-2 sin responder
+2 pendientes
 [🔵 hh:mm  Ana, Mesa, north]
 [d/m  Luis 1, Libro 3, south]
 [d/m  Luis 2, Libro 3, south]
@@ -381,30 +381,33 @@ Seguirán visibles
 [d/m  Luis 8, Libro 3, south]
 [d/m  Luis 9, Libro 3, south]
 [➡️ Antiguas]
-[🔵 Sin responder]
+[🔵 Pendientes]
+[☑️ Marcar todo leído]
 [‹ Menú]
 
 == Messages, second page
 💬 **Mensajes**, página 2 de 2
-2 sin responder
+2 pendientes
 [d/m  Luis 10, Libro 3, south]
 [d/m  Luis 11, Libro 3, south]
 [d/m  Luis 12, Libro 3, south]
 [⬅️ Recientes]
-[🔵 Sin responder]
+[🔵 Pendientes]
+[☑️ Marcar todo leído]
 [‹ Menú]
 
 == Messages without an answer
 💬 **Mensajes**
-2 sin responder
+2 pendientes
 [🔵 hh:mm  Ana, Mesa, north]
 [🔵 d/m  Luis 4, Libro 3, south]
 [💬 Todas]
+[☑️ Marcar todo leído]
 [‹ Menú]
 
 == Messages, an account fails
 💬 **Mensajes**
-1 sin responder
+1 pendiente
 ⚠️ **south** Answered 500
 [🔵 hh:mm  Ana, Mesa, north]
 [‹ Menú] [🔄 Reintentar]

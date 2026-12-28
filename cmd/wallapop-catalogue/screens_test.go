@@ -341,7 +341,7 @@ func filmMessages(t *testing.T, f *film) {
 	id, _ := d.menu(t)
 	f.shot("Messages", d.tap(t, id, "Mensajes"))
 	f.shot("Messages, second page", d.tap(t, id, "Antiguas"))
-	f.shot("Messages without an answer", d.tap(t, id, "Sin responder"))
+	f.shot("Messages without an answer", d.tap(t, id, "Pendientes"))
 	d.tap(t, id, "Todas")
 	d.shops[1].fail["open"] = errors.New("answered 500")
 	f.shot("Messages, an account fails", d.through(t, id, "Menú", "Mensajes"))

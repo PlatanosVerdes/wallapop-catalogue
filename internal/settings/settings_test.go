@@ -109,3 +109,32 @@ func TestHidingKeepsTheOtherSwitches(t *testing.T) {
 		t.Errorf("shown again it has %+v", got)
 	}
 }
+
+func TestMarkRead(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	store, until := Open(dir), time.Now()
+	if err := store.Set(Renewals, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []time.Time{until, until.Add(-time.Hour)} {
+		if err := store.MarkRead(at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := store.Load()
+	if err != nil || got.Unread(until) || !got.Unread(until.Add(time.Millisecond)) || got.On(Renewals) || !got.On(Messages) {
+		t.Errorf("it has %+v, %v", got, err)
+	}
+
+	broken := []byte(`{"renewals":`)
+	if err := os.WriteFile(filepath.Join(dir, File), broken, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkRead(until.Add(time.Hour)); err == nil {
+		t.Error("a file that cannot be read was marked")
+	}
+	if left, _ := os.ReadFile(filepath.Join(dir, File)); string(left) != string(broken) {
+		t.Errorf("and replaced with %s", left)
+	}
+}
