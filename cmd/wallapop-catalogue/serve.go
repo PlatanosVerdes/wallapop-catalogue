@@ -188,5 +188,5 @@ func scheduledPass(ctx context.Context, cfg config.Config, accounts []*account.A
 	if ctx.Err() != nil {
 		return reactivate.Result{}, false
 	}
-	return onePass(ctx, cfg, accounts, a, log, false), true
+	return onePass(ctx, cfg, accounts, a, log, daily), true
 }

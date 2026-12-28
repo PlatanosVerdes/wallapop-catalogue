@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/letgo"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/settings"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
@@ -24,6 +25,10 @@ type Options struct {
 	MaxPerRun int
 	// LetGo is what the owner lets expire, nil for nothing.
 	LetGo *letgo.List
+	// Settings is what the owner turned off, nil for nothing.
+	Settings *settings.Store
+	// ByHand renews even with the renewals off, because the owner asked for it now.
+	ByHand bool
 }
 
 type Failure struct {
@@ -44,11 +49,13 @@ type Result struct {
 	// LetGo counts the expired listings left alone because the owner asked. They are not in Expired.
 	LetGo int `json:"let_go,omitempty"`
 	// Held means it stopped renewing because the list of those to let expire was lost.
-	Held        bool      `json:"held,omitempty"`
-	Skipped     int       `json:"skipped,omitempty"`
-	Reactivated []string  `json:"reactivated,omitempty"`
-	Failures    []Failure `json:"failures,omitempty"`
-	Error       string    `json:"error,omitempty"`
+	Held bool `json:"held,omitempty"`
+	// SettingsLost means it stopped renewing because the settings cannot be read.
+	SettingsLost bool      `json:"settings_lost,omitempty"`
+	Skipped      int       `json:"skipped,omitempty"`
+	Reactivated  []string  `json:"reactivated,omitempty"`
+	Failures     []Failure `json:"failures,omitempty"`
+	Error        string    `json:"error,omitempty"`
 	// NeedsHuman: the session is gone, and retrying cannot fix it.
 	NeedsHuman bool `json:"needs_human,omitempty"`
 }
@@ -65,6 +72,9 @@ func (r Result) Summary() string {
 	}
 	if r.Held && len(r.Reactivated) == 0 {
 		return who + ": no se ha renovado nada, se ha perdido la lista de los que se dejan caducar"
+	}
+	if r.SettingsLost && len(r.Reactivated) == 0 {
+		return who + ": no se ha renovado nada, no se pueden leer los ajustes"
 	}
 	if r.Expired == 0 {
 		return fmt.Sprintf("%s: %d anuncios, ninguno caducado", who, r.Catalogue)
@@ -83,6 +93,27 @@ func (r Result) Summary() string {
 	return msg
 }
 
+// mayRenew notes why nothing can be renewed. The owner may change it during the pauses.
+func (r *Result) mayRenew(opt Options, letGo letgo.State, log *slog.Logger) bool {
+	if r.Held = letGo.Held; r.Held {
+		log.Error("the list of what to let expire was lost, so nothing is renewed")
+		return false
+	}
+	chosen, err := opt.Settings.Load()
+	if r.SettingsLost = err != nil; r.SettingsLost {
+		log.Warn("could not read the settings, so nothing is renewed", "err", err)
+		return false
+	}
+	if opt.ByHand || chosen.On(settings.Renewals) {
+		return true
+	}
+	log.Info("the renewals are off")
+	tried := len(r.Reactivated) + len(r.Failures)
+	r.LetGo += r.Expired - tried
+	r.Expired, r.Skipped = tried, 0
+	return false
+}
+
 func Run(ctx context.Context, client *wallapop.Client, opt Options, log *slog.Logger) Result {
 	res := Result{StartedAt: time.Now(), DryRun: opt.DryRun}
 	defer func() { res.Duration = time.Since(res.StartedAt).Round(time.Second) }()
@@ -96,7 +127,6 @@ func Run(ctx context.Context, client *wallapop.Client, opt Options, log *slog.Lo
 	res.Catalogue = len(items)
 
 	letGo := opt.LetGo.State()
-	res.Held = letGo.Held
 	var pending []wallapop.Item
 	for _, item := range items {
 		if item.Inactive() {
@@ -114,8 +144,7 @@ func Run(ctx context.Context, client *wallapop.Client, opt Options, log *slog.Lo
 		}
 	}
 	res.Expired = len(pending)
-	if res.Held {
-		log.Error("the list of what to let expire was lost, so nothing is renewed")
+	if !res.mayRenew(opt, letGo, log) {
 		return res
 	}
 	if len(pending) == 0 {
@@ -139,10 +168,11 @@ func Run(ctx context.Context, client *wallapop.Client, opt Options, log *slog.Lo
 		}
 
 		// The owner may have asked during the pauses.
-		if now := opt.LetGo.State(); now.Held {
-			res.Held = true
+		now := opt.LetGo.State()
+		if !res.mayRenew(opt, now, log) {
 			return res
-		} else if now.IDs[item.ID] {
+		}
+		if now.IDs[item.ID] {
 			res.LetGo++
 			res.Expired--
 			continue

@@ -11,10 +11,11 @@ In `WALLA_DATA_DIR`:
 | `panel.json` | The menu's message id |
 | `inbox.json` | What was already told: up to 300 conversations, 60 messages each |
 | `let_expire.json` | The listings left to expire (500) |
+| `settings.json` | What is off in the account; not there until something is turned off |
 | `chat.json` | Which conversation each message of the bot is about (500), what the last 100 cards say, the replies written (200), the offers and how answering them went, and any deletion not yet reported |
 | `*.unreadable` | One of the last three files that could not be read |
 
-`session.json`, `last_run.json`, `inbox.json` and `let_expire.json` are per account; `panel.json` and
+`session.json`, `last_run.json`, `inbox.json`, `let_expire.json` and `settings.json` are per account; `panel.json` and
 `chat.json` are at the root. `chat.json` holds names, messages, the text of offers and replies, so only
 its owner can read it.
 
@@ -22,6 +23,13 @@ An `inbox.json`, `let_expire.json` or `chat.json` that cannot be read is moved t
 and started anew. Without its `chat.json` the bot no longer knows what its older messages are about.
 Without `let_expire.json` nothing is renewed for a day; deleting only that file while its `.unreadable`
 is there counts as losing it again.
+
+A `settings.json` that cannot be read stays where it is and is logged. Meanwhile everything is told and
+nothing is renewed (`settings_lost` in `last_run`), until a switch is pressed in ⚙️ Cuentas or the file is
+mended or deleted. Nothing from before a switch was turned on again is told, by the clock of the machine.
+
+Going back to v2026.12.28.3 or older: those versions ignore `settings.json`, so they tell and renew
+everything.
 
 Going back to v2026.12.28.1 or older: those versions ignore `let_expire.json` and renew everything that
 expired, on the first pass. To keep a listing hidden, delete it or stop the passes first.
@@ -41,7 +49,8 @@ and the metrics show the name on the Wallapop profile, read on each pass and whe
 
 ```bash
 wallapop-catalogue serve                   # the messages, the daily pass, the bot, /healthz
-wallapop-catalogue run --dry-run           # what a pass would reactivate
+wallapop-catalogue run                     # a pass now, also with the renewals off
+wallapop-catalogue run --dry-run           # what it would reactivate
 wallapop-catalogue session show | refresh  # check the session
 
 # with several accounts, import and refresh say which
@@ -84,7 +93,8 @@ Endpoints can be overridden without a rebuild: `WALLA_TELEGRAM_URL`, `WALLA_BASE
 The top `status` is the worst of them, and at least `warn` when there is no bot (`bot_missing`) or
 Telegram cannot be read for three minutes (`bot_failing_since`, shown from the first failure). `inbox`
 has when it was last read, the failures in a row and why. In `last_run`, `inactive` and `let_go` count
-the listings left alone on purpose, which are not failures.
+the listings left alone on purpose, which are not failures: with the renewals off, `let_go` has all the
+expired ones.
 
 Metrics go to the Pushgateway under the job `wallapop-catalogue`: `wallapop_last_run_status`,
 `wallapop_last_run_timestamp`, `wallapop_expired_listings`, `wallapop_reactivated_listings` and

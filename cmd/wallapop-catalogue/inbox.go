@@ -34,7 +34,8 @@ func newWatchers(cfg config.Config, b *botState) *watchers {
 			Warn: func(ctx context.Context, t inbox.Trouble, chat *wallapop.Conversation) error {
 				return b.warn(ctx, n, t, chat)
 			},
-			Log: b.log.With("account", a.Name),
+			Settings: a.Settings,
+			Log:      b.log.With("account", a.Name),
 		})
 	}
 	return w

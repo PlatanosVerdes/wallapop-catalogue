@@ -678,7 +678,7 @@ func TestAMessageComesWithWhatWasSaidBefore(t *testing.T) {
 		text("6", 6), mine("5", 5), delivery("4", 4, "X ha hecho una oferta de 10,00€.", "o1"), text("3", 3), mine("2", 2), text("1", 1),
 	}}
 	fresh := map[string]bool{"3": true, "4": true, "5": true, "6": true}
-	notices, _ := sift(chat, func(m wallapop.ChatMessage) bool { return fresh[m.ID] })
+	notices, _ := sift(chat, nil, func(m wallapop.ChatMessage) bool { return fresh[m.ID] })
 	ids := func(messages []wallapop.ChatMessage) (out string) {
 		for _, m := range messages {
 			out += m.ID

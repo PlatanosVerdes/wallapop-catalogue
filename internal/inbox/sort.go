@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/settings"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
@@ -32,6 +33,15 @@ type Notice struct {
 	Before []wallapop.ChatMessage
 	// Full means every message read was new, so there may be older ones that were not read.
 	Full bool
+	// Quiet means the owner turned it off: only what is already on the screen may change.
+	Quiet bool
+}
+
+func switchOf(kind Kind) settings.Switch {
+	if kind == Message {
+		return settings.Messages
+	}
+	return settings.Offers
 }
 
 // systemKinds are the site's own notices in a conversation, none worth telling. A kind not listed is
@@ -98,8 +108,8 @@ func kindOf(chat wallapop.Conversation, m wallapop.ChatMessage) Kind {
 }
 
 // sift splits what is new in a conversation into the notices to send and the messages that need
-// none. What was already there says whether the sale is known.
-func sift(chat wallapop.Conversation, isNew func(wallapop.ChatMessage) bool) (tell []Notice, skip []wallapop.ChatMessage) {
+// none, as those of a person while they are off. What was already there says whether the sale is known.
+func sift(chat wallapop.Conversation, chosen settings.Settings, isNew func(wallapop.ChatMessage) bool) (tell []Notice, skip []wallapop.ChatMessage) {
 	messages := slices.Clone(chat.Messages)
 	slices.Reverse(messages)
 	slices.SortStableFunc(messages, func(a, b wallapop.ChatMessage) int { return cmp.Compare(a.At.UnixMilli(), b.At.UnixMilli()) })
@@ -129,7 +139,10 @@ func sift(chat wallapop.Conversation, isNew func(wallapop.ChatMessage) bool) (te
 		case Shipping:
 			shipping = true
 		}
-		if spoken(m) && (m.Mine || !isNew(m)) {
+		if kind == Message && chosen.Muted(settings.Messages, m.At) {
+			kind = Silent
+		}
+		if spoken(m) && (kind == Silent || !isNew(m)) {
 			before = append(before, m)
 		}
 		if !isNew(m) {

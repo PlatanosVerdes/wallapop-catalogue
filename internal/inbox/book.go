@@ -75,6 +75,8 @@ type Deal struct {
 	State DealState      `json:"state,omitempty"`
 	// Accepted means the buyer can now buy at that price.
 	Accepted bool `json:"accepted,omitempty"`
+	// Proposed means the price is the owner's counter-offer, still without an answer.
+	Proposed bool `json:"proposed,omitempty"`
 	// Said is the last the chat wrote about it.
 	Said string `json:"said,omitempty"`
 	// Rung is the price the owner was last told aloud or set, see Ring.

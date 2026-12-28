@@ -175,7 +175,7 @@ func TestADeadSessionAndUnknownTargets(t *testing.T) {
 	_, l, c := newBot(t)
 	press(l, "a:1")
 	text, keys := c.last()
-	wants(t, text, "south", "⚠️", "session rejected")
+	wants(t, text, "south", "⚠️", "la sesión no vale")
 	wants(t, keys, "u:1")
 
 	for _, data := range []string{"a:9", "a:-1", "a:x"} {
@@ -199,11 +199,11 @@ func TestThePassReportsInThePanel(t *testing.T) {
 
 	press(l, "pass")
 	text, _ := c.last()
-	wants(t, text, "1 de 1 caducado reactivado", "session rejected")
+	wants(t, text, "1 de 1 caducado reactivado", "volver a entrar")
 
 	handle(l, telegram.Update{Message: &telegram.Message{MessageID: 5, Text: "/reactivar", Chat: telegram.Chat{ID: 42}}})
 	text, _ = c.last()
-	wants(t, text, "ninguno caducado", "session rejected")
+	wants(t, text, "ninguno caducado", "volver a entrar")
 }
 
 func TestAPanelTelegramLostIsSentAgain(t *testing.T) {
@@ -211,7 +211,7 @@ func TestAPanelTelegramLostIsSentAgain(t *testing.T) {
 	c.gone = true
 	press(l, "state")
 	text, _ := c.last()
-	wants(t, text, "Sesiones", "Última pasada: ninguna todavía")
+	wants(t, text, "Sesiones", "Última pasada: ninguna")
 	if got := c.calls[len(c.calls)-2]; got != "sendMessage " {
 		t.Errorf("the panel was not sent again: %v", c.calls)
 	}
@@ -219,11 +219,11 @@ func TestAPanelTelegramLostIsSentAgain(t *testing.T) {
 
 func TestTotals(t *testing.T) {
 	for want, res := range map[string]reactivate.Result{
-		"8 anuncios, 3 reservados": {Catalogue: 8, Reserved: 3},
-		"1 anuncio, 1 caducado":    {Catalogue: 1, Expired: 1},
-		"2 anuncios":               {Catalogue: 2, Expired: 1, Reactivated: []string{"a"}},
-		"Sin anuncios":             {},
-		"⚠️ La sesión no vale, hay que volver a entrar": {Error: "x", NeedsHuman: true},
+		"8 anuncios, 3 reservados":   {Catalogue: 8, Reserved: 3},
+		"1 anuncio, 1 caducado":      {Catalogue: 1, Expired: 1},
+		"2 anuncios":                 {Catalogue: 2, Expired: 1, Reactivated: []string{"a"}},
+		"Sin anuncios":               {},
+		"⚠️ Hay que volver a entrar": {Error: "x", NeedsHuman: true},
 	} {
 		if got := totals(res); got != want {
 			t.Errorf("totals reads %q, want %q", got, want)
@@ -244,7 +244,7 @@ func TestStatePanel(t *testing.T) {
 	}
 	b.nextRun = func(string) time.Time { return now.Add(13 * time.Hour) }
 	p := b.statePanel(now)
-	wants(t, p.text, "ayer 23:00, 6 anuncios, ninguno caducado", "Próxima: hoy 23:00", "le quedan 27 días")
+	wants(t, p.text, "ayer 23:00, 6 anuncios, ninguno caducado", "Próxima: hoy 23:00", "quedan 27 días")
 	if raw, _ := json.Marshal(p.keys); !strings.Contains(string(raw), "home") {
 		t.Errorf("no way back: %s", raw)
 	}

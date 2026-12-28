@@ -54,7 +54,7 @@ func (b *botState) contentOf(link inbox.Link) string {
 	n, ok := b.accountNamed(link.Account)
 	switch {
 	case link.Live && ok:
-		return "💬 " + bold(personOf(link.Chat)) + "\n" + b.about(n, link.Chat)
+		return b.talkTitle(n, link.Chat)
 	case link.Live:
 		return "💬 " + bold(personOf(link.Chat))
 	case link.Deal.Read() && ok:
@@ -112,9 +112,27 @@ func visibleSize(text string) int {
 }
 
 func (b *botState) cardKeys(link inbox.Link, answers []inbox.Reply) *telegram.Keyboard {
-	keys := keyboard(dealRows(link.Deal)...)
-	if link.URL != "" {
-		keys.Rows = append(keys.Rows, []telegram.Button{{Text: "🔗 Abrir en Wallapop", URL: link.URL}})
+	talk := nav("✏️ Responder", pressAnswer)
+	if asking, ok := b.book.Card(b.book.OpenPrompt()); ok && asking.Message == link.Message {
+		talk = nav("✖️ Cancelar", pressStop)
+	}
+	last := []telegram.Button{nav("📜 Chat", pressTalk)}
+	url := link.URL
+	if url == "" && link.Chat.ItemSlug != "" {
+		url = itemURL(link.Chat.ItemSlug)
+	}
+	if url != "" {
+		last = append(last, telegram.Button{Text: "🔗 Wallapop", URL: url})
+	}
+
+	keys := &telegram.Keyboard{}
+	if answer := dealRow(link.Deal); len(answer) > 0 {
+		keys.Rows = append(keys.Rows, answer)
+	}
+	if link.Deal.State == inbox.DealOpen && canPress(link.Deal.Offer, pressCounter) {
+		keys.Rows = append(keys.Rows, []telegram.Button{nav("💬 Contraofertar", pressCounter), talk})
+	} else {
+		last = append([]telegram.Button{talk}, last...)
 	}
 
 	if r, ok := b.book.Reply(link.Reply); ok && !r.Past {
@@ -133,14 +151,7 @@ func (b *botState) cardKeys(link inbox.Link, answers []inbox.Reply) *telegram.Ke
 		keys.Rows = append(keys.Rows, append(row, nav("✖️ Descartar"+which, fmt.Sprint(pressDrop, " ", r.Message))))
 	}
 
-	talk := nav("✏️ Responder", pressAnswer)
-	if asking, ok := b.book.Card(b.book.OpenPrompt()); ok && asking.Message == link.Message {
-		talk = nav("✖️ Cancelar", pressStop)
-	}
-	keys.Rows = append(keys.Rows, []telegram.Button{talk, nav("📜 Ver conversación", pressTalk)})
-	if open := openButtons(link.Chat.ItemSlug); open != nil {
-		keys.Rows = append(keys.Rows, open)
-	}
+	keys.Rows = append(keys.Rows, last)
 	return keys
 }
 
@@ -180,6 +191,42 @@ func (b *botState) putCard(ctx context.Context, link inbox.Link, answers []inbox
 	return id, nil
 }
 
+// dropClosed removes the cards of offers that are over, once there is something newer in their conversation.
+func (b *botState) dropClosed(ctx context.Context, n int, chat, told string) {
+	b.deals[n].Lock()
+	defer b.deals[n].Unlock()
+	b.cards.Lock()
+	defer b.cards.Unlock()
+	prompt, _ := b.book.Find(b.book.OpenPrompt())
+	for _, link := range b.book.Cards() {
+		deal := link.Deal
+		switch {
+		case link.Account != b.accounts[n].Name, link.Chat.ID != chat, deal.Offer.ID == told, prompt.Card == link.Message,
+			!deal.Offer.Closed(), deal.State != inbox.DealOpen, deal.Untold, deal.Outcome != "",
+			slices.ContainsFunc(b.book.Answers(link.Message), func(r inbox.Reply) bool { return r.State != inbox.Sent || !r.Told }):
+			continue
+		}
+		b.dropCard(ctx, link)
+	}
+}
+
+// dropCard deletes a card. What the owner may be writing to it still goes to its conversation.
+func (b *botState) dropCard(ctx context.Context, link inbox.Link) {
+	b.tie(link.Message, inbox.Link{Account: link.Account, Chat: link.Chat})
+	b.eraseCard(context.WithoutCancel(ctx), link.Message)
+}
+
+func (b *botState) eraseCard(ctx context.Context, message int64) {
+	bot := b.bot.To(b.cfg.TelegramChat)
+	if bot.Delete(ctx, message) != nil {
+		_ = bot.EditKeys(ctx, message, nil)
+		return
+	}
+	if err := b.book.Gone(message); err != nil {
+		b.log.Error("could not forget a deleted card", "err", err)
+	}
+}
+
 // settleCard notes the message a card is in now and removes the one it was in.
 func (b *botState) settleCard(ctx context.Context, id int64, link inbox.Link) {
 	old := link.Message
@@ -187,22 +234,14 @@ func (b *botState) settleCard(ctx context.Context, id int64, link inbox.Link) {
 	if err := b.book.Replace(old, link); err != nil {
 		b.log.Error("could not save what a message is about", "err", err)
 	}
-	if old == 0 || old == id {
-		return
-	}
-	bot := b.bot.To(b.cfg.TelegramChat)
-	if bot.Delete(ctx, old) != nil {
-		_ = bot.EditKeys(ctx, old, nil)
-		return
-	}
-	if err := b.book.Gone(old); err != nil {
-		b.log.Error("could not forget a deleted card", "err", err)
+	if old != 0 && old != id {
+		b.eraseCard(ctx, old)
 	}
 }
 
 // ask opens a prompt, the only one at a time. Card is 0 when it comes from the menu.
 func (b *botState) ask(ctx context.Context, n int, chat wallapop.Conversation, card int64) error {
-	return b.openPrompt(ctx, "✏️ Escribe tu respuesta para "+bold(personOf(chat))+"\n"+b.about(n, chat),
+	return b.openPrompt(ctx, "¿Qué le digo a "+bold(personOf(chat))+"?",
 		inbox.Link{Account: b.accounts[n].Name, Chat: chat, Card: card})
 }
 
@@ -454,7 +493,7 @@ func (b *botState) askAgain(ctx context.Context, message int64, r inbox.Reply) e
 		old = "Es de hace " + agoText(time.Since(r.At)) + "."
 	}
 	return b.cover(ctx, card, panel{
-		text: old + " ¿Enviarlo igual a " + bold(personOf(r.Chat)) + "?\n\n" + telegram.Escape(telegram.Cut(r.Text, bodyLimit)),
+		text: old + " ¿Enviarlo igual?\n\n" + telegram.Escape(telegram.Cut(r.Text, bodyLimit)),
 		keys: keyboard([]telegram.Button{nav("🔁 Sí, enviar", fmt.Sprint(pressAgainYes, " ", r.Message)), nav("‹ Volver", pressCard)}),
 	})
 }

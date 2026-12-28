@@ -463,8 +463,8 @@ func TestANoticeSaysWhoWhatAndWhere(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
 	m := d.notice(t, 1, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("Is <b>it</b> free?", "", "Hello & bye")})
-	wants(t, m.text, "Ana &lt;3", "Desk &amp; lamp", "160 €", "Cuenta: south", "Is &lt;b&gt;it&lt;/b&gt; free?\n"+onlyInApp+"\nHello &amp; bye")
-	if strings.Contains(m.text, "Compras tú") {
+	wants(t, m.text, "Ana &lt;3", "Desk &amp; lamp", "160 €", "para south", "Is &lt;b&gt;it&lt;/b&gt; free?\n"+onlyInApp+"\nHello &amp; bye")
+	if strings.Contains(m.text, "(vende)") {
 		t.Error("a sale reads as a purchase")
 	}
 	raw, _ := json.Marshal(m.keys)
@@ -472,8 +472,8 @@ func TestANoticeSaysWhoWhatAndWhere(t *testing.T) {
 
 	buying := talkOf("c")
 	buying.Mine = false
-	wants(t, d.notice(t, 0, inbox.Notice{Kind: inbox.Message, Chat: buying, Messages: texts("hi")}).text, "Compras tú")
-	wants(t, d.notice(t, 0, inbox.Notice{Kind: inbox.Sale, Chat: talkOf("c"), Messages: texts("<sold>")}).text, "Venta", "&lt;sold&gt;", "Cuenta: north")
+	wants(t, d.notice(t, 0, inbox.Notice{Kind: inbox.Message, Chat: buying, Messages: texts("hi")}).text, "(vende)")
+	wants(t, d.notice(t, 0, inbox.Notice{Kind: inbox.Sale, Chat: talkOf("c"), Messages: texts("<sold>")}).text, "Venta", "&lt;sold&gt;", "para north")
 }
 
 func TestLongMessagesFitTelegram(t *testing.T) {
@@ -592,7 +592,7 @@ func TestTextForNobodyIsNotSent(t *testing.T) {
 		text    string
 		want    string
 	}{
-		"loose text":       {0, "hello", "No he enviado nada a nadie"},
+		"loose text":       {0, "hello", "No lo he enviado a nadie"},
 		"unknown message":  {5555, "hello", "No sé para quién es"},
 		"a photo to a man": {m.id, "", "Solo puedo enviar texto"},
 	} {
@@ -618,7 +618,7 @@ func TestAReplyThatFails(t *testing.T) {
 	d.shops[0].fail["send"] = errors.New("refused <x>")
 	d.reply(1, m.id, "hello")
 	failed := d.phone.last(t)
-	wants(t, failed.text, "No se ha enviado", "refused &lt;x&gt;")
+	wants(t, failed.text, "No enviado", "refused &lt;x&gt;")
 
 	delete(d.shops[0].fail, "send")
 	again := failed.button(t, "Enviar ahora")
@@ -633,14 +633,14 @@ func TestAReplyThatFails(t *testing.T) {
 	d.shops[0].fail["send"] = fmt.Errorf("%w: cut", wallapop.ErrOutcomeUnknown)
 	d.reply(2, m.id, "maybe")
 	unsure := d.phone.last(t)
-	wants(t, unsure.text, "puede haberse enviado o no")
+	wants(t, unsure.text, "No sé si le ha llegado")
 	if unsure.has("Enviar ahora") {
 		t.Error("a message that may have been sent offers to be sent again")
 	}
 
 	d.shops[0].fail["open"] = wallapop.ErrUnauthorized
 	d.reply(3, m.id, "closed")
-	wants(t, d.phone.last(t).text, "No se ha enviado", "importarla otra vez")
+	wants(t, d.phone.last(t).text, "No enviado", "volver a entrar")
 }
 
 // Telegram is down while the reply is sent, refused or left in doubt.
@@ -653,9 +653,9 @@ func TestAnOutcomeIsToldOnceTelegramIsBack(t *testing.T) {
 		again  bool
 	}{
 		"sent":     {want: "✅ Enviado"},
-		"unsure":   {"send", wallapop.ErrOutcomeUnknown, "puede haberse enviado o no", false},
-		"refused":  {"send", errors.New("refused"), "No se ha enviado", true},
-		"not open": {"open", errors.New("no route"), "No se ha enviado", true},
+		"unsure":   {"send", wallapop.ErrOutcomeUnknown, "No sé si le ha llegado", false},
+		"refused":  {"send", errors.New("refused"), "No enviado", true},
+		"not open": {"open", errors.New("no route"), "No enviado", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -731,7 +731,7 @@ func TestAReplyFromAnotherUserSaysSo(t *testing.T) {
 	}
 	d.shops[0].fail["send"] = wallapop.ErrOtherUser
 	d.reply(1, m.id, "hello")
-	wants(t, d.phone.last(t).text, "No se ha enviado", "es de otro usuario de Wallapop")
+	wants(t, d.phone.last(t).text, "No enviado", "es de otro usuario de Wallapop")
 }
 
 func TestAReplyLeftForAfterTheRestart(t *testing.T) {
@@ -762,10 +762,10 @@ func TestWarnings(t *testing.T) {
 		chat    *wallapop.Conversation
 		want    []string
 	}{
-		{inbox.SessionRejected, nil, []string{"sesión ya no vale", "Cuenta: south", "se importe otra vez"}},
-		{inbox.MemoryLost, nil, []string{"perdido la memoria", "Cuenta: south"}},
-		{inbox.NotReadable, nil, []string{"no he podido leer", "Cuenta: south"}},
-		{inbox.NotReadable, &chat, []string{"no he podido leer</b> de <b>Ana &lt;3</b>"}},
+		{inbox.SessionRejected, nil, []string{"La sesión de south ya no vale", "volver a entrar"}},
+		{inbox.MemoryLost, nil, []string{"Puede que no te haya avisado", "de south"}},
+		{inbox.NotReadable, nil, []string{"algo de south que no puedo leer"}},
+		{inbox.NotReadable, &chat, []string{"algo que no puedo leer", "Ana &lt;3, para south"}},
 	} {
 		if err := d.warn(t.Context(), 1, tc.trouble, tc.chat); err != nil {
 			t.Fatal(err)
@@ -798,8 +798,8 @@ func TestALateReplyAsksFirst(t *testing.T) {
 		t.Fatalf("a late reply was sent blindly: %v", got)
 	}
 	ask := d.tap(t, late.id, "Enviar ahora")
-	wants(t, ask.text, "Es de hace 3 horas. ¿Enviarlo igual a <b>Ana &lt;3</b>?\n\nhours")
-	wants(t, d.tap(t, late.id, "Volver").text, "hi", "hours\n⏳ Me ha llegado tarde")
+	wants(t, ask.text, "Es de hace 3 horas. ¿Enviarlo igual?\n\nhours")
+	wants(t, d.tap(t, late.id, "Volver").text, "hi", "hours\n⏳ No enviado: me ha llegado tarde")
 	if got := d.shops[0].done(); len(got) != 1 {
 		t.Fatalf("it was sent without a yes: %v", got)
 	}
@@ -827,7 +827,7 @@ func TestRepliesCutShortByAStop(t *testing.T) {
 		t.Fatalf("told %d, did %v", p.count(), d.shops[0].done())
 	}
 	m := p.last(t)
-	wants(t, m.text, "text 1\n⏳ Me he reiniciado", "no lo ha recibido", "text 2\n❓", "puede haberse enviado o no")
+	wants(t, m.text, "text 1\n⏳ No enviado: me he reiniciado", "text 2\n❓", "No sé si le ha llegado")
 	// Only what was not sent can be repeated.
 	d.tap(t, m.id, "Enviar ahora")
 	if d.phone.last(t).has("Enviar ahora") {

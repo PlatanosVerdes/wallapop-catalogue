@@ -27,9 +27,9 @@ const (
 )
 
 const (
-	looseText  = "No he enviado nada a nadie. " + howToAnswer
-	looseLost  = "No sé para quién es, así que no lo he enviado. " + howToAnswer
-	loosePhoto = "Solo puedo enviar texto, así que eso no lo ha recibido nadie."
+	looseText  = "No lo he enviado a nadie."
+	looseLost  = "No sé para quién es, no lo he enviado."
+	loosePhoto = onlyText
 )
 
 type unasked struct {
@@ -119,8 +119,12 @@ func (b *botState) onLoose(ctx context.Context, press commands.Press, args []str
 		if what == looseYes {
 			notice = "Tu texto ha cambiado, míralo otra vez"
 		}
+		from := ""
+		if label := b.label(n); label != "" {
+			from = " desde " + bold(label)
+		}
 		return notice, show(panel{
-			text: "¿Enviar esto a " + bold(personOf(link.Chat)) + "?\n" + b.about(n, link.Chat) + "\n\n" + telegram.Escape(preview),
+			text: "¿Enviar a " + bold(personOf(link.Chat)) + from + "?\n" + itemLine(link.Chat) + "\n\n" + telegram.Escape(preview),
 			keys: keyboard([]telegram.Button{nav("✅ Sí", fmt.Sprint(viewLoose, " ", looseYes, " ", to)), nav("✖️ No", viewLoose+" "+looseBack)}),
 		})
 	}

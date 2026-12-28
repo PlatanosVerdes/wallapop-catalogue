@@ -12,16 +12,18 @@ import (
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/letgo"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/settings"
 )
 
 var validName = regexp.MustCompile(`^[\p{L}\p{N}_-]+$`)
 
 type Account struct {
 	// Name is the one in the settings, which names the folder.
-	Name  string
-	Dir   string
-	Store *session.Store
-	LetGo *letgo.List
+	Name     string
+	Dir      string
+	Store    *session.Store
+	LetGo    *letgo.List
+	Settings *settings.Store
 }
 
 // Label is what people read: the profile's name once known. A single unnamed account needs none.
@@ -58,7 +60,9 @@ func Open(dataDir string, names []string) ([]*Account, error) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
-		accounts = append(accounts, &Account{Name: name, Dir: dir, Store: session.NewStore(dir), LetGo: letgo.Open(dir)})
+		accounts = append(accounts, &Account{
+			Name: name, Dir: dir, Store: session.NewStore(dir), LetGo: letgo.Open(dir), Settings: settings.Open(dir),
+		})
 	}
 	return accounts, nil
 }

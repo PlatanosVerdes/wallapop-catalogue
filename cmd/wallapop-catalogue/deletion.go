@@ -48,7 +48,7 @@ func (b *botState) startDeletion(ctx context.Context, n int, message int64, sel 
 	if err := b.book.AddDeletion(d); err != nil {
 		b.setDeleting(n, running{})
 		b.log.Error("could not save what to delete", "err", err)
-		return errors.New("no lo puedo guardar, así que no he borrado nada")
+		return errors.New("no lo puedo guardar, no he borrado nada")
 	}
 	chat := b.bot.To(b.cfg.TelegramChat)
 	shown := chat.EditText(ctx, message, "🗑 Borrando "+count(len(sel.items), "anuncio", "anuncios")+"…", nil)
@@ -135,7 +135,7 @@ func (b *botState) deleteAll(ctx context.Context, n int, d inbox.Deletion, confi
 		b.log.Error("could not delete a listing", "id", item.ID, "err", err)
 		entry.Why = plainReason(err, titleLimit)
 		if !errors.Is(err, wallapop.ErrUnauthorized) && b.itemActions(ctx, n, item.ID).Refused(wallapop.ActionDelete) {
-			entry.State, entry.Why = inbox.Kept, "Wallapop no deja borrarlo ahora mismo"
+			entry.State, entry.Why = inbox.Kept, "Wallapop no deja borrarlo"
 			continue
 		}
 		if errors.Is(err, wallapop.ErrUnauthorized) {
@@ -155,8 +155,8 @@ func (b *botState) finishDeletion(ctx context.Context, id string) {
 	ctx = context.WithoutCancel(ctx)
 	name, keys := d.Account, keyboard(menuRow())
 	if n, ok := b.accountNamed(d.Account); ok {
-		name = b.accountName(n)
-		keys = keyboard([]telegram.Button{nav("📦 Ver anuncios", fmt.Sprint(viewAccount, n)), nav("‹ Menú", viewHome)})
+		name = b.label(n)
+		keys = keyboard([]telegram.Button{nav("📦 Anuncios", fmt.Sprint(viewAccount, n)), nav("‹ Menú", viewHome)})
 		b.checkTried(ctx, n, &d)
 		b.forgetItems(n)
 	}
@@ -215,15 +215,15 @@ func deletionReport(account string, d inbox.Deletion) string {
 		}
 		left += line
 	}
-	text := "🗑 " + bold(account) + "\n" + count(gone, "anuncio borrado", "anuncios borrados")
+	text := "🗑 " + titled(account, count(gone, "anuncio borrado", "anuncios borrados"))
 	if d.Cut {
-		text += "\n\n⏳ Me he reiniciado a medias y no sigo borrando por mi cuenta."
+		text += "\n\n⏳ Me he reiniciado a medias, no sigo borrando."
 	}
 	if left != "" {
 		text += "\n\n⚠️ Sin borrar:" + left
 	}
 	if unknown != "" {
-		text += "\n\n❓ No sé si se han borrado, compruébalo en Wallapop:" + unknown
+		text += "\n\n❓ Compruébalos en Wallapop:" + unknown
 	}
 	return text
 }

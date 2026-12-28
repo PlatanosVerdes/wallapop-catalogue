@@ -1,0 +1,72 @@
+// Package settings remembers what the owner turned off in an account.
+package settings
+
+import (
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/atomicfile"
+)
+
+type Switch string
+
+const (
+	Messages Switch = "messages"
+	// Offers covers the sales too.
+	Offers   Switch = "offers"
+	Renewals Switch = "renewals"
+)
+
+type State struct {
+	Off bool `json:"off,omitempty"`
+	// Since is when it was last turned on again: nothing from before is told.
+	Since time.Time `json:"since,omitzero"`
+}
+
+// Settings has only what was ever changed. The rest is on.
+type Settings map[Switch]State
+
+func (s Settings) On(which Switch) bool { return !s[which].Off }
+
+// Muted says whether something of that moment is not to be told.
+func (s Settings) Muted(which Switch, at time.Time) bool {
+	return s[which].Off || at.Before(s[which].Since)
+}
+
+type Store struct {
+	path string
+	mu   sync.Mutex
+}
+
+func Open(dir string) *Store { return &Store{path: filepath.Join(dir, "settings.json")} }
+
+// Load answers everything on when there is no file, and also with the error when it cannot be read. That
+// one is not moved aside, or the next read would take it for never written.
+func (s *Store) Load() (Settings, error) {
+	if s == nil {
+		return Settings{}, nil
+	}
+	read, err := atomicfile.ReadJSON[Settings](s.path)
+	if read == nil {
+		read = Settings{}
+	}
+	return read, err
+}
+
+// Set also replaces a file that cannot be read, with the rest on.
+func (s *Store) Set(which Switch, on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now, err := s.Load()
+	if err == nil && now.On(which) == on {
+		return nil
+	}
+	switch {
+	case !on:
+		now[which] = State{Off: true}
+	case !now.On(which):
+		now[which] = State{Since: time.Now()}
+	}
+	return atomicfile.SaveJSON(s.path, now)
+}

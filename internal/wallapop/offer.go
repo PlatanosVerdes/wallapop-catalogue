@@ -36,10 +36,15 @@ type Offer struct {
 // Answerable means it is the user's turn.
 func (o Offer) Answerable() bool { return o.Accept || o.Decline }
 
+// Awaiting means it is the other person's turn.
+func (o Offer) Awaiting() bool { return !o.Answerable() && o.says("pendiente de respuesta") }
+
+func (o Offer) Expired() bool { return o.says("caducad") }
+
 func (o Offer) Rejected() bool { return o.says("rechazad") }
 
 // Closed means nothing else can happen to it.
-func (o Offer) Closed() bool { return o.Rejected() || o.says("caducad") || o.Bought() }
+func (o Offer) Closed() bool { return o.Rejected() || o.Expired() || o.Bought() }
 
 func (o Offer) Bought() bool { return o.says("canjead") }
 

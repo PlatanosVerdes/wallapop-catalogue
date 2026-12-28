@@ -142,8 +142,10 @@ const lanePass = "pass"
 func (b *botState) pass(ctx context.Context, chat string, message int64) {
 	defer passing.Unlock()
 	var blocks []string
-	for _, a := range b.accounts {
-		blocks = append(blocks, outcomeOf(a, onePass(ctx, b.cfg, b.accounts, a, b.log, false)))
+	for n, a := range b.accounts {
+		res := onePass(ctx, b.cfg, b.accounts, a, b.log, byHand)
+		// The name is read after the pass, which may have just learned it.
+		blocks = append(blocks, titled(b.label(n), outcome(res)))
 	}
 	b.mu.Lock()
 	clear(b.items)
@@ -154,17 +156,21 @@ func (b *botState) pass(ctx context.Context, chat string, message int64) {
 	}
 }
 
-// The label is read after the pass, which may have just learned it.
-func outcomeOf(a *account.Account, res reactivate.Result) string {
-	return titled(a.Label(), outcome(res))
-}
+const (
+	listLost     = "he perdido la lista de los que dejas caducar"
+	settingsLost = "no puedo leer los ajustes de la cuenta"
+)
 
 func outcome(res reactivate.Result) string {
 	switch {
+	case res.NeedsHuman:
+		return signInAgain
 	case res.Error != "":
 		return "⚠️ " + telegram.Escape(res.Error)
 	case res.Held && len(res.Reactivated) == 0:
-		return "⚠️ No he renovado nada, porque he perdido la lista de los que dejas caducar"
+		return "⚠️ Nada renovado: " + listLost
+	case res.SettingsLost && len(res.Reactivated) == 0:
+		return "⚠️ Nada renovado: " + settingsLost
 	case res.Expired == 0:
 		if res.LetGo > 0 {
 			return count(res.Catalogue, "anuncio", "anuncios") + letGoLine(res)
@@ -176,7 +182,10 @@ func outcome(res reactivate.Result) string {
 		line += fmt.Sprintf(", ⚠️ %s", count(len(res.Failures), "fallido", "fallidos"))
 	}
 	if res.Held {
-		line += ", ⚠️ y he parado porque he perdido la lista de los que dejas caducar"
+		line += ", ⚠️ he parado: " + listLost
+	}
+	if res.SettingsLost {
+		line += ", ⚠️ he parado: " + settingsLost
 	}
 	return line + letGoLine(res)
 }
@@ -185,25 +194,25 @@ func letGoLine(res reactivate.Result) string {
 	if res.LetGo == 0 {
 		return ""
 	}
-	return ", 💤 " + count(res.LetGo, "caducado que no renuevo", "caducados que no renuevo") + " porque así lo pediste"
+	return ", 💤 " + count(res.LetGo, "caducado sin renovar", "caducados sin renovar")
 }
 
 func sessionLine(sess *session.Session, now time.Time) string {
 	if sess == nil || sess.CookieValue == "" {
-		return "⚠️ no hay ninguna, hay que importarla"
+		return "⚠️ no hay ninguna"
 	}
 	if sess.Expires.IsZero() {
-		return "importada, sin renovar todavía"
+		return "sin renovar todavía"
 	}
 	left := sess.Expires.Sub(now)
 	if left <= 0 {
-		return "⚠️ caducada, hay que importarla otra vez"
+		return "⚠️ caducada"
 	}
 	days := int(left.Hours() / 24)
 	if days < 1 {
 		return "⚠️ caduca hoy"
 	}
-	return "se renueva sola, le quedan " + count(days, "día", "días")
+	return "quedan " + count(days, "día", "días")
 }
 
 func when(t, now time.Time) string {

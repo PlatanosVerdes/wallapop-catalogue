@@ -70,8 +70,13 @@ func (b *botState) accountsOf(who string) ([]int, bool) {
 	if who == everyAccount {
 		return b.everyone(), true
 	}
-	n, err := strconv.Atoi(who)
-	return []int{n}, err == nil && n >= 0 && n < len(b.accounts)
+	n, ok := b.accountAt(who)
+	return []int{n}, ok
+}
+
+func (b *botState) accountAt(index string) (int, bool) {
+	n, err := strconv.Atoi(index)
+	return n, err == nil && n >= 0 && n < len(b.accounts)
 }
 
 func midnight(t time.Time) time.Time {
@@ -100,10 +105,10 @@ func parseDay(text string, now time.Time) (time.Time, error) {
 		}
 	}
 	if err != nil {
-		return time.Time{}, errors.New("no es una fecha. Escríbela como 15/1 o 15/01/2027")
+		return time.Time{}, errors.New("no es una fecha, escríbela como 15/1")
 	}
 	if !inVacationRange(day, now) {
-		return time.Time{}, errors.New("tiene que ser entre hoy y el " + lastVacationDay(now).Format("02/01/2006") + ", que es lo que deja Wallapop")
+		return time.Time{}, errors.New("tiene que ser entre hoy y el " + lastVacationDay(now).Format("02/01/2006"))
 	}
 	return day, nil
 }
@@ -111,11 +116,11 @@ func parseDay(text string, now time.Time) (time.Time, error) {
 func vacationLine(v wallapop.Vacation) string {
 	switch {
 	case !v.On:
-		return "No está de vacaciones"
+		return "Sin vacaciones"
 	case v.Until.IsZero():
 		return "🏖 De vacaciones"
 	}
-	return "🏖 De vacaciones hasta el " + v.Until.Format("02/01")
+	return "🏖 Hasta el " + v.Until.Format("02/01")
 }
 
 func (b *botState) vacationLines(reads []vacationRead) string {
@@ -123,18 +128,16 @@ func (b *botState) vacationLines(reads []vacationRead) string {
 	for _, r := range reads {
 		line := vacationLine(r.now)
 		if r.err != nil {
-			line = "⚠️ No lo he podido leer: " + reason(r.err)
+			line = "⚠️ No lo puedo leer: " + reason(r.err)
 		}
-		lines = append(lines, titled(b.accounts[r.n].Label(), line))
+		lines = append(lines, titled(b.label(r.n), line))
 	}
 	return strings.Join(lines, "\n\n")
 }
 
-const vacationTitle = "🏖 <b>Modo vacaciones</b>\n\n"
+const vacationTitle = "🏖 <b>Vacaciones</b>\n\n"
 
-func vacationView(parts ...any) string {
-	return strings.TrimSpace(fmt.Sprintln(append([]any{viewVacation}, parts...)...))
-}
+func vacationView(parts ...any) string { return viewOf(viewVacation, parts...) }
 
 // onVacation takes the presses of the holiday panels.
 func (b *botState) onVacation(ctx context.Context, press commands.Press, args []string) (string, error) {
@@ -179,7 +182,7 @@ func (b *botState) vacationHome(reads []vacationRead) panel {
 		all = "🏖 Las dos"
 	}
 	keys.Rows = append(keys.Rows, []telegram.Button{nav(all, vacationView(everyAccount))}, menuRow())
-	return panel{text: vacationTitle + b.vacationLines(reads) + "\n\n¿De qué cuenta?", keys: keys}
+	return panel{text: vacationTitle + b.vacationLines(reads), keys: keys}
 }
 
 func (b *botState) vacationDates(ctx context.Context, who string, accounts []int, note string) panel {
@@ -216,10 +219,9 @@ func vacationKeys(who string, on, asking bool, now time.Time) *telegram.Keyboard
 // confirmVacation shows the site's own conditions, or it would look as if the listings were hidden.
 func (b *botState) confirmVacation(ctx context.Context, who string, accounts []int, until time.Time) panel {
 	reads := b.readVacations(ctx, accounts, readLimit)
-	var names, conditions []string
+	var conditions []string
 	var unread []vacationRead
 	for _, r := range reads {
-		names = append(names, bold(b.accountName(r.n)))
 		if r.err != nil {
 			unread = append(unread, r)
 		}
@@ -229,16 +231,20 @@ func (b *botState) confirmVacation(ctx context.Context, who string, accounts []i
 			}
 		}
 	}
-	text := vacationTitle + "¿Poner " + strings.Join(names, " y ") + " de vacaciones hasta el <b>" + until.Format("02/01/2006") + "</b>, ese día incluido?"
+	whose := " en las " + strconv.Itoa(len(accounts)) + " cuentas"
+	if len(accounts) == 1 {
+		whose = b.ofAccount(accounts[0])
+	}
+	text := "🏖 ¿Vacaciones" + whose + " hasta el <b>" + until.Format("02/01/2006") + "</b>?"
 	if len(unread) > 0 {
 		text += "\n\n" + b.vacationLines(unread)
 	}
 	back := nav("‹ Volver", vacationView(who))
 	if len(conditions) == 0 {
-		text += "\n\n⚠️ Wallapop no me ha dicho qué supone, así que no sigo."
+		text += "\n\n⚠️ Wallapop no dice qué supone, así que no sigo."
 		return panel{text: text, keys: keyboard([]telegram.Button{nav("🔄 Otra vez", vacationView(who, until.Format(dayLayout))), back})}
 	}
-	text += "\n\nEsto es lo que dice Wallapop:\n" + strings.Join(conditions, "\n")
+	text += "\n\n" + strings.Join(conditions, "\n")
 	return panel{text: text, keys: keyboard([]telegram.Button{nav("🏖 Sí, ponerlo", vacationView(who, until.Format(dayLayout), vacationYes)), back})}
 }
 
@@ -247,7 +253,7 @@ func (b *botState) setVacations(ctx context.Context, who string, accounts []int,
 	blocks := make([]string, len(accounts))
 	var wg sync.WaitGroup
 	for i, n := range accounts {
-		wg.Go(func() { blocks[i] = titled(b.accounts[n].Label(), b.changeVacation(ctx, n, until)) })
+		wg.Go(func() { blocks[i] = titled(b.label(n), b.changeVacation(ctx, n, until)) })
 	}
 	wg.Wait()
 	return panel{text: vacationTitle + strings.Join(blocks, "\n\n"), keys: keyboard(
@@ -267,15 +273,15 @@ func (b *botState) changeVacation(ctx context.Context, n int, until time.Time) s
 	case read.err != nil && failed != nil:
 		return "⚠️ No lo he podido cambiar ni comprobar: " + reason(failed)
 	case read.err != nil:
-		return "❓ Se lo he pedido a Wallapop, pero no he podido comprobar cómo ha quedado: " + reason(read.err)
+		return "❓ Pedido, pero no lo he podido comprobar: " + reason(read.err)
 	case done && now.On:
 		return "✅ " + vacationLine(now)
 	case done:
-		return "✅ Ya no está de vacaciones"
+		return "✅ Sin vacaciones"
 	case failed != nil:
-		return "⚠️ Wallapop no lo ha cambiado: " + reason(failed) + "\nAhora mismo: " + vacationLine(now)
+		return "⚠️ Wallapop no lo ha cambiado: " + reason(failed) + "\nAhora: " + vacationLine(now)
 	}
-	return "⚠️ Wallapop no muestra lo que le he pedido\nAhora mismo: " + vacationLine(now)
+	return "⚠️ Wallapop no muestra el cambio\nAhora: " + vacationLine(now)
 }
 
 func (b *botState) setVacation(ctx context.Context, n int, until time.Time) error {
@@ -289,7 +295,7 @@ func (b *botState) setVacation(ctx context.Context, n int, until time.Time) erro
 }
 
 func (b *botState) askDay(ctx context.Context, who string) error {
-	return b.openPrompt(ctx, "📅 Escribe hasta qué día, como 15/1 o 15/01/2027", inbox.Link{Vacation: who})
+	return b.openPrompt(ctx, "📅 ¿Hasta qué día? Como 15/1", inbox.Link{Vacation: who})
 }
 
 // onDay takes the date written for the holidays, and goes on in the menu.
