@@ -375,7 +375,12 @@ func TestTheConversationsOfEveryAccount(t *testing.T) {
 	d.shops[0].talks = []wallapop.Conversation{talk("1", "Old wait", 3*time.Hour, false), talk("2", "Answered", time.Minute, true)}
 	d.shops[1].talks = []wallapop.Conversation{talk("3", "New wait", 2*time.Hour, false)}
 	id, _ := d.menu(t)
-	want := []string{"💬 New wait, Desk, south", "💬 Old wait, Desk, north", "Answered, Desk, north", "‹ Menú"}
+	want := []string{
+		day(now.Add(-time.Minute), now) + "  Answered, Desk, north",
+		"🔵 " + day(now.Add(-2*time.Hour), now) + "  New wait, Desk, south",
+		"🔵 " + day(now.Add(-3*time.Hour), now) + "  Old wait, Desk, north",
+		"🔵 Sin responder", "‹ Menú",
+	}
 	if got := rowsOf(d.tap(t, id, "Mensajes")); !slices.Equal(got, want) {
 		t.Errorf("it lists %q", got)
 	}

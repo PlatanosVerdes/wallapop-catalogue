@@ -271,7 +271,7 @@ func TestAnsweringFromTheMenu(t *testing.T) {
 		chat := talkOf("c")
 		chat.Messages = texts("hi")
 		d.shops[1].talks = []wallapop.Conversation{chat}
-		id, err := d.fresh(t.Context(), "42", 0, d.talksPanel(t.Context(), 0))
+		id, err := d.fresh(t.Context(), "42", 0, d.talksPanel(t.Context(), 0, false))
 		if err != nil {
 			t.Fatal(err)
 		}

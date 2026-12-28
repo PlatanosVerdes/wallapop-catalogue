@@ -908,7 +908,7 @@ func TestTheMessagesPanel(t *testing.T) {
 	d.lanes.Wait()
 	id := d.phone.last(t).id
 	list := d.phone.last(t)
-	if !list.has("💬 Ana <3, Desk & lamp, south") {
+	if !list.has("🔵 " + day(now, now) + "  Ana <3, Desk & lamp, south") {
 		t.Errorf("the list shows %+v", list.keys)
 	}
 	talk := d.tap(t, id, "Ana")
@@ -920,5 +920,58 @@ func TestTheMessagesPanel(t *testing.T) {
 	d.reply(3, d.phone.last(t).id, "hello")
 	if got := d.shops[1].done(); len(got) != 1 || !strings.HasSuffix(got[0], ": hello") {
 		t.Errorf("sent %v", got)
+	}
+}
+
+func TestTheListOfConversationsGoesByDate(t *testing.T) {
+	t.Parallel()
+	d := stocked(t)
+	now := time.Now()
+	talk := func(id, who string, ago int, mine bool) wallapop.Conversation {
+		c := person(id, who, "Mesa", 40)
+		c.Messages = []wallapop.ChatMessage{{ID: "1", Kind: "text", Text: "Hola", At: now.AddDate(0, 0, -ago), Mine: mine}}
+		return c
+	}
+	d.shops[0].talks = []wallapop.Conversation{talk("c1", "Ana", 30, false), talk("c2", "Bea", 2, true)}
+	d.shops[1].talks = []wallapop.Conversation{talk("c3", "Carla", 0, true), talk("c4", "Dani", 1, false)}
+	id, _ := d.menu(t)
+
+	names := func(m shown) (got []string) {
+		for _, row := range m.keys.Rows {
+			for _, name := range []string{"Ana", "Bea", "Carla", "Dani"} {
+				if strings.Contains(row[0].Text, name) {
+					got = append(got, name)
+				}
+			}
+		}
+		return got
+	}
+	all := d.tap(t, id, "Mensajes")
+	wants(t, all.text, "2 sin responder")
+	if got := names(all); !slices.Equal(got, []string{"Carla", "Dani", "Bea", "Ana"}) {
+		t.Errorf("the list goes %v", got)
+	}
+	if !all.has("🔵 Ayer  Dani, Mesa, south") {
+		t.Errorf("it shows %+v", all.keys)
+	}
+	if got := names(d.tap(t, id, "Sin responder")); !slices.Equal(got, []string{"Dani", "Ana"}) {
+		t.Errorf("without an answer there are %v", got)
+	}
+	if got := names(d.tap(t, id, "Todas")); len(got) != 4 {
+		t.Errorf("all of them are %v", got)
+	}
+}
+
+func TestDay(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2027, 1, 1, 9, 30, 0, 0, time.Local)
+	for want, at := range map[string]time.Time{
+		"08:05":    time.Date(2027, 1, 1, 8, 5, 0, 0, time.Local),
+		"Ayer":     time.Date(2026, 12, 31, 23, 59, 0, 0, time.Local),
+		"30/12/26": time.Date(2026, 12, 30, 9, 0, 0, 0, time.Local),
+	} {
+		if got := day(at, now); got != want {
+			t.Errorf("%v reads %q, want %q", at, got, want)
+		}
 	}
 }

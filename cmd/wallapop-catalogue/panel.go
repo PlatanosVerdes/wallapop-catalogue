@@ -149,10 +149,10 @@ func (b *botState) onPanel(ctx context.Context, press commands.Press, view strin
 			return b.onLoose(ctx, press, fields[1:])
 		case viewTalks:
 			if len(fields) == 1 {
-				return "", show(b.talksPanel(ctx, 0))
+				return "", show(b.talksPanel(ctx, 0, false))
 			}
 			page, _ := strconv.Atoi(fields[1])
-			return "", show(b.talksPage(ctx, page))
+			return "", show(b.talksPage(ctx, page, len(fields) > 2 && fields[2] == onlyWaiting))
 		}
 	}
 	verb, rest := view, ""
@@ -177,7 +177,7 @@ func (b *botState) onPanel(ctx context.Context, press commands.Press, view strin
 	case viewPick, viewPickPage, viewTick, viewDeleteAsk, viewDeleteYes:
 		return b.onSelection(ctx, press, verb, a, id)
 	case viewList:
-		return "", show(b.talksPanel(ctx, 0))
+		return "", show(b.talksPanel(ctx, 0, false))
 	case viewTalk, viewWrite, viewBid:
 		talks, err := b.talks(ctx, a)
 		if err != nil {
@@ -186,7 +186,7 @@ func (b *botState) onPanel(ctx context.Context, press commands.Press, view strin
 		ref, page := pageOf(id)
 		chat, ok := findTalk(talks, ref)
 		if !ok {
-			return "Esa conversación ya no está entre las últimas", show(b.talksPanel(ctx, 0))
+			return "Esa conversación ya no está entre las últimas", show(b.talksPanel(ctx, 0, false))
 		}
 		switch verb {
 		case viewWrite:

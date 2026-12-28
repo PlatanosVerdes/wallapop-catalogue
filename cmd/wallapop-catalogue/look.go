@@ -20,6 +20,7 @@ const (
 const (
 	iconListings    = "📦 "
 	iconMessages    = "💬 "
+	iconWaiting     = "🔵 "
 	iconAccounts    = "⚙️ "
 	iconHolidays    = "🏖 "
 	iconEndHolidays = "🏁 "
@@ -165,12 +166,16 @@ func (p paged) note() string {
 }
 
 func (p paged) turns(view func(page int) string) []telegram.Button {
+	return p.turnsNamed("Anteriores", "Siguientes", view)
+}
+
+func (p paged) turnsNamed(before, after string, view func(page int) string) []telegram.Button {
 	var row []telegram.Button
 	if p.page > 0 {
-		row = append(row, nav(iconPrevious+"Anteriores", view(p.page-1)))
+		row = append(row, nav(iconPrevious+before, view(p.page-1)))
 	}
 	if p.page < p.pages-1 {
-		row = append(row, nav(iconNext+"Siguientes", view(p.page+1)))
+		row = append(row, nav(iconNext+after, view(p.page+1)))
 	}
 	return row
 }
@@ -210,6 +215,21 @@ func count(n int, one, many string) string {
 		return "1 " + one
 	}
 	return fmt.Sprintf("%d %s", n, many)
+}
+
+// day is when in one word, for a list.
+func day(t, now time.Time) string {
+	t, now = t.Local(), now.Local()
+	switch t.Format("2006-01-02") {
+	case now.Format("2006-01-02"):
+		return t.Format("15:04")
+	case now.AddDate(0, 0, -1).Format("2006-01-02"):
+		return "Ayer"
+	}
+	if t.Year() != now.Year() {
+		return t.Format("2/1/06")
+	}
+	return t.Format("2/1")
 }
 
 func when(t, now time.Time) string {
