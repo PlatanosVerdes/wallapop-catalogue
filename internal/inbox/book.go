@@ -2,10 +2,13 @@ package inbox
 
 import (
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/atomicfile"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
@@ -27,6 +30,16 @@ type Link struct {
 	Offer *wallapop.Offer `json:"offer,omitempty"`
 	// Reply is the unsent reply the message offers to send.
 	Reply int64 `json:"reply,omitempty"`
+	// Text is what the message says, in HTML, and Said what the person wrote, below it. Messages of
+	// older versions have neither, so they cannot be written again.
+	Text string `json:"text,omitempty"`
+	Said string `json:"said,omitempty"`
+	// Card is, in a prompt, the message its answer belongs to.
+	Card int64 `json:"card,omitempty"`
+	// Vacation is, in a prompt for a date, whose holidays it is for.
+	Vacation string `json:"vacation,omitempty"`
+	// Moved is the message that took the place of this one.
+	Moved int64 `json:"moved,omitempty"`
 }
 
 type ReplyState string
@@ -48,14 +61,26 @@ type Reply struct {
 	Message int64                 `json:"message"`
 	Account string                `json:"account"`
 	Chat    wallapop.Conversation `json:"chat"`
-	// Text is forgotten once it cannot be sent again.
-	Text  string     `json:"text,omitempty"`
-	State ReplyState `json:"state"`
+	Text    string                `json:"text,omitempty"`
+	State   ReplyState            `json:"state"`
 	// Outcome is what the owner has to know, in HTML, and Told whether Telegram took it.
 	Outcome string `json:"outcome,omitempty"`
 	Told    bool   `json:"told,omitempty"`
 	// Status is the message that tells it, 0 until there is one.
 	Status int64 `json:"status,omitempty"`
+	// To is the message it was written to, and Card the one that shows it, 0 until there is one.
+	To   int64 `json:"to,omitempty"`
+	Card int64 `json:"card,omitempty"`
+	// Apart is a reply its card has no room for, told in a message of its own.
+	Apart bool `json:"apart,omitempty"`
+	// Cleared is set once the owner's message was deleted, so the card has the only copy.
+	Cleared bool `json:"cleared,omitempty"`
+}
+
+// Litter is a message with nothing worth keeping.
+type Litter struct {
+	Message int64     `json:"message"`
+	Since   time.Time `json:"since"`
 }
 
 // Book is the bot's memory of its own chat, in chat.json in the data folder.
@@ -69,13 +94,18 @@ type pages struct {
 	Links     []Link     `json:"links"`
 	Replies   []Reply    `json:"replies"`
 	Deletions []Deletion `json:"deletions,omitempty"`
+	// Prompt is the message waiting for the owner to write, 0 for none.
+	Prompt int64    `json:"prompt,omitempty"`
+	Litter []Litter `json:"litter,omitempty"`
+	// Alerts are the warnings about a rejected session still standing, by account.
+	Alerts map[string]int64 `json:"alerts,omitempty"`
 }
 
 // OpenBook always answers a book that works. The error says that the old one was lost.
 func OpenBook(dir string) (*Book, error) {
 	b := &Book{path: filepath.Join(dir, "chat.json")}
 	var err error
-	b.pages, err = load[pages](b.path)
+	b.pages, err = atomicfile.LoadJSON[pages](b.path)
 	return b, err
 }
 
@@ -92,12 +122,15 @@ func (b *Book) change(edit func(*pages)) error {
 
 // note is for what has already happened: it is kept in memory even when it cannot be saved.
 func (b *Book) note(edit func(*pages)) error {
-	next := pages{Links: slices.Clone(b.Links), Replies: slices.Clone(b.Replies), Deletions: slices.Clone(b.Deletions)}
+	next := b.pages
+	next.Links, next.Replies = slices.Clone(b.Links), slices.Clone(b.Replies)
+	next.Deletions, next.Litter = slices.Clone(b.Deletions), slices.Clone(b.Litter)
+	next.Alerts = maps.Clone(b.Alerts)
 	edit(&next)
 	next.Links = lastOf(next.Links, linksKept)
 	next.Replies = lastOf(next.Replies, repliesKept)
 	b.pages = next
-	return save(b.path, next)
+	return atomicfile.SaveJSON(b.path, next)
 }
 
 func lastOf[T any](list []T, kept int) []T { return list[max(0, len(list)-kept):] }
@@ -107,20 +140,26 @@ func (b *Book) Tie(link Link) error {
 	link.Chat.Messages = nil
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.note(func(p *pages) {
-		p.Links = slices.DeleteFunc(p.Links, func(l Link) bool { return l.Message == link.Message })
-		p.Links = append(p.Links, link)
-	})
+	return b.note(func(p *pages) { p.tie(link) })
+}
+
+func (p *pages) tie(link Link) {
+	p.Links = slices.DeleteFunc(p.Links, func(l Link) bool { return l.Message == link.Message })
+	p.Links = append(p.Links, link)
 }
 
 func (b *Book) Find(message int64) (Link, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	at := slices.IndexFunc(b.Links, func(l Link) bool { return l.Message == message })
+	return b.find(message)
+}
+
+func (p *pages) find(message int64) (Link, bool) {
+	at := slices.IndexFunc(p.Links, func(l Link) bool { return l.Message == message })
 	if at < 0 {
 		return Link{}, false
 	}
-	return b.Links[at], true
+	return p.Links[at], true
 }
 
 func (p *pages) reply(message int64) int {
@@ -173,9 +212,6 @@ func (b *Book) Settle(message int64, state ReplyState, outcome string) error {
 		}
 		r := &p.Replies[at]
 		r.State, r.Outcome, r.Told = state, outcome, false
-		if state != Failed {
-			r.Text = ""
-		}
 	})
 }
 

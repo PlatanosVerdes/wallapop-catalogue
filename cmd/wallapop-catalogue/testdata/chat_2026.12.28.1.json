@@ -1,0 +1,13 @@
+{
+  "links": [
+    {"message": 1000, "account": "north", "chat": {"ID": "c", "SelfID": "me", "With": "Ana", "ItemSlug": "desk-1", "Mine": true}},
+    {"message": 1001, "account": "north", "chat": {"ID": "c", "SelfID": "me", "With": "Ana", "Mine": true}, "reply": 5},
+    {"message": 1002, "account": "south", "chat": {"ID": "d", "SelfID": "me", "With": "Eva", "BuyerID": "b", "ItemID": "i", "Mine": true},
+      "notice": "Una oferta de 140,50€", "url": "https://wallapop.com/app/chat/offer/x",
+      "offer": {"ID": "0b2f3c4d-1111-2222-3333-444455556666", "Status": "pending", "Amount": {"amount": 140.5, "currency": "EUR"}, "BuyerID": "b", "ItemID": "i"}}
+  ],
+  "replies": [
+    {"message": 5, "account": "north", "chat": {"ID": "c", "SelfID": "me", "With": "Ana", "Mine": true}, "text": "unsent", "state": "failed", "outcome": "⚠️ No se ha enviado", "told": true, "status": 1001},
+    {"message": 6, "account": "north", "chat": {"ID": "c", "SelfID": "me", "With": "Ana", "Mine": true}, "state": "sent", "outcome": "✅ Enviado a <b>Ana</b>"}
+  ]
+}

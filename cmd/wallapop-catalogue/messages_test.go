@@ -37,6 +37,13 @@ type fakeShop struct {
 	// deleting holds the deletions until it is closed, and onDelete runs in each.
 	deleting chan struct{}
 	onDelete func()
+	actions  wallapop.Actions
+	// asked are the listings whose actions were read.
+	asked     []string
+	overLimit bool
+	vacation  wallapop.Vacation
+	// undated is a site that turns the holidays on without saying until when.
+	undated bool
 }
 
 func (s *fakeShop) act(method, what string) error {
@@ -129,12 +136,58 @@ func (s *fakeShop) DeleteItem(_ context.Context, id string) error {
 	return nil
 }
 
+func (s *fakeShop) ActivateItem(_ context.Context, id string) error {
+	if err := s.act("activate", id); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.items {
+		if s.items[i].ID == id && !s.overLimit {
+			s.items[i].LimitStatus = "allowed"
+		}
+	}
+	return nil
+}
+
+func (s *fakeShop) Vacation(context.Context) (wallapop.Vacation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail["vacation"]; err != nil {
+		return wallapop.Vacation{}, err
+	}
+	v := s.vacation
+	v.Conditions = []string{"No se podrán <comprar>", "Seguirán visibles"}
+	return v, nil
+}
+
+func (s *fakeShop) SetVacation(_ context.Context, until time.Time) error {
+	if err := s.act("set vacation", until.Format(dayLayout)); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.vacation = wallapop.Vacation{On: !until.IsZero(), Until: until}
+	if s.undated {
+		s.vacation.Until = time.Time{}
+	}
+	return nil
+}
+
+func (s *fakeShop) ItemActions(_ context.Context, id string) (wallapop.Actions, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.asked = append(s.asked, id)
+	return s.actions, s.fail["actions"]
+}
+
 type shown struct {
 	id      int64
 	text    string
 	keys    telegram.Keyboard
 	replyTo string
 	asks    bool
+	gone    bool
 }
 
 func (m shown) button(t *testing.T, label string) string {
@@ -163,8 +216,23 @@ type phone struct {
 	toasts  []string
 	status  int
 	refuses string
-	// frozen fails every edit.
-	frozen bool
+	// frozen fails every edit, and stuck every delete.
+	frozen, stuck bool
+	// deleted are the owner's messages removed from the chat.
+	deleted []int64
+}
+
+// alive is the chat as it is left.
+func (p *phone) alive() []shown {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(p.chat), func(m shown) bool { return m.gone })
+}
+
+func (p *phone) erased() []int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.deleted)
 }
 
 func (p *phone) set(change func(*phone)) {
@@ -193,13 +261,34 @@ func (p *phone) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.Unmarshal([]byte(r.Form.Get("reply_markup")), &markup)
 	m := shown{text: text, keys: markup.Keyboard, asks: markup.Force, replyTo: r.Form.Get("reply_parameters")}
+	id, _ := strconv.ParseInt(r.Form.Get("message_id"), 10, 64)
+	at := int(id) - 1000
+	known := at >= 0 && at < len(p.chat)
+	if known && p.chat[at].gone {
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprint(w, "message to edit not found")
+		return
+	}
 	switch method {
+	case "deleteMessage":
+		switch {
+		case p.stuck:
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		case known:
+			p.chat[at].gone = true
+		default:
+			p.deleted = append(p.deleted, id)
+		}
+	case "editMessageReplyMarkup":
+		if known {
+			p.chat[at].keys = m.keys
+		}
 	case "sendMessage":
 		m.id = int64(1000 + len(p.chat))
 		p.chat = append(p.chat, m)
 	case "editMessageText":
-		m.id, _ = strconv.ParseInt(r.Form.Get("message_id"), 10, 64)
-		if at := int(m.id) - 1000; at >= 0 && at < len(p.chat) {
+		if m.id = id; known {
 			p.chat[at] = m
 		}
 	case "answerCallbackQuery":
@@ -210,12 +299,11 @@ func (p *phone) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (p *phone) last(t *testing.T) shown {
 	t.Helper()
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if len(p.chat) == 0 {
+	chat := p.alive()
+	if len(chat) == 0 {
 		t.Fatal("the chat is empty")
 	}
-	return p.chat[len(p.chat)-1]
+	return chat[len(chat)-1]
 }
 
 func (p *phone) message(id int64) shown {
@@ -225,9 +313,7 @@ func (p *phone) message(id int64) shown {
 }
 
 func (p *phone) count() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return len(p.chat)
+	return len(p.alive())
 }
 
 func (p *phone) toast() string {
@@ -318,6 +404,7 @@ func (d *desk) notice(t *testing.T, n int, notice inbox.Notice) shown {
 	if told, err := d.tell(context.Background(), n, notice); err != nil || told == 0 {
 		t.Fatalf("told %d: %v", told, err)
 	}
+	d.lanes.Wait()
 	return d.phone.last(t)
 }
 
@@ -385,8 +472,7 @@ func TestAReplyGoesToItsConversationFromItsAccount(t *testing.T) {
 	south := d.notice(t, 1, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c2"), Messages: texts("hi")})
 
 	d.reply(1, south.id, "from the south")
-	wants(t, d.phone.last(t).text, "✅ Enviado a <b>Ana &lt;3</b> desde <b>south</b>")
-	wants(t, d.phone.last(t).replyTo, `"message_id":1`)
+	wants(t, d.phone.message(south.id).text, "from the south\n✅ Enviado")
 
 	d.tap(t, north.id, "Responder")
 	ask := d.phone.last(t)
@@ -535,12 +621,15 @@ func TestAnOutcomeIsToldOnceTelegramIsBack(t *testing.T) {
 			d.tellPending(t.Context())
 			d.tellPending(t.Context())
 			d.lanes.Wait()
-			if d.phone.count() != 2 || !slices.Equal(d.shops[0].done(), before) {
+			if d.phone.count() != 1 || !slices.Equal(d.shops[0].done(), before) {
 				t.Fatalf("%d messages after doing %v", d.phone.count(), d.shops[0].done())
 			}
 			told := d.phone.last(t)
-			wants(t, told.text, tc.want)
-			wants(t, told.replyTo, `"message_id":1,`)
+			wants(t, told.text, tc.want, "hi", "hello")
+			// What went wrong rings again, and an edit does not.
+			if moved := told.id != m.id; moved == (name == "sent") {
+				t.Errorf("told in %d, and the card was %d", told.id, m.id)
+			}
 			if told.has("Enviar ahora") != tc.again {
 				t.Errorf("the buttons are %+v", told.keys)
 			}
@@ -561,19 +650,20 @@ func TestSendingAgainNeverGetsStuck(t *testing.T) {
 	failed := d.phone.last(t)
 
 	d.phone.set(func(p *phone) { p.status = http.StatusBadGateway })
-	d.press(failed.id, pressAgain)
+	again := failed.button(t, "Enviar ahora")
+	d.press(failed.id, again)
 	d.lanes.Wait()
 	d.phone.set(func(p *phone) { p.status = 0 })
 	delete(d.shops[0].fail, "send")
-	d.phone.set(func(p *phone) { p.frozen = true })
-	d.press(failed.id, pressAgain)
+	d.phone.set(func(p *phone) { p.frozen, p.stuck = true, true })
+	d.press(failed.id, again)
 	d.lanes.Wait()
 	wants(t, d.phone.last(t).text, "✅ Enviado")
 	if got := d.shops[0].done(); len(got) != 3 {
 		t.Errorf("tried %v", got)
 	}
-	// The old message could not be rewritten, so its button is still there.
-	d.press(failed.id, pressAgain)
+	// The old message could not be deleted, and its button may still be pressed.
+	d.press(failed.id, again)
 	d.lanes.Wait()
 	wants(t, d.phone.toast(), "Ya se envió")
 	if got := d.shops[0].done(); len(got) != 3 {
@@ -681,7 +771,7 @@ func TestRepliesCutShortByAStop(t *testing.T) {
 	for id := int64(1000); id < 1002; id++ {
 		m := p.message(id)
 		switch {
-		case strings.Contains(m.replyTo, `"message_id":1,`):
+		case strings.Contains(m.text, "text 1"):
 			wants(t, m.text, "no lo ha recibido")
 			d.tap(t, id, "Enviar ahora")
 		case m.has("Enviar ahora"):

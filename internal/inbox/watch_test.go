@@ -116,7 +116,7 @@ func (e *ear) tell(_ context.Context, n Notice) (int, error) {
 	return len(fits), nil
 }
 
-var troubleNames = map[Trouble]string{SessionRejected: "rejected", MemoryLost: "lost", NotReadable: "unreadable"}
+var troubleNames = map[Trouble]string{SessionRejected: "rejected", MemoryLost: "lost", NotReadable: "unreadable", SessionBack: "back"}
 
 func (e *ear) warn(_ context.Context, t Trouble, chat *wallapop.Conversation) error {
 	if e.failAfter == 0 {
@@ -485,6 +485,8 @@ func TestARejectedSessionIsToldOnce(t *testing.T) {
 	if w.Status().Rejected {
 		t.Error("it is still rejected after reading the inbox")
 	}
+	round(t, w)
+	e.expectTroubles(t, "back")
 	s.err = wallapop.ErrUnauthorized
 	_ = w.Round(context.Background())
 	e.expectTroubles(t, "rejected")

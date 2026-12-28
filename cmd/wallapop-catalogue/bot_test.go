@@ -20,6 +20,7 @@ import (
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/reactivate"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
 type chat struct {
@@ -71,6 +72,10 @@ func newBot(t *testing.T) (*botState, *commands.Listener, *chat) {
 			fmt.Fprintf(w, `{"data":[
 				{"id":"tent1","title":"Tent <big>","slug":"tent-1","price":{"amount":1100},"reserved":{"flag":true}},
 				{"id":"boots2","title":"Boots","slug":"boots-2","price":{"amount":110}%s}]}`, expired)
+		case r.URL.Path == wallapop.PathVacationView:
+			fmt.Fprint(w, `{"enabled":false}`)
+		case strings.HasSuffix(r.URL.Path, "/actions-allowed"):
+			fmt.Fprint(w, `[{"type":"delete","allowed":true}]`)
 		case r.URL.Path == "/api/v3/items/boots2/reactivate":
 			expired = ""
 			w.WriteHeader(http.StatusNoContent)
@@ -132,7 +137,7 @@ func TestTheMenuReplacesTheOldOne(t *testing.T) {
 	handle(l, menu)
 
 	text, keys := c.last()
-	wants(t, text, "Mis anuncios", "<b>north</b>", "<b>south</b>")
+	wants(t, text, "Mis anuncios", "<b>N O.</b>", "<b>south</b>")
 	wants(t, keys, "a:0", "a:1", "pass", "state")
 	want := "deleteMessage 5,sendMessage ,deleteMessage 5,deleteMessage 77,sendMessage "
 	if got := strings.Join(c.calls, ","); got != want {

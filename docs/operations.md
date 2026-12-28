@@ -73,7 +73,8 @@ Endpoints can be overridden without a rebuild: `WALLA_TELEGRAM_URL`, `WALLA_BASE
 
 The top `status` is the worst of them, and at least `warn` when there is no bot (`bot_missing`) or
 Telegram cannot be read for three minutes (`bot_failing_since`, shown from the first failure). `inbox`
-has when it was last read, the failures in a row and why.
+has when it was last read, the failures in a row and why. In `last_run`, `inactive` and `let_go` count
+the listings left alone on purpose, which are not failures.
 
 Metrics go to the Pushgateway under the job `wallapop-catalogue`: `wallapop_last_run_status`,
 `wallapop_last_run_timestamp`, `wallapop_expired_listings`, `wallapop_reactivated_listings` and

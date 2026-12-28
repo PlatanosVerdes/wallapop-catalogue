@@ -58,6 +58,8 @@ type Listener struct {
 	// OnText takes whatever is not a command, however old. It must hand slow work over and
 	// return: Telegram forgets a message once it does.
 	OnText func(ctx context.Context, req Request) (Reply, error)
+	// OnUnknown answers a command that does not exist.
+	OnUnknown func(ctx context.Context, req Request)
 	// OnButton's notice is the banner on the phone; returned keys redraw the pressed ones.
 	OnButton func(ctx context.Context, press Press) (notice string, keys *telegram.Keyboard, err error)
 	Log      *slog.Logger
@@ -221,6 +223,9 @@ func (l *Listener) handle(ctx context.Context, msg telegram.Message) func() {
 		return nil
 	}
 	l.Log.Info("unknown command", "name", name)
+	if l.OnUnknown != nil {
+		return func() { l.OnUnknown(ctx, req) }
+	}
 	return func() { l.answer(ctx, chat, name, Say("No conozco ese comando."), nil) }
 }
 

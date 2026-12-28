@@ -1,3 +1,4 @@
+// Package inbox watches the accounts' conversations and remembers what was told and answered.
 package inbox
 
 import (
@@ -38,6 +39,8 @@ const (
 	MemoryLost
 	// NotReadable means there is something in the inbox that could not be read.
 	NotReadable
+	// SessionBack ends a SessionRejected.
+	SessionBack
 )
 
 type Watcher struct {
@@ -144,6 +147,9 @@ func (w *Watcher) warnRejected(ctx context.Context, read, rejected bool) error {
 		}
 		w.memory.Rejected = true
 	case read && w.memory.Rejected:
+		if err := w.warn(ctx, SessionBack, nil); err != nil {
+			return err
+		}
 		w.memory.Rejected = false
 	default:
 		return nil

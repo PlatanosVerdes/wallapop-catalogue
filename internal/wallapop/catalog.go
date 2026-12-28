@@ -19,6 +19,8 @@ var (
 	ReactivateMethod = "PUT"
 	PathItem         = "/api/v3/items/%s"
 	PathReserve      = "/api/v3/items/%s/reserve"
+	PathActivate     = "/api/v3/items/%s/activate"
+	PathActions      = "/api/v3/items/%s/actions-allowed"
 	ItemsPageSize    = 100
 )
 
@@ -47,6 +49,12 @@ type Item struct {
 	Price        Price  `json:"price"`
 	Expired      *Flag  `json:"expired"`
 	Reserved     *Flag  `json:"reserved"`
+	LimitStatus  string `json:"limit_status"`
+}
+
+// Inactive is a listing nobody sees because the account has more than it may.
+func (i Item) Inactive() bool {
+	return i.LimitStatus == "listing_limit_exceeded" || i.LimitStatus == "listing_quota_exceeded"
 }
 
 func (i Item) Modified() time.Time { return timeFromMillis(i.ModifiedDate) }
@@ -152,6 +160,59 @@ func (c *Client) DeleteItem(ctx context.Context, itemID string) error {
 	}
 	_, err = c.do(ctx, http.MethodDelete, path, nil, nil, nil)
 	return err
+}
+
+// ActivateItem asks to show an inactive listing again. The account's limit still decides.
+func (c *Client) ActivateItem(ctx context.Context, itemID string) error {
+	path, err := pathWithID(PathActivate, itemID)
+	if err != nil {
+		return err
+	}
+	_, err = c.do(ctx, http.MethodPut, path, nil, struct{}{}, nil)
+	return err
+}
+
+const (
+	ActionReserve = "reserve"
+	ActionDelete  = "delete"
+	actionShare   = "share"
+)
+
+// Actions is whether each thing can be done to a listing now. Nil means it is not known.
+type Actions map[string]bool
+
+func (a Actions) Refused(action string) bool {
+	allowed, known := a[action]
+	return known && !allowed
+}
+
+// Locked means nothing can be changed, as while a request for the listing is under way.
+func (a Actions) Locked() bool {
+	for action, allowed := range a {
+		if allowed && action != actionShare {
+			return false
+		}
+	}
+	return len(a) > 0
+}
+
+func (c *Client) ItemActions(ctx context.Context, itemID string) (Actions, error) {
+	path, err := pathWithID(PathActions, itemID)
+	if err != nil {
+		return nil, err
+	}
+	var list []struct {
+		Type    string `json:"type"`
+		Allowed bool   `json:"allowed"`
+	}
+	if _, err := c.do(ctx, http.MethodGet, path, nil, nil, &list); err != nil {
+		return nil, err
+	}
+	actions := Actions{}
+	for _, action := range list {
+		actions[action.Type] = action.Allowed
+	}
+	return actions, nil
 }
 
 // pathWithID refuses an empty id, which would address the whole collection.

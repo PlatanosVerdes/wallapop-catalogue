@@ -31,7 +31,7 @@ func TestRunStopsOnlyOnRefusals(t *testing.T) {
 			attempts := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet {
-					_, _ = io.WriteString(w, `{"data":[{"id":"a","expired":{"flag":true}},{"id":"b","expired":{"flag":true}},{"id":"c","expired":{"flag":true}},{"id":"d"}]}`)
+					_, _ = io.WriteString(w, `{"data":[{"id":"a","expired":{"flag":true}},{"id":"b","expired":{"flag":true}},{"id":"c","expired":{"flag":true}},{"id":"d"},{"id":"e","expired":{"flag":true},"limit_status":"listing_limit_exceeded"}]}`)
 					return
 				}
 				attempts++
@@ -50,6 +50,9 @@ func TestRunStopsOnlyOnRefusals(t *testing.T) {
 			client.BaseURL, client.WebURL = srv.URL, srv.URL
 
 			res := Run(context.Background(), client, Options{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			if res.Inactive != 1 || res.Catalogue != 5 {
+				t.Errorf("counted %+v", res)
+			}
 			if attempts != tc.attempts || res.NeedsHuman != tc.needsHuman || len(res.Failures) != tc.failures || (res.Error != "") != tc.stopped {
 				t.Errorf("attempts %d, result %+v", attempts, res)
 			}

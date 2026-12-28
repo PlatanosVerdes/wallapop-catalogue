@@ -52,7 +52,7 @@ func TestTheBookSurvivesARestart(t *testing.T) {
 		t.Errorf("a settled reply moved: %v", err)
 	}
 	b = openBook(t, dir)
-	if left := b.Untold(); len(left) != 1 || left[0].Text != "" || left[0].Outcome != "sent" || len(b.Unfinished()) != 0 {
+	if left := b.Untold(); len(left) != 1 || left[0].Text != "hi" || left[0].Outcome != "sent" || len(b.Unfinished()) != 0 {
 		t.Errorf("untold: %+v", left)
 	}
 	if err := b.Told(9, 12); err != nil || len(b.Untold()) != 0 {

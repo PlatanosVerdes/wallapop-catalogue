@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -86,16 +87,11 @@ func offerURL(link string) string {
 	return u.String()
 }
 
-// offerPanel offers to reject only the request the link knows. Accepting needs choices that only the
-// app has.
-func (b *botState) offerPanel(n int, link inbox.Link) panel {
-	title, hint := "💶 <b>Oferta</b>", "Acéptala o recházala en Wallapop."
-	open := telegram.Button{Text: "🔗 Abrir en Wallapop", URL: link.URL}
-	first := []telegram.Button{open}
-	extra := ""
+// offerText is an offer still to be answered. Accepting needs choices that only the app has.
+func (b *botState) offerText(n int, link inbox.Link) string {
+	title, hint, extra := "💶 <b>Oferta</b>", "Acéptala o recházala en Wallapop.", ""
 	if link.Offer != nil {
 		title, hint = "💶 <b>Oferta de "+telegram.Escape(euros(link.Offer.Amount))+"</b>", "Para aceptarla, ábrela en Wallapop."
-		first = []telegram.Button{{Text: "❌ Rechazar", Data: pressOfferReject, Style: "danger"}, open}
 		if link.Offer.ExpiresAt.After(time.Now()) {
 			extra = "\n⏰ Caduca " + when(link.Offer.ExpiresAt, time.Now())
 		}
@@ -105,22 +101,62 @@ func (b *botState) offerPanel(n int, link inbox.Link) panel {
 	if link.Notice != "" {
 		text += "\n\n" + telegram.Escape(link.Notice)
 	}
-	return panel{text: text + "\n\n<i>" + hint + "</i>", keys: talkWith(link.Chat, first)}
+	return text + "\n\n<i>" + hint + "</i>"
 }
 
-// settledPanel is an offer with nothing left to do here.
-func (b *botState) settledPanel(n int, link inbox.Link, icon string, offer wallapop.Offer, outcome string) panel {
-	return panel{
-		text: icon + " Oferta de <b>" + telegram.Escape(euros(offer.Amount)) + "</b> de " + bold(personOf(link.Chat)) +
-			"\n" + b.about(n, link.Chat) + "\n\n" + outcome,
-		keys: talkKeys(link.Chat),
+// settled is the card of an offer with nothing left to do here.
+func (b *botState) settled(n int, link inbox.Link, icon, outcome string) inbox.Link {
+	link.Text = icon + " Oferta de <b>" + telegram.Escape(euros(link.Offer.Amount)) + "</b> de " + bold(personOf(link.Chat)) +
+		"\n" + b.about(n, link.Chat) + "\n\n" + outcome
+	link.Offer, link.Notice, link.URL = nil, "", ""
+	return link
+}
+
+func stateOf(offer wallapop.Offer) string {
+	return "Está " + telegram.Escape(cmp.Or(offerStates[offer.Status], offer.Status)) + "."
+}
+
+const laneOffers = "offers"
+
+// recheckOffers settles the offers of a conversation that are no longer pending, now that there is
+// something new in it.
+func (b *botState) recheckOffers(ctx context.Context, n int, chat string) {
+	account := b.accounts[n].Name
+	newest, _ := b.book.Latest(account, chat)
+	for _, link := range b.book.Cards() {
+		if link.Offer == nil || link.Account != account || link.Chat.ID != chat || link.Message == newest.Message || ctx.Err() != nil {
+			continue
+		}
+		call, cancel := context.WithTimeout(ctx, callLimit)
+		shop, err := b.shop(call, n)
+		if err == nil {
+			var offer wallapop.Offer
+			if offer, err = shop.Offer(call, link.Offer.ID); err == nil && sameOffer(*link.Offer, offer) && offer.Status != wallapop.OfferPending {
+				b.settleSeen(ctx, link, "💶", stateOf(offer))
+			}
+		}
+		cancel()
+		if err != nil {
+			b.log.Error("could not check an older offer", "err", err)
+		}
 	}
 }
 
-func talkWith(chat wallapop.Conversation, first []telegram.Button) *telegram.Keyboard {
-	keys := talkKeys(chat)
-	keys.Rows = append([][]telegram.Button{first}, keys.Rows...)
-	return keys
+func (b *botState) expireOffers(ctx context.Context, now time.Time) {
+	for _, link := range b.book.Cards() {
+		if link.Offer != nil && !link.Offer.ExpiresAt.IsZero() && link.Offer.ExpiresAt.Before(now) {
+			b.settleSeen(ctx, link, "⏰", "Ha caducado.")
+		}
+	}
+}
+
+// settleSeen settles an offer nobody pressed, unless that has just happened.
+func (b *botState) settleSeen(ctx context.Context, seen inbox.Link, icon, outcome string) {
+	link, ok := b.book.Card(seen.Message)
+	n, known := b.accountNamed(seen.Account)
+	if ok && known && link.Offer != nil && link.Offer.ID == seen.Offer.ID {
+		b.redraw(ctx, b.settled(n, link, icon, outcome), softly)
+	}
 }
 
 // onOffer reads the offer again before each step: the button may be days old.
@@ -134,7 +170,7 @@ func (b *botState) onOffer(ctx context.Context, n int, link inbox.Link, verb str
 		return "Esa oferta ya está resuelta", nil
 	}
 	if verb == pressOfferShow {
-		b.redraw(ctx, b.offerPanel(n, link), link)
+		b.redraw(ctx, link, firmly)
 		return "", nil
 	}
 
@@ -150,38 +186,32 @@ func (b *botState) onOffer(ctx context.Context, n int, link inbox.Link, verb str
 	offer, err := shop.Offer(call, shown.ID)
 	switch {
 	case errors.Is(err, wallapop.ErrNotFound):
-		link.Offer = nil
-		b.redraw(ctx, b.settledPanel(n, link, "💶", shown, "Ya no está."), link)
+		b.redraw(ctx, b.settled(n, link, "💶", "Ya no está."), firmly)
 		return "La oferta ya no está", nil
 	case err != nil:
 		b.log.Error("could not read an offer", "err", err)
 		return "No he podido leer la oferta, prueba otra vez", nil
 	case !sameOffer(shown, offer):
 		link.Offer = nil
-		b.redraw(ctx, b.offerPanel(n, link), link)
+		link.Text = b.offerText(n, link)
+		b.redraw(ctx, link, firmly)
 		return "La oferta ha cambiado, mírala en Wallapop", nil
 	case offer.Status != wallapop.OfferPending:
-		link.Offer = nil
-		state, known := offerStates[offer.Status]
-		if !known {
-			state = offer.Status
-		}
-		b.redraw(ctx, b.settledPanel(n, link, "💶", offer, "Está "+telegram.Escape(state)+"."), link)
+		b.redraw(ctx, b.settled(n, link, "💶", stateOf(offer)), firmly)
 		return "La oferta ya no está pendiente", nil
 	case verb == pressOfferReject:
-		b.redraw(ctx, b.confirmReject(n, link), link)
+		b.cover(ctx, link, b.confirmReject(n, link))
 		return "", nil
 	}
 
 	if err := shop.RejectOffer(call, offer.ID); err != nil {
 		b.log.Error("could not reject an offer", "err", err)
-		p := b.offerPanel(n, link)
+		p, _, _ := b.render(link, b.book.Answers(link.Message))
 		p.text = "⚠️ <b>No me consta que se haya rechazado:</b> " + reason(err) + ".\n\n" + p.text
-		b.redraw(ctx, p, link)
+		b.cover(ctx, link, p)
 		return "No me consta que se haya rechazado", nil
 	}
-	link.Offer = nil
-	b.redraw(ctx, b.settledPanel(n, link, "❌", offer, "Ha quedado rechazada."), link)
+	b.redraw(ctx, b.settled(n, link, "❌", "Ha quedado rechazada."), firmly)
 	return "Oferta rechazada", nil
 }
 
