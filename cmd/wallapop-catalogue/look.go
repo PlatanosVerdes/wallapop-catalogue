@@ -152,7 +152,7 @@ func inPairs(buttons []telegram.Button) [][]telegram.Button {
 // paged answers the part of a list in a page, which is moved into range.
 type paged struct{ page, pages, from, to int }
 
-func pageOfList(length, page int) paged {
+func pageOfList(length, page, perPage int) paged {
 	pages := max(1, (length+perPage-1)/perPage)
 	page = max(0, min(page, pages-1))
 	return paged{page: page, pages: pages, from: page * perPage, to: min(length, (page+1)*perPage)}

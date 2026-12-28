@@ -368,30 +368,27 @@ Seguirán visibles
 [‹ Menú] [🏖 Cambiar]
 
 == Messages
-💬 **Mensajes**, página 1 de 2
+💬 **Mensajes**, página 1 de 3
 2 pendientes
 [🔵 hh:mm  Ana, Mesa, north]
 [d/m  Luis 1, Libro 3, south]
 [d/m  Luis 2, Libro 3, south]
 [d/m  Luis 3, Libro 3, south]
 [🔵 d/m  Luis 4, Libro 3, south]
-[d/m  Luis 5, Libro 3, south]
-[d/m  Luis 6, Libro 3, south]
-[d/m  Luis 7, Libro 3, south]
-[d/m  Luis 8, Libro 3, south]
-[d/m  Luis 9, Libro 3, south]
 [➡️ Antiguas]
 [🔵 Pendientes]
 [☑️ Marcar todo leído]
 [‹ Menú]
 
 == Messages, second page
-💬 **Mensajes**, página 2 de 2
+💬 **Mensajes**, página 2 de 3
 2 pendientes
-[d/m  Luis 10, Libro 3, south]
-[d/m  Luis 11, Libro 3, south]
-[d/m  Luis 12, Libro 3, south]
-[⬅️ Recientes]
+[d/m  Luis 5, Libro 3, south]
+[d/m  Luis 6, Libro 3, south]
+[d/m  Luis 7, Libro 3, south]
+[d/m  Luis 8, Libro 3, south]
+[d/m  Luis 9, Libro 3, south]
+[⬅️ Recientes] [➡️ Antiguas]
 [🔵 Pendientes]
 [☑️ Marcar todo leído]
 [‹ Menú]

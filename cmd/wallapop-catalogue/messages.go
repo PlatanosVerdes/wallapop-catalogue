@@ -642,6 +642,8 @@ func (b *botState) talksPanel(ctx context.Context, page int, waiting bool) panel
 	return list.panel(page, waiting)
 }
 
+const talksPerPage = 5
+
 // onlyWaiting leaves the conversations where the last word is not the owner's, and is not marked as read.
 const onlyWaiting = "w"
 
@@ -651,7 +653,7 @@ func (l talkList) panel(page int, waiting bool) panel {
 	if waiting {
 		shown, filter = unanswered, onlyWaiting
 	}
-	at := pageOfList(len(shown), page)
+	at := pageOfList(len(shown), page, talksPerPage)
 	text := titleOf(iconMessages, "Mensajes")
 	if note := at.note(); note != "" {
 		text += ", " + note
