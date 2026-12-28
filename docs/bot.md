@@ -18,9 +18,9 @@ An unknown command and its answer go away with the next command or button, or af
 What you write is never deleted unless it is in a card. Telegram only lets a bot delete for 48 hours:
 what it can no longer delete stays, without its buttons if it was a card.
 
-The menu has a line per account with its listings, those expired and those inactive, and what needs the owner: a
+The menu has a line per account not hidden with its listings, those expired and those inactive, and what needs the owner: a
 session to sign in again, a pass that failed, or the holidays. "Renovar N caducados" shows only when there
-is something to renew. It counts neither what is left to expire nor the accounts with their renewals off,
+is something to renew. It counts neither what is left to expire nor the accounts hidden or with their renewals off,
 and a pass started from it leaves those accounts alone. A pass does not cover the screen if you moved on.
 
 Texts are short and say nothing twice: the text says what there is, and the buttons what can be done. With
@@ -57,6 +57,13 @@ The warnings that something may be missing are always told too, because it could
 
 If the switches cannot be read the bot says so once. Everything is told but nothing is renewed, until one
 is pressed or Guardar así saves them all on.
+
+Ocultar takes an account out of the menu, Mensajes, the buttons of Vacaciones and the people offered for a
+text to nobody, and its messages and offers are not told, as if their switches were off. Mostrar brings it
+back with its switches as they were, and what came in between is not told. A hidden account stays in Cuentas,
+marked "oculta". Its session is kept, Renovar goes on as it says there, and `/reactivar` also goes over it.
+Sales, a rejected session and the warnings that something may be missing are still told, and the cards in the
+chat keep working. Todas, in Vacaciones, includes it. The only account cannot be hidden.
 
 ➕ Añadir asks for a session, the value of the cookie `__Secure-next-auth.session-token` of
 es.wallapop.com (see [the session](pass.md)). It only counts as the answer to that question. Your message
@@ -99,7 +106,7 @@ is over, unless it has an answer not sent, refused or in doubt.
 Under a card there are Responder, Chat and Wallapop, which opens the offer when there is one, and the
 listing otherwise. A sale has Elegir envío instead.
 
-Mensajes lists the conversations of all the accounts together, 10 to a page: first 💬 those where the
+Mensajes lists the conversations of all the accounts not hidden together, 10 to a page: first 💬 those where the
 other person wrote last, and then the rest, each from the newest. If an account cannot be read it says
 so, and shows those of the others.
 

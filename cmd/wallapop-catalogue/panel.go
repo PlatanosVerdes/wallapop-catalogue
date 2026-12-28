@@ -372,10 +372,14 @@ const (
 
 // homePanel leaves the holidays out when Wallapop does not answer in time.
 func (b *botState) homePanel(ctx context.Context) panel {
+	visible := b.visible()
+	if len(visible) == 0 {
+		return b.hiddenPanel()
+	}
 	var lines []string
 	var accounts, away []telegram.Button
 	renewable := 0
-	for _, read := range b.readVacations(ctx, b.accounts.List(), menuLimit) {
+	for _, read := range b.readVacations(ctx, visible, menuLimit) {
 		a := read.account
 		last, passed := reactivate.LoadResult(a.Dir)
 		now := b.tally(a, last)

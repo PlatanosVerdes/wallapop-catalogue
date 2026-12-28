@@ -54,7 +54,7 @@ func looseView(parts ...any) string { return viewOf(viewLoose, parts...) }
 
 func (b *botState) loosePanel() panel {
 	keys := &telegram.Keyboard{}
-	for _, link := range b.book.Conversations(looseShown, func(name string) bool { _, ok := b.accountNamed(name); return ok }) {
+	for _, link := range b.book.Conversations(looseShown, func(name string) bool { a, ok := b.accountNamed(name); return ok && !hidden(a) }) {
 		if a, ok := b.accountNamed(link.Account); ok {
 			keys.Rows = append(keys.Rows, []telegram.Button{nav(b.talkLabel(a, link.Chat), looseView(looseTo, link.Message))})
 		}

@@ -189,7 +189,8 @@ Sesión para 41 días
 Última pasada hh:mm, 2 de 3 renovados, 1 caducado se queda así
 [✅ Mensajes] [✅ Ofertas]
 [✅ Renovar] [Vacaciones]
-[Nueva sesión] [Quitar cuenta]
+[Nueva sesión]
+[Ocultar] [Quitar cuenta]
 [‹ Volver]
 
 (toast) Sin avisos de mensajes
@@ -202,7 +203,8 @@ Sesión para 41 días
 Última pasada hh:mm, 2 de 3 renovados, 1 caducado se queda así
 [⬜ Mensajes] [⬜ Ofertas]
 [⬜ Renovar] [Vacaciones]
-[Nueva sesión] [Quitar cuenta]
+[Nueva sesión]
+[Ocultar] [Quitar cuenta]
 [‹ Volver]
 
 (toast) No renuevo nada
@@ -234,7 +236,7 @@ En Wallapop no se borra nada. Dejo de avisar y de renovar, y para volver hará f
 [Nueva sesión]{blue}
 [✅ Mensajes] [✅ Ofertas]
 [✅ Renovar] [Vacaciones]
-[Quitar cuenta]
+[Ocultar] [Quitar cuenta]
 [‹ Volver]
 
 == Menu, a dead session
@@ -261,7 +263,8 @@ Sesión sin renovar todavía
 Sin pasadas todavía
 [✅ Mensajes] [✅ Ofertas]
 [✅ Renovar] [Vacaciones]
-[Nueva sesión] [Quitar cuenta]
+[Nueva sesión]
+[Ocultar] [Quitar cuenta]
 [‹ Volver]
 
 (toast) Añadida
@@ -759,7 +762,8 @@ Sin pasadas todavía
 [Guardar así]{blue}
 [✅ Mensajes] [✅ Ofertas]
 [✅ Renovar] [Vacaciones]
-[Nueva sesión] [Quitar cuenta]
+[Nueva sesión]
+[Ocultar] [Quitar cuenta]
 [‹ Volver]
 
 == One account, menu
@@ -774,5 +778,60 @@ Sesión para 41 días
 [✅ Mensajes] [✅ Ofertas]
 [✅ Renovar] [Vacaciones]
 [Nueva sesión] [➕ Añadir]
+[‹ Menú]
+
+== Account, hidden
+**south**
+Sesión para 23 días
+Última pasada hh:mm, nada caducado
+Oculta: Solo te aviso de las ventas
+[✅ Mensajes] [✅ Ofertas]
+[✅ Renovar] [Vacaciones]
+[Nueva sesión]
+[Mostrar] [Quitar cuenta]
+[‹ Volver]
+
+(toast) Cuenta oculta
+
+== Accounts, one hidden
+**Cuentas**
+**north** sesión para 41 días
+**south** oculta, sesión para 23 días
+[north] [south]
+[Vacaciones] [➕ Añadir]
+[‹ Menú]
+
+== Holidays, one account hidden
+🏖 **Vacaciones**
+**north** no
+**south** no
+[north]
+[Todas]
+[‹ Volver]
+
+== Menu, one account hidden
+**north** 4 anuncios, 2 caducados, 1 inactivo
+[Renovar 1 caducado]
+[north]
+[Mensajes] [Cuentas]
+
+== Menu, every account hidden
+Tus cuentas están ocultas
+[Cuentas]
+
+(toast) Cuenta visible
+
+== One account, menu while hidden
+Tu cuenta está oculta
+[Cuenta]
+
+== One account, hidden
+Sesión para 41 días
+Última pasada hh:mm, 2 de 3 renovados, 1 caducado se queda así
+Oculta: Solo te aviso de las ventas
+[✅ Mensajes] [✅ Ofertas]
+[✅ Renovar] [Vacaciones]
+[Nueva sesión]
+[Mostrar] [➕ Añadir]
 [‹ Menú]
 

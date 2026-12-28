@@ -20,6 +20,8 @@ const (
 	// Offers leaves the paid sales alone, which are always told.
 	Offers   Switch = "offers"
 	Renewals Switch = "renewals"
+	// Shown is off in a hidden account, which leaves the other switches as they were.
+	Shown Switch = "shown"
 )
 
 type State struct {
@@ -33,9 +35,12 @@ type Settings map[Switch]State
 
 func (s Settings) On(which Switch) bool { return !s[which].Off }
 
+// Rings says whether what comes now is told: nothing is while the account is hidden.
+func (s Settings) Rings(which Switch) bool { return s.On(which) && s.On(Shown) }
+
 // Muted says whether something of that moment is not to be told.
 func (s Settings) Muted(which Switch, at time.Time) bool {
-	return s[which].Off || at.Before(s[which].Since.Add(-wallapop.ClockSlack))
+	return !s.Rings(which) || at.Before(s[which].Since.Add(-wallapop.ClockSlack)) || at.Before(s[Shown].Since.Add(-wallapop.ClockSlack))
 }
 
 type Store struct {

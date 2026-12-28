@@ -87,3 +87,25 @@ func TestWithoutAStoreEverythingIsOn(t *testing.T) {
 		t.Errorf("read %+v", got)
 	}
 }
+
+func TestHidingKeepsTheOtherSwitches(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	s := Open(dir)
+	set(t, s, Offers, false)
+	set(t, s, Shown, false)
+	raw, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	if want := `{"offers":{"off":true},"shown":{"off":true}}`; err != nil || string(raw) != want {
+		t.Errorf("it saved %s, %v", raw, err)
+	}
+	got := load(t, s)
+	if !got.On(Messages) || got.On(Offers) || !got.On(Renewals) || got.Rings(Messages) || !got.Muted(Messages, time.Now().Add(time.Hour)) {
+		t.Errorf("hidden it has %+v", got)
+	}
+
+	set(t, s, Shown, true)
+	got = load(t, Open(dir))
+	if !got.Rings(Messages) || got.Rings(Offers) || got.Muted(Messages, time.Now()) || !got.Muted(Messages, time.Now().Add(-time.Hour)) {
+		t.Errorf("shown again it has %+v", got)
+	}
+}

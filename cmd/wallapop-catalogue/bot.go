@@ -177,7 +177,7 @@ func (b *botState) pass(ctx context.Context, kind passKind) panel {
 	defer passing.Unlock()
 	var lines []string
 	for _, a := range b.accounts.List() {
-		if kind == daily && !renews(a) {
+		if kind == daily && (!renews(a) || hidden(a)) {
 			continue
 		}
 		done, ok := a.Use()
