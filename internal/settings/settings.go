@@ -22,6 +22,8 @@ const (
 	Renewals Switch = "renewals"
 	// Shown is off in a hidden account, which leaves the other switches as they were.
 	Shown Switch = "shown"
+	// read is never off: its Since is up to when the conversations were marked as read.
+	read Switch = "read"
 )
 
 type State struct {
@@ -43,6 +45,9 @@ func (s Settings) Muted(which Switch, at time.Time) bool {
 	return !s.Rings(which) || at.Before(s[which].Since.Add(-wallapop.ClockSlack)) || at.Before(s[Shown].Since.Add(-wallapop.ClockSlack))
 }
 
+// Unread says whether a message of that moment came after the last mark.
+func (s Settings) Unread(at time.Time) bool { return at.After(s[read].Since) }
+
 type Store struct {
 	path string
 	mu   sync.Mutex
@@ -56,11 +61,11 @@ func (s *Store) Load() (Settings, error) {
 	if s == nil {
 		return Settings{}, nil
 	}
-	read, err := atomicfile.ReadJSON[Settings](s.path)
-	if read == nil {
-		read = Settings{}
+	saved, err := atomicfile.ReadJSON[Settings](s.path)
+	if saved == nil {
+		saved = Settings{}
 	}
-	return read, err
+	return saved, err
 }
 
 // Set also replaces a file that cannot be read, with the rest on.
@@ -77,5 +82,18 @@ func (s *Store) Set(which Switch, on bool) error {
 	case !now.On(which):
 		now[which] = State{Since: time.Now()}
 	}
+	return atomicfile.SaveJSON(s.path, now)
+}
+
+// MarkRead marks what came up to a moment, and never goes back. It leaves alone a file that cannot be read,
+// since replacing it would turn everything on.
+func (s *Store) MarkRead(until time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now, err := s.Load()
+	if err != nil || !now.Unread(until) {
+		return err
+	}
+	now[read] = State{Since: until}
 	return atomicfile.SaveJSON(s.path, now)
 }

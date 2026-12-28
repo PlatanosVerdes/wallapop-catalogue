@@ -147,6 +147,12 @@ func (b *botState) onPanel(ctx context.Context, press commands.Press, view strin
 			return b.onBuy(ctx, press, fields[1:])
 		case viewLoose:
 			return b.onLoose(ctx, press, fields[1:])
+		case viewRead:
+			notice := oldButton
+			if len(fields) == 2 {
+				notice = b.markRead(fields[1])
+			}
+			return notice, show(b.talksPanel(ctx, 0, false))
 		case viewTalks:
 			if len(fields) == 1 {
 				return "", show(b.talksPanel(ctx, 0, false))

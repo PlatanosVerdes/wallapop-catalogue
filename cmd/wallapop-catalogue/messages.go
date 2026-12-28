@@ -23,6 +23,7 @@ import (
 
 const (
 	viewTalks = "m"  // and a page, and onlyWaiting
+	viewRead  = "mr" // and up to when, in milliseconds
 	viewTalk  = "t:" // account:conversation
 	viewList  = "l:" // account, of up to v2026.12.28.5
 	viewWrite = "w:" // account:conversation
@@ -615,10 +616,12 @@ func (b *botState) talksPanel(ctx context.Context, page int, waiting bool) panel
 			if err != nil {
 				failed[i] = "\n⚠️ " + named(b.label(a), reason(err))
 			}
+			chosen, _ := a.Settings.Load()
 			for _, chat := range talks {
 				r := talkRow{label: b.talkLabel(a, chat), view: talkView(a, chat)}
 				if len(chat.Messages) > 0 {
-					r.waits, r.at = !chat.Messages[0].Mine, chat.Messages[0].At
+					r.at = chat.Messages[0].At
+					r.waits = !chat.Messages[0].Mine && chosen.Unread(r.at)
 					// First, so that a long name does not cut it.
 					r.label = day(r.at, now) + "  " + r.label
 				}
@@ -639,7 +642,7 @@ func (b *botState) talksPanel(ctx context.Context, page int, waiting bool) panel
 	return list.panel(page, waiting)
 }
 
-// onlyWaiting leaves the conversations where the last word is not the owner's.
+// onlyWaiting leaves the conversations where the last word is not the owner's, and is not marked as read.
 const onlyWaiting = "w"
 
 func (l talkList) panel(page int, waiting bool) panel {
@@ -654,7 +657,7 @@ func (l talkList) panel(page int, waiting bool) panel {
 		text += ", " + note
 	}
 	if len(unanswered) > 0 {
-		text += fmt.Sprintf("\n%d sin responder", len(unanswered))
+		text += "\n" + count(len(unanswered), "pendiente", "pendientes")
 	}
 	var rows [][]telegram.Button
 	for _, r := range shown[at.from:at.to] {
@@ -665,7 +668,11 @@ func (l talkList) panel(page int, waiting bool) panel {
 	case waiting:
 		rows = append(rows, []telegram.Button{nav(iconMessages+"Todas", viewOf(viewTalks, 0))})
 	case len(unanswered) > 0 && len(unanswered) < len(l.rows):
-		rows = append(rows, []telegram.Button{nav(iconWaiting+"Sin responder", viewOf(viewTalks, 0, onlyWaiting))})
+		rows = append(rows, []telegram.Button{nav(iconWaiting+"Pendientes", viewOf(viewTalks, 0, onlyWaiting))})
+	}
+	// With an account unread, the mark would cover what is not on the list.
+	if len(unanswered) > 0 && l.trouble == "" {
+		rows = append(rows, []telegram.Button{nav(iconRead+"Marcar todo leído", viewOf(viewRead, l.rows[0].at.UnixMilli()+1))})
 	}
 	last := menuRow()
 	switch {
@@ -675,9 +682,24 @@ func (l talkList) panel(page int, waiting bool) panel {
 	case len(l.rows) == 0:
 		text += "\nNo hay conversaciones"
 	case len(shown) == 0:
-		text += "\nNo te queda ninguna sin responder"
+		text += "\nNo te queda ninguna pendiente"
 	}
 	return panel{text: text, keys: keyboard(append(rows, last)...)}
+}
+
+// markRead goes up to the newest on the list the owner saw, so what came later still shows.
+func (b *botState) markRead(until string) string {
+	ms, err := strconv.ParseInt(until, 10, 64)
+	if err != nil {
+		return oldButton
+	}
+	for _, a := range b.visible() {
+		if err := a.Settings.MarkRead(time.UnixMilli(ms)); err != nil {
+			b.log.Error("could not mark the conversations as read", "account", a.Name, "err", err)
+			return "No lo he podido guardar"
+		}
+	}
+	return "Todo leído"
 }
 
 func talkView(a *account.Account, chat wallapop.Conversation) string {

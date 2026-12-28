@@ -379,7 +379,7 @@ func TestTheConversationsOfEveryAccount(t *testing.T) {
 		day(now.Add(-time.Minute), now) + "  Answered, Desk, north",
 		"🔵 " + day(now.Add(-2*time.Hour), now) + "  New wait, Desk, south",
 		"🔵 " + day(now.Add(-3*time.Hour), now) + "  Old wait, Desk, north",
-		"🔵 Sin responder", "‹ Menú",
+		"🔵 Pendientes", "☑️ Marcar todo leído", "‹ Menú",
 	}
 	if got := rowsOf(d.tap(t, id, "Mensajes")); !slices.Equal(got, want) {
 		t.Errorf("it lists %q", got)
