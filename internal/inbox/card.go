@@ -124,7 +124,7 @@ func (b *Book) Forget(removed func(account string) bool) ([]int64, error) {
 	defer b.mu.Unlock()
 	var open []int64
 	for _, l := range b.Links {
-		if l.Chat.ID != "" && l.Moved == 0 && !l.Closed && removed(l.Account) {
+		if (l.Chat.ID != "" || l.Deal.Offer.ID != "") && l.Moved == 0 && !l.Closed && removed(l.Account) {
 			open = append(open, l.Message)
 		}
 	}
@@ -179,7 +179,7 @@ func (b *Book) StartAnswer(message int64, question string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	link, ok := b.card(message)
-	if !ok || link.Deal.Offer.ID == "" || link.Deal.State != DealOpen || question == "" || link.Deal.Question != question {
+	if !ok || link.Deal.Offer.ID == "" || (link.Deal.State != DealOpen && link.Deal.State != DealDraft) || question == "" || link.Deal.Question != question {
 		return ErrNotThere
 	}
 	link.Deal.State, link.Deal.Question, link.Deal.Outcome = DealAnswering, "", ""

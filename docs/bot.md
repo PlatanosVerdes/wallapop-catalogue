@@ -97,7 +97,7 @@ have cards of their own. The next message or offer of the conversation removes t
 is over, unless it has an answer not sent, refused or in doubt.
 
 Under a card there are Responder, Chat and Wallapop, which opens the offer when there is one, and the
-listing otherwise. A sale has Elegir envío instead.
+listing otherwise. A sale has Elegir envío instead. Where the owner is the buyer there is also Hacer oferta.
 
 Mensajes lists the conversations of all the accounts together, 10 to a page: first 💬 those where the
 other person wrote last, and then the rest, each from the newest. If an account cannot be read it says
@@ -112,7 +112,7 @@ What a message is depends on its kind:
 | Kind | What the bot does |
 | :--- | :--- |
 | `text` | Tells it, unless the owner wrote it |
-| `delivery_*` | An offer, a sale or a shipping notice, see below. Nothing in what the owner buys |
+| `delivery_*` | An offer, a sale or a shipping notice, see below. In what the owner buys, only the offers |
 | `delivery_transaction_claim_period_started` | Nothing: the buyer already has the parcel |
 | `review`, `price_drop` and the site's other notices | Nothing: nobody wrote them |
 | Any other | Tells it like a person's message, so that a new kind is not missed |
@@ -134,6 +134,9 @@ be sent.
 Text that is not a reply goes to nobody. The bot asks who it is for, among the last 3 conversations, and
 sends it only after a yes. Para nadie takes the question away, and Otra persona opens Mensajes. If you edit
 it meanwhile, the bot asks again with the new text. It stays in the chat until then.
+
+If that text has the link of a Wallapop listing, it is [to make an offer](#an-offer-you-make) for it. While
+the bot is asking what to say to somebody, or as a reply, it is text like any other.
 
 What you wrote appears in the card with its state. The question goes away at once, and your message only
 when Telegram has taken the card that has it. If there is no room for an answer, or Telegram refuses
@@ -193,10 +196,34 @@ There is one card per offer. A new price or an acceptance rings in a new card th
 once for each price and even if Wallapop gives no buttons for it; what you did yourself, a rejection or an
 expiry change it in place. A change Telegram does not take is tried again. The bot also looks at the other
 offers of a conversation when there is news about an offer or a sale in it. A notice that does not say
-which offer it is about is told as it came. Offers you make as a buyer are not told.
+which offer it is about is told as it came.
 
 The buttons of cards from v2026.12.28.2 or older do nothing but say to look in Wallapop: they would have
 cancelled a paid sale. The calls that accept, reject and counter-offer were read from the site's code.
+
+### An offer you make
+
+It costs nothing: if the seller accepts, you have 24 hours to buy in Wallapop, which the bot never does. There
+are two ways to make one:
+
+- Hacer oferta, in a conversation where the other person sells. Whether Wallapop allows it is read when it is
+  pressed, not for every message, so the button can answer `Este anuncio no admite ofertas`.
+- The link of a listing written to the bot, also inside the text the app shares. The bot shows its title and
+  price, with a button for each account that can make an offer. The one that sells it never can, nor one whose
+  listings cannot be read to know. The bot only opens es.wallapop.com, with the name of the listing in the
+  link, and follows no redirect to another site. The seller's name shows up with their first message.
+
+Then it asks how much, less than the price and from 70 % of it, and for a yes. The price and whether an offer
+is allowed are read again right before sending; if the price changed, it asks again. Wallapop takes about 10
+a day.
+
+The id of an offer is chosen by the bot and saved before sending it, so neither a second yes nor a restart
+makes another. When nobody knows if it arrived, its state is read with that id, up to 10 times, and the card
+says ❓ until it is found. It is never sent again, and until then there is no new offer for that listing.
+
+Its card is like any other offer's, with `(vende)` next to the person. It rings when the seller accepts,
+rejects or proposes another price, with Aceptar, Proponer and Rechazar only if Wallapop allows them. Comprar
+opens Wallapop once accepted, and Otra oferta starts again after a rejection or an expiry.
 
 ### 🛒 A sale
 

@@ -51,6 +51,9 @@ type Link struct {
 	Card int64 `json:"card,omitempty"`
 	// Counter is, in a prompt for a price, the offer it is for.
 	Counter string `json:"counter,omitempty"`
+	// Buy is a listing the owner may make an offer for, which has no conversation until then. In a prompt,
+	// Counter is the id of the offer to make.
+	Buy bool `json:"buy,omitempty"`
 	// Vacation is, in a prompt for a date, whose holidays it is for.
 	Vacation string `json:"vacation,omitempty"`
 	// Session is, in a prompt for a session, the account it is for.
@@ -71,12 +74,18 @@ const (
 	DealAnswering DealState = "answering"
 	// DealUnsure is an answer nobody knows whether Wallapop took.
 	DealUnsure DealState = "unsure"
+	// DealDraft is an offer of the owner that waits for their yes.
+	DealDraft DealState = "draft"
 )
 
 // Deal is a price offer as its card shows it.
 type Deal struct {
 	Offer wallapop.Offer `json:"offer"`
 	State DealState      `json:"state,omitempty"`
+	// Buying means the owner is the buyer.
+	Buying bool `json:"buying,omitempty"`
+	// New is an offer of the owner that Wallapop has not shown yet, and may not have.
+	New bool `json:"new,omitempty"`
 	// Accepted means the buyer can now buy at that price.
 	Accepted bool `json:"accepted,omitempty"`
 	// Proposed means the price is the owner's counter-offer, still without an answer.
@@ -87,7 +96,7 @@ type Deal struct {
 	Rung string `json:"rung,omitempty"`
 	// Question is what a yes has to carry. It works once.
 	Question string `json:"question,omitempty"`
-	// Tries counts the failed reads of one not read yet.
+	// Tries counts the failed reads of one not read yet, or not shown yet by Wallapop.
 	Tries int `json:"tries,omitempty"`
 	// Outcome is what became of the owner's answer, in HTML, and Untold that Telegram has not taken it.
 	Outcome string `json:"outcome,omitempty"`
@@ -97,8 +106,14 @@ type Deal struct {
 // Read is false while only its id is known.
 func (d Deal) Read() bool { return d.Offer.Price.Currency != "" }
 
-// Ring is what deserves a sound when it changes.
-func (d Deal) Ring() string { return fmt.Sprint(d.Offer.Price.Cents(), " ", d.Accepted) }
+// Ring is what deserves a sound when it changes. To a buyer any answer does.
+func (d Deal) Ring() string {
+	ring := fmt.Sprint(d.Offer.Price.Cents(), " ", d.Accepted)
+	if d.Buying {
+		ring += " " + d.Offer.Status
+	}
+	return ring
+}
 
 // Line is a message of a conversation as a card shows it.
 type Line struct {

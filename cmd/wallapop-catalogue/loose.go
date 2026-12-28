@@ -39,14 +39,23 @@ func (b *botState) askLooseAgain(ctx context.Context) {
 
 func (b *botState) askLoose(ctx context.Context, req commands.Request) {
 	p := panel{text: onlyText}
-	if req.Args != "" {
+	slug, listing := b.listingTo(req)
+	switch {
+	case listing:
+		p = loadingPanel
+	case req.Args != "":
 		p = b.loosePanel()
 	}
-	if _, err := b.post(context.WithoutCancel(ctx), b.cfg.TelegramChat, req.MessageID, p); err != nil {
+	id, err := b.post(context.WithoutCancel(ctx), b.cfg.TelegramChat, req.MessageID, p)
+	if err != nil {
 		b.log.Error("could not say that a text went to nobody", "err", err)
 		if !errors.Is(err, telegram.ErrRefused) {
 			b.unasked = append(b.unasked, req)
 		}
+		return
+	}
+	if listing {
+		b.lanes.Do(laneListing, func() { b.showListing(ctx, id, slug) })
 	}
 }
 

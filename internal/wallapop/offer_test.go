@@ -242,6 +242,14 @@ func TestEmptyIDsAreRefusedBeforeCalling(t *testing.T) {
 	client := newTestClient(srv.URL, &fakeSession{access: "tok"})
 	ctx := context.Background()
 
+	if _, err := client.Terms(ctx, ""); err == nil {
+		t.Error("the terms of no listing were asked for")
+	}
+	for _, conv := range []Conversation{{}, testConversation} {
+		if client.MakeOffer(ctx, conv, "", Price{1, "EUR"}) == nil {
+			t.Error("an offer without id was made")
+		}
+	}
 	for _, ids := range [][2]string{{"", "item"}, {"buyer", ""}} {
 		if _, err := client.Purchases(ctx, ids[0], ids[1]); err == nil {
 			t.Errorf("purchases asked for %q", ids)

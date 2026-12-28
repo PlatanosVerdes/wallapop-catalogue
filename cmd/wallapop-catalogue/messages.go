@@ -26,6 +26,7 @@ const (
 	viewTalk  = "t:" // account:conversation
 	viewList  = "l:" // account, of up to v2026.12.28.5
 	viewWrite = "w:" // account:conversation
+	viewBid   = "o:" // account:conversation
 )
 
 const (
@@ -61,8 +62,10 @@ func itemURL(slug string) string { return "https://es.wallapop.com/item/" + slug
 const chatsURL = "https://es.wallapop.com/app/chat"
 
 func itemName(chat wallapop.Conversation) string {
-	return telegram.Escape(telegram.Cut(cmp.Or(chat.Item, "Anuncio borrado"), nameLimit))
+	return telegram.Escape(telegram.Cut(itemTitle(chat), nameLimit))
 }
+
+func itemTitle(chat wallapop.Conversation) string { return cmp.Or(chat.Item, "Anuncio borrado") }
 
 func itemLine(chat wallapop.Conversation) string {
 	line := itemName(chat)
@@ -86,12 +89,20 @@ func (b *botState) whoLine(a *account.Account, chat wallapop.Conversation) strin
 
 // about names the listing first, and then the people.
 func (b *botState) about(a *account.Account, chat wallapop.Conversation) string {
-	return itemLine(chat) + "\n" + b.whoLine(a, chat)
+	return itemLine(chat) + b.people(a, chat)
 }
 
 // which is about without the price, for where another one matters.
 func (b *botState) which(a *account.Account, chat wallapop.Conversation) string {
-	return itemName(chat) + "\n" + b.whoLine(a, chat)
+	return itemName(chat) + b.people(a, chat)
+}
+
+// people is a line of its own, empty when there is nobody to name.
+func (b *botState) people(a *account.Account, chat wallapop.Conversation) string {
+	if chat.ID == "" {
+		return b.fromLine(a, chat)
+	}
+	return "\n" + b.whoLine(a, chat)
 }
 
 func (b *botState) talkTitle(a *account.Account, chat wallapop.Conversation) string {
@@ -197,13 +208,23 @@ func (b *botState) onText(ctx context.Context, req commands.Request) (commands.R
 		b.lanes.Do(laneTidy, func() { b.onDay(ctx, req, link.Vacation) })
 		return commands.Reply{}, nil
 	}
+	if card, ok := b.book.Card(req.ReplyTo); ok && link.Counter == "" && link.Chat.ID == "" && !link.Closed {
+		if card.Chat.ID == "" {
+			return commands.Say("No enviado: Todavía no hay conversación"), nil
+		}
+		link.Chat = card.Chat
+	}
 	a, done, ok := b.use(link.Account)
 	if !ok {
 		return commands.Say(accountGone), nil
 	}
 	defer done()
 	if link.Counter != "" {
-		b.work(laneOffers(a), a, func() { b.onCounter(ctx, a, req, link) })
+		answer := b.onCounter
+		if link.Buy {
+			answer = b.onBidPrice
+		}
+		b.work(laneOffers(a), a, func() { answer(ctx, a, req, link) })
 		return commands.Reply{}, nil
 	}
 	if req.Args == "" {
@@ -481,6 +502,9 @@ func (b *botState) onNotice(ctx context.Context, press commands.Press, verb stri
 		}
 		return b.sendAgain(ctx, a, reply)
 	}
+	if bidPresses[verb] {
+		return b.onBid(ctx, a, link.Message, verb, which)
+	}
 	return b.onDeal(ctx, a, link.Message, verb, which)
 }
 
@@ -682,7 +706,11 @@ func talkPanelKeys(a *account.Account, chat wallapop.Conversation, asking bool) 
 	if chat.ItemSlug != "" {
 		url = itemURL(chat.ItemSlug)
 	}
-	return keyboard([]telegram.Button{backTo(viewTalks), talk, openWallapop(url)})
+	var bid []telegram.Button
+	if !chat.Mine && chat.ItemID != "" {
+		bid = []telegram.Button{nav(makeBid, fmt.Sprint(viewBid, refOf(a.Name), ":", refOf(chat.ID)))}
+	}
+	return keyboard(bid, []telegram.Button{backTo(viewTalks), talk, openWallapop(url)})
 }
 
 // refOf shortens an id whose length is not ours to decide, so it fits in a button.

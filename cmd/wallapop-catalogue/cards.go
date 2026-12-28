@@ -61,6 +61,8 @@ func (b *botState) contentOf(link inbox.Link) string {
 		return "💬 " + bold(personOf(link.Chat))
 	case link.Deal.Read() && ok:
 		return b.dealText(a, link)
+	case link.Buy && ok:
+		return listingTitle(link.Chat) + b.fromLine(a, link.Chat)
 	case link.Text == "" && cmp.Or(link.Deal.Said, link.Notice) != "" && ok:
 		return b.unreadOfferText(a, link)
 	}
@@ -162,11 +164,17 @@ func (b *botState) cardKeys(link inbox.Link, unsent []inbox.Reply) *telegram.Key
 		talk = nav("Cancelar", pressStop)
 	}
 	last := []telegram.Button{talk, nav("Chat", pressTalk)}
+	if link.Chat.ID == "" {
+		last = nil
+		if talk.Data == pressStop {
+			last = []telegram.Button{talk}
+		}
+	}
 	url := link.URL
 	if url == "" && link.Chat.ItemSlug != "" {
 		url = itemURL(link.Chat.ItemSlug)
 	}
-	rows := [][]telegram.Button{dealRow(link.Deal)}
+	rows := [][]telegram.Button{offerRow(link)}
 	next := blue
 	for i, r := range unsent {
 		number := ""
@@ -184,6 +192,8 @@ func (b *botState) cardKeys(link inbox.Link, unsent []inbox.Reply) *telegram.Key
 	case url == "":
 	case sold:
 		rows = append(rows, []telegram.Button{{Text: "Elegir envío", URL: url, Style: next}})
+	case link.Deal.Buying && link.Deal.Accepted && link.Deal.State == inbox.DealOpen:
+		rows = append(rows, []telegram.Button{{Text: "Comprar", URL: url, Style: next}})
 	default:
 		last = append(last, openWallapop(url))
 	}

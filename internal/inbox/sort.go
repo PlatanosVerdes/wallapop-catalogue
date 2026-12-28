@@ -69,6 +69,7 @@ var systemKinds = map[string]bool{
 var (
 	soldText      = regexp.MustCompile(`(?i)\b(ha comprado|han comprado|has vendido|vendid[oa]|ha pagado|hecho una venta|nueva venta|venta (realizada|confirmada|completada))\b`)
 	offerText     = regexp.MustCompile(`(?i)\boferta`)
+	ownOfferText  = regexp.MustCompile(`(?i)\btu oferta\b`)
 	calledOffText = regexp.MustCompile(`(?i)(cancel|rechaz|caduc|expir|devol|reembols)`)
 )
 
@@ -95,6 +96,10 @@ func kindOf(chat wallapop.Conversation, m wallapop.ChatMessage) Kind {
 			return Silent
 		}
 		return Message
+	case !chat.Mine && OfferID(m) != "":
+		return Offer
+	case !chat.Mine && !m.Mine && ownOfferText.MatchString(m.Text):
+		return OfferNews
 	case !chat.Mine:
 		return Silent
 	// Before the rest: a sale can carry its offer's link, and warn that it may be cancelled.

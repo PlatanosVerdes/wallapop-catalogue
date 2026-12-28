@@ -91,16 +91,11 @@ func (c *Client) SendMessage(ctx context.Context, conv Conversation, text string
 
 // checkUser answers ErrOtherUser when the session is not of the user whose conversation it is.
 func (c *Client) checkUser(ctx context.Context, conv Conversation) error {
-	me, err := c.me(ctx)
-	switch {
-	case err != nil:
-		return err
-	case me.ID == "":
-		return fmt.Errorf("wallapop: %s answered no user id", PathMe)
-	case me.ID != conv.SelfID:
+	user, err := c.UserID(ctx)
+	if err == nil && user != conv.SelfID {
 		return ErrOtherUser
 	}
-	return nil
+	return err
 }
 
 func (c *Client) publishURL(conv Conversation, text, selfID, token string) (string, error) {

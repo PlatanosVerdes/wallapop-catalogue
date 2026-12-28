@@ -305,6 +305,12 @@ func TestKinds(t *testing.T) {
 		"an offer the owner made": {
 			change: buying,
 			after:  []wallapop.ChatMessage{delivery("1", 1, "¡Oferta aceptada!", "o1")},
+			want:   []string{"a offer 1"},
+		},
+		"an offer the owner made, without a link": {
+			change: buying,
+			after:  []wallapop.ChatMessage{delivery("1", 1, "X ha rechazado tu oferta", ""), mine(delivery("2", 2, "Has enviado tu oferta", ""))},
+			want:   []string{"a news 1"},
 		},
 		"a sale after its offer": {
 			before: []wallapop.ChatMessage{delivery("1", -1, "¡Oferta aceptada!", "o1")},

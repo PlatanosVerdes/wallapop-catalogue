@@ -435,6 +435,68 @@ func filmOfferStates(t *testing.T, f *film) {
 	f.shot("Accepted at another price", d.through(t, m.id, "Aceptar", "Sí"))
 }
 
+func filmBuying(t *testing.T, f *film) {
+	d, talk := withSeller(t, t.TempDir(), &phone{})
+	f.shot("Message of a seller", talk)
+	d.tap(t, talk.id, makeBid)
+	f.shot("Offer to make, prompt", d.phone.last(t))
+	d.reply(1, d.phone.last(t).id, "6")
+	f.shot("Offer to make, a wrong price", d.phone.message(talk.id))
+	d.tap(t, talk.id, "Volver")
+	ask := d.bids(t, talk.id, "7")
+	f.shot("Offer to make, question", ask)
+	d.sells(9)
+	f.shot("Offer to make, the price changed", d.tap(t, ask.id, "Sí"))
+	f.toast(d)
+	f.shot("Offer made", d.tap(t, ask.id, "Sí"))
+	f.toast(d)
+	id := d.made()[0].ID
+	d.sellerSays(t, id, "Contraoferta", func(o *wallapop.Offer) {
+		o.Price, o.Status, o.Accept, o.Decline, o.Counter = inEuros(8), "", true, true, true
+	})
+	m := d.phone.last(t)
+	f.shot("Offer made, the seller proposes", m)
+	f.shot("Offer made, accept the counter-offer, question", d.tap(t, m.id, "Aceptar"))
+	d.tap(t, m.id, "Volver")
+	d.tap(t, m.id, "Proponer")
+	f.shot("Offer made, counter-offer, prompt", d.phone.last(t))
+	d.reply(2, d.phone.last(t).id, "7,50")
+	f.shot("Offer made, counter-offer, question", d.phone.message(m.id))
+	d.sellerSays(t, id, "Oferta aceptada", func(o *wallapop.Offer) {
+		o.Status, o.Accept, o.Decline, o.Counter = "Oferta aceptada", false, false, false
+	})
+	f.shot("Offer made, accepted", d.phone.last(t))
+	d.sellerSays(t, id, "Oferta rechazada", func(o *wallapop.Offer) { o.Status = "Oferta rechazada" })
+	f.shot("Offer made, rejected", d.phone.last(t))
+
+	for _, end := range []struct {
+		name string
+		fail error
+	}{
+		{"Offer to make, refused by Wallapop", errors.New("answered 409")}, {"Offer to make, in doubt", wallapop.ErrOutcomeUnknown},
+	} {
+		d, talk := withSeller(t, t.TempDir(), &phone{})
+		d.shops[1].fail["bid"] = end.fail
+		ask := d.bids(t, talk.id, "7")
+		f.shot(end.name, d.tap(t, ask.id, "Sí"))
+	}
+
+	d = buying(t, t.TempDir(), &phone{})
+	d.write(3, 0, bikeLink, time.Now())
+	d.lanes.Wait()
+	m = d.phone.last(t)
+	f.shot("Pasted listing", m)
+	d.tap(t, m.id, "Con south")
+	f.shot("Pasted listing, prompt", d.phone.last(t))
+	d.reply(4, d.phone.last(t).id, "7")
+	f.shot("Pasted listing, question", d.phone.message(m.id))
+	f.shot("Pasted listing, offer made", d.tap(t, m.id, "Sí"))
+	d.shops[0].terms, d.shops[1].terms = nil, nil
+	d.write(5, 0, bikeLink, time.Now())
+	d.lanes.Wait()
+	f.shot("Pasted listing without offers", d.phone.last(t))
+}
+
 func filmLoose(t *testing.T, f *film) {
 	d := newDesk(t)
 	for n, chat := range []wallapop.Conversation{person("c1", "Ana", "Mesa", 40), person("c2", "Bea", "Libro 1", 5)} {
@@ -510,6 +572,7 @@ func TestTheScreens(t *testing.T) {
 	filmHolidays(t, f)
 	filmMessages(t, f)
 	filmOffers(t, f)
+	filmBuying(t, f)
 	filmLoose(t, f)
 	filmWarnings(t, f)
 	filmSingle(t, f)

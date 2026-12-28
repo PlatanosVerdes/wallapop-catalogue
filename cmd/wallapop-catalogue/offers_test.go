@@ -140,7 +140,7 @@ func TestAnOfferThatCannotBeReadIsStillTold(t *testing.T) {
 	for name, tc := range map[string]struct {
 		mine bool
 		fail error
-	}{"a failure": {true, errors.New("decoding it")}, "a purchase": {false, nil}} {
+	}{"a failure": {true, errors.New("decoding it")}, "a purchase": {false, errors.New("decoding it")}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			d := newDesk(t)
