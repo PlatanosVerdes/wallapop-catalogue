@@ -244,6 +244,7 @@ func TestABadListOfAccountsStopsTheStart(t *testing.T) {
 	t.Parallel()
 	for name, state := range map[string]string{
 		"damaged":            `{`,
+		"null":               `null`,
 		"empty":              `{"accounts":[]}`,
 		"a folder elsewhere": `{"accounts":[{"name":"../b"}]}`,
 		"unnamed folder":     `{"accounts":[{"name":""}]}`,

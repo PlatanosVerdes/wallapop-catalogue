@@ -44,7 +44,8 @@ is pressed or 💾 Guardar así saves them all on.
 
 ➕ Añadir cuenta asks for a session, the value of the cookie `__Secure-next-auth.session-token` of
 es.wallapop.com (see [the session](pass.md)). It only counts as the answer to that question. Your message
-is deleted first, and if Telegram does not let the bot, it says so. The session is renewed once to know
+is deleted first. If Telegram does not let the bot, it asks you to do it, and while Telegram fails it tries
+every minute, also after a restart. The session is renewed once to know
 whose it is, and the account is added only after ✅ Sí. Until then it is only in memory: ✖️ No, 10
 minutes or a restart forget it. The new account starts working at once, and its old conversations are not
 told.
@@ -52,7 +53,9 @@ told.
 🔑 Cambiar sesión, in an account and in the warning of a rejected session, takes a new one the same way.
 It has to be of the same Wallapop user.
 
-A session written anywhere else, to a person or to nobody, is deleted and never sent.
+A session written anywhere else, to a person, to nobody or under a photo or a file, is deleted the same way
+and never sent. The bot knows it by its looks: whole, in several lines, inside a link, or a piece of 120
+characters or more. It does not see a shorter piece, what a file has inside, or a message edited later.
 
 🗑 Quitar cuenta asks first, and changes nothing in Wallapop. What the account has under way ends before it
 goes. Its messages stay without buttons, and an answer to them is refused. The last account cannot be

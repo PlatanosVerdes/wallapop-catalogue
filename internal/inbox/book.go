@@ -173,6 +173,8 @@ type pages struct {
 	// Prompt is the message waiting for the owner to write, 0 for none.
 	Prompt int64    `json:"prompt,omitempty"`
 	Litter []Litter `json:"litter,omitempty"`
+	// Wipes are the messages with a session still to be deleted.
+	Wipes []int64 `json:"wipes,omitempty"`
 	// Alerts are the warnings about a rejected session still standing, by account.
 	Alerts map[string]int64 `json:"alerts,omitempty"`
 	// Damaged are the accounts whose owner knows that their settings cannot be read.
@@ -203,6 +205,7 @@ func (b *Book) note(edit func(*pages)) error {
 	next := b.pages
 	next.Links, next.Replies = slices.Clone(b.Links), slices.Clone(b.Replies)
 	next.Deletions, next.Litter = slices.Clone(b.Deletions), slices.Clone(b.Litter)
+	next.Wipes = slices.Clone(b.Wipes)
 	next.Alerts, next.Damaged = maps.Clone(b.Alerts), slices.Clone(b.pages.Damaged)
 	edit(&next)
 	next.Links = lastOf(next.Links, linksKept)

@@ -337,10 +337,13 @@ func (s *Session) Device() string {
 func New(cookieValue string) *Session {
 	return &Session{
 		CookieName:  DefaultCookieName,
-		CookieValue: strings.TrimSpace(cookieValue),
+		CookieValue: squeeze(cookieValue),
 		ImportedAt:  time.Now(),
 	}
 }
+
+// squeeze joins a cookie copied in several lines: it has no spaces of its own.
+func squeeze(text string) string { return strings.Join(strings.Fields(text), "") }
 
 // Parse accepts the bare value, a name=value pair from DevTools, or a JSON object.
 func Parse(input string) (*Session, error) {
@@ -366,9 +369,8 @@ func Parse(input string) (*Session, error) {
 	}
 
 	sess := New(input)
-	if name, value, found := strings.Cut(input, "="); found && strings.HasPrefix(name, "__") {
-		sess.CookieName = strings.TrimSpace(name)
-		sess.CookieValue = strings.TrimSpace(value)
+	if name, value, found := strings.Cut(sess.CookieValue, "="); found && strings.HasPrefix(name, "__") {
+		sess.CookieName, sess.CookieValue = name, value
 	}
 	// A NextAuth cookie is an encrypted JWE: five dot-separated parts.
 	if strings.Count(sess.CookieValue, ".") != 4 {
@@ -389,19 +391,32 @@ var (
 	upper   = regexp.MustCompile(`[A-Z]`)
 )
 
+const (
+	// shortestToken is far below a real cookie, of some 3,600 characters, and above a text with four dots.
+	shortestToken = 100
+	// brokenWord is longer than the words of any language, on average.
+	brokenWord = 20
+)
+
 // Looks says whether a text has a session in it. Parse alone would take four sentences for one.
 func Looks(text string) bool {
 	text = strings.TrimSpace(text)
+	if words := strings.Fields(text); len(words) > 1 {
+		if whole := squeeze(text); len(whole) >= brokenWord*len(words) && Looks(whole) {
+			return true
+		}
+	}
 	if strings.HasPrefix(text, "{") {
 		if _, err := Parse(text); err == nil {
 			return true
 		}
 	}
-	if strings.Contains(text, "next-auth.session-token") || (wholeToken.MatchString(text) && lower.MatchString(text)) {
+	if strings.Contains(text, "next-auth.session-token") || tokenHead.MatchString(text) ||
+		(len(text) >= shortestToken && wholeToken.MatchString(text) && lower.MatchString(text)) {
 		return true
 	}
 	text = link.ReplaceAllString(text, "")
-	return tokenHead.MatchString(text) || slices.ContainsFunc(longRun.FindAllString(text, -1), func(run string) bool {
+	return slices.ContainsFunc(longRun.FindAllString(text, -1), func(run string) bool {
 		return digit.MatchString(run) && lower.MatchString(run) && upper.MatchString(run)
 	})
 }

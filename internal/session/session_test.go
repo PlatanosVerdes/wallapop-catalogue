@@ -283,24 +283,58 @@ func TestLooksLikeASession(t *testing.T) {
 	run := strings.Repeat("aB3-_xYz90", 40)
 	jwe := "eyJhbGciOiJkaXIifQ.." + run[:16] + "." + run + "." + run[:22]
 	for text, want := range map[string]bool{
-		jwe:                               true,
-		" " + jwe + "\n":                  true,
-		DefaultCookieName + "=" + jwe:     true,
-		"take it: " + jwe + " thanks":     true,
-		jwe[:300]:                         true,
-		run[:200]:                         true,
-		"a.b.c.d.e":                       true,
-		`{"session_token":"x"}`:           true,
-		`{"cookie_value": "` + jwe + `"}`: true,
-		"":                                false,
-		"Hello. Yes. Fine. Thanks. Bye":   false,
-		"06.12.34.56.78":                  false,
-		"{hi}":                            false,
-		strings.Repeat("ja", 200):         false,
+		jwe:                                   true,
+		" " + jwe + "\n":                      true,
+		DefaultCookieName + "=" + jwe:         true,
+		"take it: " + jwe + " thanks":         true,
+		jwe[:300]:                             true,
+		run[:200]:                             true,
+		"https://example.com/?t=" + jwe:       true,
+		"'" + jwe + "'":                       true,
+		folded(jwe, 76):                       true,
+		folded(jwe, 30):                       true,
+		"look:\n" + folded(jwe, 40):           true,
+		strings.ReplaceAll(jwe, ".", ". "):    true,
+		"a.b.c.d.e":                           false,
+		"vale....gracias":                     false,
+		"foto.de.la.moto.jpg":                 false,
+		"www.mi.tienda.com.es":                false,
+		"Hey Joe vale. Te veo. Gracias. 10 A": false,
+		strings.Repeat("Vale, a las 10 Te veo. ", 30): false,
+		`{"session_token":"x"}`:                       true,
+		`{"cookie_value": "` + jwe + `"}`:             true,
+		"":                                            false,
+		"Hello. Yes. Fine. Thanks. Bye":               false,
+		"06.12.34.56.78":                              false,
+		"{hi}":                                        false,
+		strings.Repeat("ja", 200):                     false,
 		"https://example.com/" + run + "?a=" + run: false,
 	} {
 		if got := Looks(text); got != want {
 			t.Errorf("%.40q is %t", text, got)
+		}
+	}
+}
+
+func folded(text string, width int) string {
+	var lines []string
+	for len(text) > width {
+		lines, text = append(lines, text[:width]), text[width:]
+	}
+	return strings.Join(append(lines, text), "\n")
+}
+
+func TestParseJoinsACookieInSeveralLines(t *testing.T) {
+	t.Parallel()
+	cookie := "eyJhbGciOiJkaXIifQ.." + strings.Repeat("aB3-_", 40) + ".b.c"
+	for name, text := range map[string]string{
+		"value":     folded(cookie, 40),
+		"windows":   strings.ReplaceAll(folded(cookie, 40), "\n", "\r\n  "),
+		"with name": folded(DefaultCookieName+"="+cookie, 12),
+	} {
+		sess, err := Parse(text)
+		if err != nil || sess.CookieValue != cookie || sess.CookieName != DefaultCookieName {
+			t.Errorf("%s: %+v, %v", name, sess, err)
 		}
 	}
 }

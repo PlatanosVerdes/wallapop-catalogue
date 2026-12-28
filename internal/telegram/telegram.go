@@ -199,11 +199,13 @@ type Chat struct {
 }
 
 type Message struct {
-	MessageID int64    `json:"message_id"`
-	Date      int64    `json:"date"`
-	Text      string   `json:"text"`
-	Chat      Chat     `json:"chat"`
-	ReplyTo   *Message `json:"reply_to_message"`
+	MessageID int64  `json:"message_id"`
+	Date      int64  `json:"date"`
+	Text      string `json:"text"`
+	// Caption is what a photo or a file says, which has no Text.
+	Caption string   `json:"caption"`
+	Chat    Chat     `json:"chat"`
+	ReplyTo *Message `json:"reply_to_message"`
 }
 
 type Update struct {

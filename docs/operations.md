@@ -48,11 +48,23 @@ sessions: move the files too. These names are only for the folders and the CLI: 
 and the metrics show the name on the Wallapop profile, read on each pass and when a session is imported.
 
 Accounts are also added and removed in ⚙️ Cuentas. The first time, `accounts.json` is written from
-`WALLA_ACCOUNTS`, which no longer counts from then on. If it cannot be read, the service does not start.
-An account added gets a folder `acc-` and 8 random characters, never used again. The files of a removed
-one go to `removed/<name>` (`removed/no.name` for the account without a name), without its session, which
+`WALLA_ACCOUNTS`, which no longer counts from then on. If it cannot be read, neither the service nor
+the CLI start. An account added gets a folder `acc-` and 8 random characters, never used again. The files
+of a removed one go to `removed/<name>` (`removed/no.name` for the account without a name), without its session, which
 is deleted. The others stay where they are, also when the first is removed. A change cut short by a stop
 is ended or undone at the next start.
+
+To mend an `accounts.json` that cannot be read, or that names no account, stop the service, keep a copy, and
+write it by hand with one entry per account folder that has a `session.json`:
+
+```json
+{"accounts": [{"name": "home", "root": true}, {"name": "acc-k3j9x2ab"}]}
+```
+
+`root` is only for the account with its `session.json` at the root of the data folder. Leave it out when
+there is none, and use the name `""` if that account never had a name. The names have to be the same as before,
+or the older cards can no longer be answered. Deleting the file instead goes back to `WALLA_ACCOUNTS`,
+without the accounts added in the bot, and with those removed there again but without a session.
 
 The CLI works with the same accounts, and `--account` also takes the name on the profile. It cannot add
 or remove them.

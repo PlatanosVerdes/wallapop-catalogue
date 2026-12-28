@@ -285,3 +285,24 @@ func (b *Book) TakeLitter(before time.Time) ([]int64, error) {
 		p.Litter = slices.DeleteFunc(p.Litter, func(l Litter) bool { return slices.Contains(out, l.Message) })
 	})
 }
+
+// StartWipe remembers a message with a session until EndWipe, across restarts.
+func (b *Book) StartWipe(message int64) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.note(func(p *pages) { p.Wipes = append(p.Wipes, message) })
+}
+
+func (b *Book) EndWipe(message int64) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.note(func(p *pages) {
+		p.Wipes = slices.DeleteFunc(p.Wipes, func(m int64) bool { return m == message })
+	})
+}
+
+func (b *Book) Wiping() []int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.Wipes)
+}

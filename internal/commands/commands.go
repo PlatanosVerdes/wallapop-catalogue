@@ -30,6 +30,8 @@ type Request struct {
 	// MessageID is the person's message, which a panel deletes to keep the chat tidy.
 	MessageID int64
 	Args      string
+	// Caption is what a photo or a file says.
+	Caption string
 	// ReplyTo is the message this one answers, 0 for none.
 	ReplyTo int64
 	// Sent is when the person wrote it, which may be long before it is read.
@@ -188,7 +190,7 @@ func (l *Listener) allowed(chat string) bool { return l.Allowed != nil && l.Allo
 func (l *Listener) handle(ctx context.Context, msg telegram.Message) func() {
 	chat := strconv.FormatInt(msg.Chat.ID, 10)
 	name, args := parse(msg.Text)
-	req := Request{Chat: msg.Chat, MessageID: msg.MessageID, Args: args, Sent: time.Now()}
+	req := Request{Chat: msg.Chat, MessageID: msg.MessageID, Args: args, Caption: msg.Caption, Sent: time.Now()}
 	if msg.Date > 0 {
 		req.Sent = time.Unix(msg.Date, 0)
 	}

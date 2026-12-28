@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -160,13 +161,35 @@ func (b *botState) takeTrial(id string) *trial {
 // prompt that asks for one.
 func (b *botState) takeSession(ctx context.Context, message int64, text string, replyTo int64) {
 	ctx = context.WithoutCancel(ctx)
-	b.lanes.Do(fmt.Sprint("wipe ", message), func() {
-		b.wipe(ctx, message)
-		b.lanes.Do(laneAccounts, func() { b.onSession(ctx, message, text, replyTo) })
+	if err := b.book.StartWipe(message); err != nil {
+		b.log.Error("could not save which message has a session", "err", err)
+	}
+	b.lanes.Do(laneWipe(message), func() {
+		deleted := b.wipe(ctx, message)
+		b.lanes.Do(laneAccounts, func() { b.onSession(ctx, text, replyTo, deleted) })
 	})
 }
 
-func (b *botState) wipe(ctx context.Context, message int64) {
+func laneWipe(message int64) string { return fmt.Sprint("wipe ", message) }
+
+// wipeAgain goes on with the messages that could be neither deleted nor warned about.
+func (b *botState) wipeAgain(ctx context.Context) {
+	for _, message := range b.book.Wiping() {
+		b.lanes.Do(laneWipe(message), func() {
+			if slices.Contains(b.book.Wiping(), message) {
+				b.wipe(context.WithoutCancel(ctx), message)
+			}
+		})
+	}
+}
+
+// wipe deletes a message with a session, or has the owner do it.
+func (b *botState) wipe(ctx context.Context, message int64) (deleted bool) {
+	ended := func() {
+		if err := b.book.EndWipe(message); err != nil {
+			b.log.Error("could not save that a session is out of the chat", "err", err)
+		}
+	}
 	bot := b.bot.To(b.cfg.TelegramChat)
 	var err error
 	for try := range wipeTries {
@@ -174,19 +197,27 @@ func (b *botState) wipe(ctx context.Context, message int64) {
 			time.Sleep(b.pause)
 		}
 		if err = bot.Delete(ctx, message); err == nil || errors.Is(err, telegram.ErrGone) {
-			return
+			ended()
+			return true
 		}
 	}
 	b.log.Error("could not delete a message with a session", "err", err)
 	if _, err := bot.Reply(ctx, message, "⚠️ <b>No puedo borrar tu mensaje con la sesión, bórralo tú</b>", nil); err != nil {
 		b.log.Error("could not say that a session is still in the chat", "err", err)
+		return false
 	}
+	ended()
+	return false
 }
 
-func (b *botState) onSession(ctx context.Context, message int64, text string, replyTo int64) {
+func (b *botState) onSession(ctx context.Context, text string, replyTo int64, deleted bool) {
 	who, ok := b.closeSessionPrompt(ctx, replyTo)
 	if !ok {
-		b.hint(ctx, message, "🔒 Borrado y sin enviar: una sesión solo se pega en ⚙️ Cuentas.")
+		what := "🔒 Sin enviar"
+		if deleted {
+			what = "🔒 Borrado y sin enviar"
+		}
+		b.hint(ctx, 0, what+": una sesión solo se pega en ⚙️ Cuentas.")
 		return
 	}
 	show := func(p panel) {

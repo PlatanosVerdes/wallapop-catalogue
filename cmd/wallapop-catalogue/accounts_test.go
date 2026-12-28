@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/reactivate"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
@@ -267,6 +269,106 @@ func TestASessionThatCannotBeDeleted(t *testing.T) {
 		t.Errorf("it does not say so: %+v", d.phone.alive())
 	}
 	d.keepsNoSecret(t, log)
+}
+
+// loosePaste is a session as long as the ones recognised anywhere.
+func loosePaste() string { return pasted("eyJhbGciOiJkaXIifQ") }
+
+func (d *desk) times(part string) int {
+	n := 0
+	for _, m := range d.phone.alive() {
+		n += strings.Count(m.text, part)
+	}
+	return n
+}
+
+func TestNormalTextsStillGoOut(t *testing.T) {
+	t.Parallel()
+	d, _, _ := keyDesk(t)
+	card := d.notice(t, 0, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("hi")})
+	var want []string
+	for n, text := range []string{"vale....gracias", "foto.de.la.moto.jpg", "www.mi.tienda.com.es"} {
+		d.reply(int64(5+n), card.id, text)
+		want = append(want, "send c: "+text)
+	}
+	if got := d.shops[0].done(); !slices.Equal(got, want) {
+		t.Errorf("did %q", got)
+	}
+}
+
+func TestAStuckSessionIsNotSaidToBeDeleted(t *testing.T) {
+	t.Parallel()
+	d, _, log := keyDesk(t)
+	d.phone.set(func(p *phone) { p.stuck = true })
+	d.reply(5, 0, loosePaste())
+	if d.times("Borrado") != 0 || d.times("🔒 Sin enviar") != 1 || d.times("bórralo tú") != 1 || len(d.book.Wiping()) != 0 {
+		t.Errorf("the chat is %+v", d.phone.alive())
+	}
+	d.keepsNoSecret(t, log)
+}
+
+func TestASessionPastedWhileTelegramFails(t *testing.T) {
+	t.Parallel()
+	for name, restart := range map[string]bool{"running": false, "after a restart": true} {
+		for how, stuck := range map[string]bool{"deleted": false, "warned": true} {
+			t.Run(name+" "+how, func(t *testing.T) {
+				t.Parallel()
+				d, _, log := keyDesk(t)
+				d.phone.set(func(p *phone) { p.status = http.StatusTooManyRequests })
+				d.reply(5, 0, loosePaste())
+				d.wipeAgain(t.Context())
+				d.lanes.Wait()
+				if got := d.book.Wiping(); !slices.Equal(got, []int64{5}) {
+					t.Fatalf("remembers %v", got)
+				}
+				d.keepsNoSecret(t, log)
+				d.phone.set(func(p *phone) { p.status, p.stuck = 0, stuck })
+				if restart {
+					d = openDesk(t, d.cfg.DataDir, d.phone)
+				}
+				for range 2 {
+					d.wipeAgain(t.Context())
+					d.lanes.Wait()
+				}
+				if deleted := slices.Contains(d.phone.erased(), 5); deleted == stuck || (d.times("bórralo tú") == 1) != stuck || len(d.book.Wiping()) != 0 {
+					t.Errorf("erased %v, the chat is %+v", d.phone.erased(), d.phone.alive())
+				}
+			})
+		}
+	}
+}
+
+func TestASessionInACaption(t *testing.T) {
+	t.Parallel()
+	d, _, log := keyDesk(t)
+	card := d.notice(t, 0, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("hi")})
+	for n, to := range []int64{0, card.id} {
+		msg := &telegram.Message{MessageID: int64(5 + n), Caption: loosePaste(), Date: time.Now().Unix(), Chat: telegram.Chat{ID: 42}}
+		if to != 0 {
+			msg.ReplyTo = &telegram.Message{MessageID: to}
+		}
+		d.l.Handle(t.Context(), telegram.Update{Message: msg})
+		d.lanes.Wait()
+		wants(t, d.phone.last(t).text, "Borrado y sin enviar")
+	}
+	if got := d.phone.erased(); !slices.Equal(got, []int64{5, 6}) || len(d.shops[0].done()) > 0 {
+		t.Errorf("erased %v and did %v", got, d.shops[0].done())
+	}
+	d.keepsNoSecret(t, log)
+}
+
+func TestAHolidayQuestionOfTheOldVersion(t *testing.T) {
+	t.Parallel()
+	d, _, _ := keyDesk(t)
+	if err := d.openPrompt(t.Context(), "¿Hasta cuándo?", inbox.Link{Vacation: "0"}); err != nil {
+		t.Fatal(err)
+	}
+	prompt := d.phone.last(t)
+	d.reply(5, prompt.id, "15/1")
+	wants(t, d.phone.last(t).text, oldButton)
+	if !d.phone.message(prompt.id).gone || len(d.shops[0].done())+len(d.shops[1].done()) > 0 {
+		t.Error("the question stays, or something changed")
+	}
 }
 
 func TestChangingASession(t *testing.T) {

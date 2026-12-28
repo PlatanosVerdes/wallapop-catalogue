@@ -69,6 +69,9 @@ func Open(dataDir string, names []string) (*Set, error) {
 	if known != nil {
 		s.saved = *known
 	} else {
+		if _, err := os.Stat(s.path()); !errors.Is(err, os.ErrNotExist) {
+			return nil, errors.Join(fmt.Errorf("reading %s: it names no account", s.path()), err)
+		}
 		if len(names) == 0 {
 			names = []string{""}
 		}

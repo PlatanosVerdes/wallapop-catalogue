@@ -192,8 +192,8 @@ const onlyText = "Solo puedo enviar texto."
 // onText sends a reply to the person whose message it answers. Any other text goes to nobody.
 func (b *botState) onText(ctx context.Context, req commands.Request) (commands.Reply, error) {
 	link, ok := b.book.Find(req.ReplyTo)
-	if link.Session != "" || session.Looks(req.Args) {
-		b.takeSession(ctx, req.MessageID, req.Args, req.ReplyTo)
+	if link.Session != "" || session.Looks(req.Args) || session.Looks(req.Caption) {
+		b.takeSession(ctx, req.MessageID, cmp.Or(req.Args, req.Caption), req.ReplyTo)
 		return commands.Reply{}, nil
 	}
 	if !ok {
@@ -352,6 +352,7 @@ func (b *botState) keepTelling(ctx context.Context) {
 		b.lanes.Do(laneTidy, func() { b.sweep(ctx, time.Now().Add(-litterFor)) })
 		b.lanes.Do(laneTidy, func() { b.tellLost(ctx) })
 		b.lanes.Do(laneTidy, func() { b.closeRemoved(ctx) })
+		b.wipeAgain(ctx)
 		select {
 		case <-ctx.Done():
 			return

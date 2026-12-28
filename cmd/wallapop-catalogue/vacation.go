@@ -308,12 +308,12 @@ func (b *botState) askDay(ctx context.Context, who string) error {
 
 // onDay takes the date written for the holidays, and goes on in the menu.
 func (b *botState) onDay(ctx context.Context, req commands.Request, who string) {
+	b.leaveMenuPrompt(ctx)
 	accounts, ok := b.accountsOf(who)
 	if !ok {
-		b.hint(ctx, 0, accountGone+".")
+		b.hint(ctx, 0, oldButton+".")
 		return
 	}
-	b.leaveMenuPrompt(ctx)
 	var p panel
 	if day, err := parseDay(req.Args, time.Now()); err != nil {
 		p = b.vacationDates(ctx, who, accounts, "«"+telegram.Escape(telegram.Cut(req.Args, nameLimit))+"» "+telegram.Escape(err.Error())+".")
