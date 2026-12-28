@@ -26,10 +26,10 @@ func TestOffers(t *testing.T) {
 
 	want := []Offer{
 		{ID: "offer-1", Status: "pending", Amount: Price{140.5, "EUR"}, BuyerID: "buyer-1", ItemID: "item-1",
-			ExpiresAt: time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC), Why: "Hay que elegir cómo enviar el paquete: acéptala en Wallapop."},
-		{ID: "offer-2", Status: "pending", Amount: Price{130, "EUR"}, BuyerID: "buyer-1", ItemID: "item-9",
-			ExpiresAt: time.UnixMilli(1700000000000), Why: "Es una venta en persona: hay que aceptarla en Wallapop."},
-		{ID: "offer-3", Status: "expired", BuyerID: "buyer-1", ItemID: "item-9", Why: "La oferta ya no está pendiente."},
+			ExpiresAt: time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)},
+		{ID: "offer-2", Status: "pending", Amount: Price{130, "EUR"}, BuyerID: "buyer-1", ItemID: "item-2",
+			ExpiresAt: time.UnixMilli(1700000000000)},
+		{ID: "offer-3", Status: "expired", BuyerID: "buyer-1", ItemID: "item-9"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %+v\nwant %+v", got, want)
@@ -72,7 +72,6 @@ func TestOfferByID(t *testing.T) {
 // The calls that change something, against a server that records them.
 func TestWrites(t *testing.T) {
 	t.Parallel()
-	shipped := Offer{ID: "offer-1", Acceptable: true, DropOffMode: "MODE", Carrier: "carrier"}
 	for name, tc := range map[string]struct {
 		call func(*Client) error
 		want string
@@ -81,8 +80,6 @@ func TestWrites(t *testing.T) {
 		"unreserve": {func(c *Client) error { return c.Reserve(context.Background(), "a", false) }, `PUT /api/v3/items/a/reserve {"reserved":false}`},
 		"delete":    {func(c *Client) error { return c.DeleteItem(context.Background(), "a") }, `DELETE /api/v3/items/a `},
 		"reject":    {func(c *Client) error { return c.RejectOffer(context.Background(), "o") }, `PATCH /api/v3/delivery/seller/requests/o {"status":"rejected"}`},
-		"accept": {func(c *Client) error { return c.AcceptOffer(context.Background(), shipped) },
-			`POST /api/v3/delivery/seller/requests/offer-1/accept {"drop_off_mode":"MODE","carrier":"carrier","transaction_id":"` + uuidFrom("accept offer-1") + `"}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -119,7 +116,7 @@ func TestWrites(t *testing.T) {
 	}
 }
 
-func TestWritesRefusedBeforeCalling(t *testing.T) {
+func TestEmptyIDsAreRefusedBeforeCalling(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("called %s %s", r.Method, r.URL)
@@ -128,17 +125,13 @@ func TestWritesRefusedBeforeCalling(t *testing.T) {
 	client := newTestClient(srv.URL, &fakeSession{access: "tok"})
 	ctx := context.Background()
 
+	for _, ids := range [][2]string{{"", "item"}, {"buyer", ""}} {
+		if _, err := client.Offers(ctx, ids[0], ids[1]); err == nil {
+			t.Errorf("offers asked for %q", ids)
+		}
+	}
 	if client.DeleteItem(ctx, "") == nil || client.Reserve(ctx, "", true) == nil || client.RejectOffer(ctx, "") == nil {
 		t.Error("an empty id was accepted")
-	}
-	for _, offer := range []Offer{
-		{ID: "o", DropOffMode: "MODE", Carrier: "carrier"},
-		{ID: "o", Acceptable: true, Carrier: "carrier"},
-		{ID: "o", Acceptable: true, DropOffMode: "MODE"},
-	} {
-		if err := client.AcceptOffer(ctx, offer); !errors.Is(err, ErrNotAcceptable) {
-			t.Errorf("%+v: got %v", offer, err)
-		}
 	}
 }
 

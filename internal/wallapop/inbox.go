@@ -20,8 +20,10 @@ const (
 )
 
 type Conversation struct {
-	ID   string
-	With string
+	ID string
+	// SelfID is the user whose inbox this came from.
+	SelfID string
+	With   string
 	// WithID is who a message goes to.
 	WithID   string
 	BuyerID  string
@@ -30,7 +32,6 @@ type Conversation struct {
 	ItemSlug string
 	Price    Price
 	Mine     bool
-	Unread   int
 	Channel  string
 	Messages []ChatMessage // newest first
 }
@@ -44,38 +45,66 @@ type ChatMessage struct {
 	OfferURL string
 }
 
+// Inbox is one page, the newest conversations first. Next is empty on the last one.
+type Inbox struct {
+	Conversations []Conversation
+	Next          string
+	Unreadable    []Unreadable
+}
+
+// Unreadable is a part of the inbox left out because it was not in a known shape. The ids are empty
+// when not even they could be read.
+type Unreadable struct {
+	ConversationID string
+	MessageID      string // empty when it is the whole conversation
+}
+
+// id takes what the API sends as a string or as a number.
+type id string
+
+func (i *id) UnmarshalJSON(raw []byte) error {
+	var number json.Number
+	if json.Unmarshal(raw, &number) == nil {
+		*i = id(number)
+		return nil
+	}
+	return json.Unmarshal(raw, (*string)(i))
+}
+
 type inboxPage struct {
-	NextFrom      string              `json:"next_from"`
-	Conversations []inboxConversation `json:"conversations"`
+	UserHash      id                `json:"user_hash"`
+	NextFrom      id                `json:"next_from"`
+	Conversations []json.RawMessage `json:"conversations"`
 }
 
 type inboxConversation struct {
-	Hash string `json:"hash"`
+	Hash id `json:"hash"`
 	Sale struct {
+		Seller struct {
+			Hash id `json:"hash"`
+		} `json:"seller"`
 		Buyer struct {
-			Hash string `json:"hash"`
+			Hash id `json:"hash"`
 		} `json:"buyer"`
 	} `json:"sale"`
 	WithUser struct {
-		Hash string `json:"hash"`
+		Hash id     `json:"hash"`
 		Name string `json:"name"`
 	} `json:"with_user"`
 	Item struct {
-		Hash   string `json:"hash"`
-		Title  string `json:"title"`
-		Slug   string `json:"slug"`
-		IsMine bool   `json:"is_mine"`
-		Price  Price  `json:"price"`
+		Hash  id     `json:"hash"`
+		Title string `json:"title"`
+		Slug  string `json:"slug"`
+		Price Price  `json:"price"`
 	} `json:"item"`
 	Messages struct {
-		Messages []inboxMessage `json:"messages"`
+		Messages []json.RawMessage `json:"messages"`
 	} `json:"messages"`
-	Unread  int    `json:"unread_messages"`
 	Channel string `json:"channel"`
 }
 
 type inboxMessage struct {
-	ID        string          `json:"id"`
+	ID        id              `json:"id"`
 	FromSelf  bool            `json:"from_self"`
 	Text      string          `json:"text"`
 	Timestamp int64           `json:"timestamp"`
@@ -83,8 +112,7 @@ type inboxMessage struct {
 	Payload   json.RawMessage `json:"payload"`
 }
 
-// Inbox answers the newest conversations first; next is empty on the last page.
-func (c *Client) Inbox(ctx context.Context, from string, messages int) (list []Conversation, next string, err error) {
+func (c *Client) Inbox(ctx context.Context, from string, messages int) (Inbox, error) {
 	query := url.Values{}
 	query.Set("page_size", strconv.Itoa(inboxPageSize))
 	query.Set("max_messages", strconv.Itoa(messages))
@@ -94,34 +122,44 @@ func (c *Client) Inbox(ctx context.Context, from string, messages int) (list []C
 
 	var page inboxPage
 	if _, err := c.do(ctx, http.MethodGet, PathInbox, query, nil, &page); err != nil {
-		return nil, "", err
+		return Inbox{}, err
 	}
-	for _, conv := range page.Conversations {
-		if conv.Hash == "" {
+	inbox := Inbox{Next: string(page.NextFrom)}
+	for _, raw := range page.Conversations {
+		var conv inboxConversation
+		if json.Unmarshal(raw, &conv) != nil || conv.Hash == "" {
+			inbox.Unreadable = append(inbox.Unreadable, Unreadable{ConversationID: idIn(raw, "hash")})
 			continue
 		}
-		list = append(list, conv.conversation())
+		read, unreadable := conv.conversation(string(page.UserHash))
+		inbox.Conversations = append(inbox.Conversations, read)
+		inbox.Unreadable = append(inbox.Unreadable, unreadable...)
 	}
-	return list, page.NextFrom, nil
+	return inbox, nil
 }
 
-func (raw inboxConversation) conversation() Conversation {
-	conv := Conversation{
-		ID:       raw.Hash,
+func (raw inboxConversation) conversation(self string) (conv Conversation, unreadable []Unreadable) {
+	conv = Conversation{
+		ID:       string(raw.Hash),
+		SelfID:   self,
 		With:     raw.WithUser.Name,
-		WithID:   raw.WithUser.Hash,
-		BuyerID:  raw.Sale.Buyer.Hash,
-		ItemID:   raw.Item.Hash,
+		WithID:   string(raw.WithUser.Hash),
+		BuyerID:  string(raw.Sale.Buyer.Hash),
+		ItemID:   string(raw.Item.Hash),
 		Item:     raw.Item.Title,
 		ItemSlug: raw.Item.Slug,
 		Price:    raw.Item.Price,
-		Mine:     raw.Item.IsMine,
-		Unread:   raw.Unread,
+		Mine:     self != "" && string(raw.Sale.Seller.Hash) == self,
 		Channel:  raw.Channel,
 	}
-	for _, m := range raw.Messages.Messages {
+	for _, rawMessage := range raw.Messages.Messages {
+		var m inboxMessage
+		if json.Unmarshal(rawMessage, &m) != nil {
+			unreadable = append(unreadable, Unreadable{ConversationID: conv.ID, MessageID: idIn(rawMessage, "id")})
+			continue
+		}
 		conv.Messages = append(conv.Messages, ChatMessage{
-			ID:       m.ID,
+			ID:       string(m.ID),
 			Mine:     m.FromSelf,
 			Kind:     m.Type,
 			Text:     m.Text,
@@ -129,7 +167,17 @@ func (raw inboxConversation) conversation() Conversation {
 			OfferURL: offerLink(m.Payload),
 		})
 	}
-	return conv
+	return conv, unreadable
+}
+
+// idIn finds the id of something whose other fields could not be read.
+func idIn(raw json.RawMessage, field string) string {
+	var fields map[string]json.RawMessage
+	var found id
+	if json.Unmarshal(raw, &fields) != nil || json.Unmarshal(fields[field], &found) != nil {
+		return ""
+	}
+	return string(found)
 }
 
 // offerLink reads the payload, a JSON document inside a string. One it cannot read has no link.

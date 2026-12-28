@@ -35,7 +35,7 @@ type panel struct {
 }
 
 func nav(label, view string) telegram.Button {
-	return telegram.Button{Text: label, Data: prefix + view}
+	return telegram.Button{Text: label, Data: view}
 }
 
 func menuRow() []telegram.Button { return []telegram.Button{nav("‹ Menú", viewHome)} }
@@ -88,7 +88,7 @@ func (b *botState) setPanelID(id int64) {
 }
 
 func (b *botState) onButton(ctx context.Context, press commands.Press) (string, *telegram.Keyboard, error) {
-	notice, err := b.onPanel(ctx, press, strings.TrimPrefix(press.Data, prefix))
+	notice, err := b.onPanel(ctx, press, press.Data)
 	return notice, nil, err
 }
 
@@ -143,7 +143,7 @@ func (b *botState) onPanel(ctx context.Context, press commands.Press, view strin
 			passing.Unlock()
 			return "", err
 		}
-		go b.pass(ctx, press.Chat, message)
+		b.lanes.Do(lanePass, func() { b.pass(ctx, press.Chat, message) })
 		return "", nil
 	case viewAccount, viewReload:
 		items, ok := b.listed(n)
@@ -174,25 +174,26 @@ func (b *botState) onPanel(ctx context.Context, press commands.Press, view strin
 			if err := b.reserve(ctx, n, id, verb == viewReserve); err != nil {
 				return "", show(b.errorPanel(n, err))
 			}
-			if items, err = b.load(ctx, n); err != nil {
-				return "", show(b.errorPanel(n, err))
-			}
-			if item, ok = find(items, id); !ok {
-				return "Ese anuncio ya no está", show(b.accountPanel(n, items))
-			}
 			notice := "Reserva quitada"
 			if verb == viewReserve {
 				notice = "🔖 Reservado"
+			}
+			if items, err = b.load(ctx, n); err != nil {
+				return notice, show(b.notReloaded(n, item, notice, err))
+			}
+			if item, ok = find(items, id); !ok {
+				return "Ese anuncio ya no está", show(b.accountPanel(n, items))
 			}
 			return notice, show(itemPanel(n, item))
 		}
 		if err := b.revive(ctx, n, id); err != nil {
 			return "", show(b.errorPanel(n, err))
 		}
+		notice := "♻️ Reactivado"
 		if items, err = b.load(ctx, n); err != nil {
-			return "", show(b.errorPanel(n, err))
+			return notice, show(b.notReloaded(n, item, notice, err))
 		}
-		return "♻️ Reactivado", show(b.accountPanel(n, items))
+		return notice, show(b.accountPanel(n, items))
 	}
 	return b.onNotice(ctx, press, verb)
 }
@@ -364,6 +365,14 @@ func itemPanel(n int, item wallapop.Item) panel {
 	}
 	keys.Rows = append(keys.Rows, []telegram.Button{nav("‹ Volver", fmt.Sprint(viewAccount, n))})
 	return panel{text: text, keys: keys}
+}
+
+// notReloaded tells what was done to a listing although the list could not be read after it.
+func (b *botState) notReloaded(n int, item wallapop.Item, done string, err error) panel {
+	b.forgetItems(n)
+	p := b.errorPanel(n, err)
+	p.text = bold(item.Title) + "\n" + done + "\n\n⚠️ No he podido volver a leer la lista: " + reason(err) + "."
+	return p
 }
 
 func (b *botState) errorPanel(n int, err error) panel {

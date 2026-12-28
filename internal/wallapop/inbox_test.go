@@ -2,6 +2,7 @@ package wallapop
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -33,20 +34,20 @@ func TestInbox(t *testing.T) {
 		}
 	})
 
-	list, next, err := client.Inbox(context.Background(), "page-2", 5)
+	got, err := client.Inbox(context.Background(), "page-2", 5)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next != "page-3" || len(list) != 2 {
-		t.Fatalf("next %q, %d conversations", next, len(list))
+	if got.Next != "page-3" || len(got.Conversations) != 3 {
+		t.Fatalf("next %q, %d conversations", got.Next, len(got.Conversations))
 	}
 
-	conv := list[0]
+	conv := got.Conversations[0]
 	messages := conv.Messages
 	conv.Messages = nil
 	want := Conversation{
-		ID: "conv-1", With: "Ana P.", WithID: "buyer-1", BuyerID: "buyer-1", ItemID: "item-1",
-		Item: "Lamp", ItemSlug: "lamp-1", Price: Price{Amount: 150, Currency: "EUR"}, Mine: true, Unread: 2, Channel: "chat.1",
+		ID: "conv-1", SelfID: "me-1", With: "Ana P.", WithID: "buyer-1", BuyerID: "buyer-1", ItemID: "item-1",
+		Item: "Lamp", ItemSlug: "lamp-1", Price: Price{Amount: 150, Currency: "EUR"}, Mine: true, Channel: "chat.1",
 	}
 	if !reflect.DeepEqual(conv, want) {
 		t.Errorf("got  %+v\nwant %+v", conv, want)
@@ -62,8 +63,36 @@ func TestInbox(t *testing.T) {
 		t.Errorf("got  %+v\nwant %+v", messages, wantMessages)
 	}
 
-	if bare := list[1]; bare.ID != "conv-2" || bare.Mine || bare.With != "" || len(bare.Messages) != 0 {
-		t.Errorf("a conversation with missing fields came as %+v", bare)
+	bare := Conversation{ID: "conv-2", SelfID: "me-1", BuyerID: "buyer-2", Mine: true, Channel: "chat.2"}
+	if !reflect.DeepEqual(got.Conversations[1], bare) {
+		t.Errorf("a sale without its item came as %+v", got.Conversations[1])
+	}
+	numbers := Conversation{ID: "33", SelfID: "me-1", WithID: "44", BuyerID: "me-1", Item: "Bike", Messages: []ChatMessage{{ID: "55", Kind: "text", Text: "ok"}}}
+	if !reflect.DeepEqual(got.Conversations[2], numbers) {
+		t.Errorf("a purchase with numeric ids came as %+v", got.Conversations[2])
+	}
+
+	unreadable := []Unreadable{
+		{ConversationID: "33", MessageID: "56"},
+		{ConversationID: "33"},
+		{ConversationID: "conv-4"},
+		{},
+		{},
+	}
+	if !reflect.DeepEqual(got.Unreadable, unreadable) {
+		t.Errorf("unreadable %+v", got.Unreadable)
+	}
+}
+
+func TestInboxWithoutItsUserSellsNothing(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"conversations":[{"hash":"conv-1"}]}`)
+	}))
+	defer srv.Close()
+	got, err := newTestClient(srv.URL, &fakeSession{access: "tok"}).Inbox(context.Background(), "", 1)
+	if err != nil || len(got.Conversations) != 1 || got.Conversations[0].Mine {
+		t.Fatalf("got %+v, %v", got, err)
 	}
 }
 

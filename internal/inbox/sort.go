@@ -2,7 +2,6 @@ package inbox
 
 import (
 	"cmp"
-	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,6 +15,8 @@ const (
 	Silent Kind = iota
 	Message
 	Offer
+	// OfferNews talks about an offer without saying which, so it is told just as it came.
+	OfferNews
 	Sale
 	// Shipping is the first delivery notice of a listing whose sale was not recognised.
 	Shipping
@@ -30,8 +31,8 @@ type Notice struct {
 	Full bool
 }
 
-// systemKinds are the site's own notices in a conversation, from its message types. A kind not
-// listed is taken for a person's, so a new one is not missed.
+// systemKinds are the site's own notices in a conversation, none worth telling. A kind not listed is
+// taken for a person's, so a new one is not missed.
 var systemKinds = map[string]bool{
 	"review":                                true,
 	"shipping_keywords_in_message_detected": true,
@@ -42,6 +43,8 @@ var systemKinds = map[string]bool{
 	"chatbot_seller_joined":                 true,
 	"mechanical_protection_requested":       true,
 	"mechanical_protection_added":           true,
+	// The buyer has the parcel, days after the sale.
+	"delivery_transaction_claim_period_started": true,
 }
 
 var (
@@ -50,12 +53,13 @@ var (
 	calledOffText = regexp.MustCompile(`(?i)(cancel|rechaz|caduc|expir|devol|reembols)`)
 )
 
-// OfferID is empty when the message carries no offer.
-func OfferID(m wallapop.ChatMessage) string {
-	if m.OfferURL == "" {
-		return ""
+// offerRef tells the offers of a conversation apart. It is not the id the API knows them by.
+func offerRef(m wallapop.ChatMessage) string {
+	_, rest, _ := strings.Cut(m.OfferURL, "/chat/offer/")
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		rest = rest[:end]
 	}
-	return path.Base(strings.TrimRight(m.OfferURL, "/"))
+	return rest
 }
 
 func kindOf(chat wallapop.Conversation, m wallapop.ChatMessage) Kind {
@@ -69,17 +73,21 @@ func kindOf(chat wallapop.Conversation, m wallapop.ChatMessage) Kind {
 		return Message
 	case !chat.Mine:
 		return Silent
-	case OfferID(m) != "":
+	// Before the rest: a sale can carry its offer's link, and warn that it may be cancelled.
+	case soldText.MatchString(m.Text):
+		return Sale
+	case offerRef(m) != "":
 		if m.Mine {
 			return Silent
 		}
 		return Offer
 	case calledOffText.MatchString(m.Text):
 		return Silent
-	case soldText.MatchString(m.Text):
-		return Sale
-	case offerText.MatchString(m.Text):
-		return Silent
+	case m.OfferURL != "", offerText.MatchString(m.Text):
+		if m.Mine {
+			return Silent
+		}
+		return OfferNews
 	}
 	return Shipping
 }
@@ -98,14 +106,14 @@ func sift(chat wallapop.Conversation, isNew func(wallapop.ChatMessage) bool) (te
 	for _, m := range messages {
 		kind := kindOf(chat, m)
 		switch {
-		case kind == Offer && offers[OfferID(m)],
+		case kind == Offer && offers[offerRef(m)],
 			kind == Sale && sold,
 			kind == Shipping && (sold || shipping):
 			kind = Silent
 		}
 		switch kind {
 		case Offer:
-			offers[OfferID(m)] = true
+			offers[offerRef(m)] = true
 		case Sale:
 			sold = true
 		case Shipping:

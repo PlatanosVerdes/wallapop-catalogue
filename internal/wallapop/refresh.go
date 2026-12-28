@@ -75,7 +75,7 @@ func (c *Client) mint(ctx context.Context, name, value string) (session.Renewal,
 	case resp.StatusCode == http.StatusUnauthorized:
 		return none, fmt.Errorf("%w: %s answered 401", ErrUnauthorized, PathSession)
 	case resp.StatusCode >= 400:
-		return none, &apiError{Status: resp.StatusCode, Path: PathSession, Body: snippet(raw)}
+		return none, &apiError{Status: resp.StatusCode, Path: PathSession}
 	}
 
 	var answer struct {

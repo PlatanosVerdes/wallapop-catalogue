@@ -3,6 +3,7 @@ package wallapop
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,8 +27,12 @@ const (
 	chatOSWeb      = "0"
 )
 
-// ErrOutcomeUnknown means the message may or may not have been sent: sending it again could repeat it.
-var ErrOutcomeUnknown = errors.New("wallapop: no confirmation, the message may have been sent")
+var (
+	// ErrOutcomeUnknown means the message may or may not have been sent: sending it again could repeat it.
+	ErrOutcomeUnknown = errors.New("wallapop: no confirmation, the message may have been sent")
+	// ErrOtherUser means the session no longer belongs to the user the conversation is from.
+	ErrOtherUser = errors.New("wallapop: the conversation belongs to another user than the session")
+)
 
 type chatBody struct {
 	ID      string      `json:"id"`
@@ -70,6 +75,9 @@ func (c *Client) SendMessage(ctx context.Context, conv Conversation, text string
 	}
 	if me.ID == "" {
 		return fmt.Errorf("wallapop: %s answered no user id", PathMe)
+	}
+	if me.ID != conv.SelfID {
+		return ErrOtherUser
 	}
 	var chat struct {
 		Token string `json:"token"`
@@ -126,6 +134,9 @@ func (c *Client) publish(ctx context.Context, target string) error {
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	switch {
+	// The web app takes a 403 as sent, without saying why, so it proves nothing.
+	case resp.StatusCode == http.StatusForbidden:
+		return fmt.Errorf("%w: the chat answered 403", ErrOutcomeUnknown)
 	case resp.StatusCode >= 400 && resp.StatusCode < 500:
 		return fmt.Errorf("wallapop: the chat refused the message (%d)", resp.StatusCode)
 	case err != nil:
@@ -175,6 +186,14 @@ func compactJSON(v any) (string, error) {
 		return "", err
 	}
 	return strings.TrimSuffix(buf.String(), "\n"), nil
+}
+
+func randomUUID() string {
+	var b [16]byte
+	rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
 // escape is encodeURIComponent: PubNub reads a + in a path as a plus, not as a space.

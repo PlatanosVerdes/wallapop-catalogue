@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
@@ -90,12 +93,148 @@ func TestTheDeletionReport(t *testing.T) {
 	shop.items[0].Price.Amount = 99
 	shop.fail["item2"] = errors.New("answered <500>")
 	shop.fail["item3"] = wallapop.ErrUnauthorized
-	p := d.deleteAll(t.Context(), 1, confirmed)
-	wants(t, p.text, "0 anuncios borrados",
+	id := d.phone.last(t).id
+	sel := newSelection(confirmed)
+	if err := d.startDeletion(t.Context(), 1, id, *sel); err != nil {
+		t.Fatal(err)
+	}
+	d.lanes.Wait()
+	wants(t, d.phone.message(id).text, "0 anuncios borrados",
 		"Thing &lt;0&gt;, 10 €: ya no estaba", "Thing &lt;1&gt;, 10 €: ha cambiado",
 		"Thing &lt;2&gt;, 10 €: answered &lt;500&gt;", "Thing &lt;3&gt;, 10 €: la sesión no vale", "Thing &lt;4&gt;, 10 €: sin intentar")
 	if got := shop.done(); !slices.Equal(got, []string{"delete item2", "delete item3"}) {
 		t.Errorf("did %v", got)
+	}
+}
+
+// confirming gets to the last question for the first listing of the south.
+func confirming(t *testing.T, listings int) (d *desk, id int64, yes string) {
+	t.Helper()
+	d, id = withItems(t, listings)
+	d.tap(t, id, "Borrar varios")
+	d.tap(t, id, "Thing <0>")
+	return d, id, d.tap(t, id, "Borrar 1").button(t, "Sí")
+}
+
+func TestASecondYesChangesNothing(t *testing.T) {
+	t.Parallel()
+	d, id, yes := confirming(t, 2)
+	d.shops[1].deleting = make(chan struct{})
+	d.press(id, yes)
+	d.press(id, yes)
+	d.press(id, "d:1")
+	for deadline := time.Now().Add(5 * time.Second); d.phone.toast() != "Ya se están borrando"; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the second yes was told %q", d.phone.toast())
+		}
+	}
+	wants(t, d.phone.message(id).text, "Borrando 1 anuncio…")
+	close(d.shops[1].deleting)
+	d.lanes.Wait()
+	d.press(id, yes)
+	d.lanes.Wait()
+	wants(t, d.phone.toast(), "Ya está hecho")
+	wants(t, d.phone.message(id).text, "1 anuncio borrado")
+	if got := d.shops[1].done(); !slices.Equal(got, []string{"delete item0"}) {
+		t.Errorf("did %v", got)
+	}
+}
+
+func TestTheDeletionReportArrives(t *testing.T) {
+	t.Parallel()
+	t.Run("in a new message", func(t *testing.T) {
+		t.Parallel()
+		d, id, yes := confirming(t, 1)
+		d.phone.set(func(p *phone) { p.refuses = "borrado" })
+		d.press(id, yes)
+		d.lanes.Wait()
+		if left := d.book.PendingDeletions(); len(left) != 1 {
+			t.Fatalf("a report nobody got was forgotten: %+v", left)
+		}
+		d.phone.set(func(p *phone) { p.refuses, p.frozen = "", true })
+		d.tellPending(t.Context())
+		d.tellPending(t.Context())
+		d.lanes.Wait()
+		if last := d.phone.last(t); last.id == id || !strings.Contains(last.text, "1 anuncio borrado") || d.phone.count() != 2 {
+			t.Errorf("the chat ends with %+v", last)
+		}
+		if got := d.shops[1].done(); len(got) != 1 {
+			t.Errorf("did %v", got)
+		}
+	})
+	t.Run("after a restart halfway", func(t *testing.T) {
+		t.Parallel()
+		dir, p := t.TempDir(), &phone{}
+		d := openDesk(t, dir, p)
+		if _, err := d.fresh(t.Context(), "42", 0, d.homePanel()); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.book.AddDeletion(inbox.Deletion{ID: "x", Account: "south", Message: 1000, Items: []inbox.Deleted{
+			{ID: "1", Title: "One", State: inbox.Gone}, {ID: "2", Title: "Two", State: inbox.Trying},
+			{ID: "3", Title: "Three", State: inbox.Trying}, {ID: "4", Title: "Four"},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		d = openDesk(t, dir, p)
+		d.shops[1].items = []wallapop.Item{{ID: "3", Title: "Three"}, {ID: "4", Title: "Four"}}
+		d.settleUnfinished()
+		d.tellPending(t.Context())
+		d.lanes.Wait()
+		m := p.message(1000)
+		wants(t, m.text, "2 anuncios borrados", "reiniciado a medias", "Sin borrar:\n- Three", "- Four, 0 €: sin intentar")
+		if strings.Contains(m.text, "Two") || len(d.shops[1].done()) != 0 || len(d.book.PendingDeletions()) != 0 {
+			t.Errorf("did %v and told:\n%s", d.shops[1].done(), m.text)
+		}
+	})
+	t.Run("without knowing", func(t *testing.T) {
+		t.Parallel()
+		d, id, yes := confirming(t, 1)
+		d.shops[1].fail["item0"] = errors.New("cut")
+		d.shops[1].onDelete = func() { d.shops[1].fail["items"] = errors.New("answered 502") }
+		d.press(id, yes)
+		d.lanes.Wait()
+		wants(t, d.phone.message(id).text, "0 anuncios borrados", "No sé si se han borrado", "Thing &lt;0&gt;")
+	})
+}
+
+func TestAStopLeavesTheRestUntouched(t *testing.T) {
+	t.Parallel()
+	d, id := withItems(t, 3)
+	ctx, cancel := context.WithCancel(t.Context())
+	d.shops[1].onDelete = func() {
+		// Read as a restart would, had it been killed here.
+		book, err := inbox.OpenBook(d.cfg.DataDir)
+		if err != nil {
+			t.Error(err)
+		}
+		if left := book.PendingDeletions(); len(left) != 1 || left[0].Items[0].State != inbox.Trying {
+			t.Errorf("a kill during the call would leave %+v", left)
+		}
+		cancel()
+	}
+	if err := d.startDeletion(ctx, 1, id, *newSelection(d.shops[1].items)); err != nil {
+		t.Fatal(err)
+	}
+	d.lanes.Wait()
+	if got := d.shops[1].done(); !slices.Equal(got, []string{"delete item0"}) {
+		t.Errorf("did %v", got)
+	}
+	wants(t, d.phone.message(id).text, "1 anuncio borrado", "Thing &lt;1&gt;, 10 €: sin intentar", "Thing &lt;2&gt;, 10 €: sin intentar")
+}
+
+func TestWhatWasDoneIsToldWhenTheListFails(t *testing.T) {
+	t.Parallel()
+	d, id := withItems(t, 1)
+	d.tap(t, id, "Thing <0>")
+	d.shops[1].fail["items"] = errors.New("answered 502")
+	m := d.tap(t, id, "Reservar")
+	wants(t, m.text, "🔖 Reservado", "No he podido volver a leer la lista")
+	wants(t, d.phone.toast(), "🔖 Reservado")
+	delete(d.shops[1].fail, "items")
+	d.press(id, "a:1")
+	d.lanes.Wait()
+	if !d.phone.message(id).has("🔖 Thing <0>") {
+		t.Errorf("the old list is still shown: %+v", d.phone.message(id).keys)
 	}
 }
 
@@ -163,10 +302,11 @@ func TestEveryButtonFits(t *testing.T) {
 		"home": d.homePanel(), "talks": d.talksPanel(1, []wallapop.Conversation{chat}), "talk": d.talkPanel(1, chat, sel.at),
 		"account": d.accountPanel(1, d.shops[1].items), "item": itemPanel(1, d.shops[1].items[0]),
 		"pick": d.pickPanel(1, *sel), "confirm": d.confirmDelete(1, *sel),
+		"offer": d.offerPanel(1, inbox.Link{Chat: chat, URL: chatsURL, Offer: &wallapop.Offer{}}), "reject": d.confirmReject(1, inbox.Link{Chat: chat, Offer: &wallapop.Offer{}}),
 	} {
 		for _, row := range p.keys.Rows {
 			for _, b := range row {
-				if len(b.Data) > telegram.DataLimit || !strings.HasPrefix(b.Data, prefix) || (b.Data == "" && b.URL == "") {
+				if len(b.Data) > telegram.DataLimit || (b.Data == "" && b.URL == "") {
 					t.Errorf("%s: button %q carries %q", name, b.Text, b.Data)
 				}
 			}

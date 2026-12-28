@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	chatsKept    = 300
-	messagesKept = 2 * perChat
+	chatsKept      = 300
+	messagesKept   = 2 * perChat
+	unreadableKept = 300
 )
 
 // memory is what an account was already told. It lives in inbox.json in the account's folder.
@@ -25,6 +26,12 @@ type memory struct {
 	// Done is the newest message of the last round that ended well, where the next can stop.
 	Done  int64            `json:"done"`
 	Chats map[string]*told `json:"chats"`
+	// Unreadable is what could not be read and was already told.
+	Unreadable []wallapop.Unreadable `json:"unreadable,omitempty"`
+	// Lost is set until the owner knows that an older memory was lost.
+	Lost bool `json:"lost,omitempty"`
+	// Rejected is set once the owner knows that the session was rejected.
+	Rejected bool `json:"rejected,omitempty"`
 }
 
 type told struct {
@@ -37,18 +44,36 @@ type mark struct {
 	At int64  `json:"at"`
 }
 
+// openMemory always answers a memory that works. The error says that the old one was lost.
 func openMemory(dir string) (*memory, error) {
-	m := &memory{path: filepath.Join(dir, "inbox.json")}
-	if err := load(m.path, m); err != nil {
-		return nil, err
-	}
+	path := filepath.Join(dir, "inbox.json")
+	m, err := load[memory](path)
+	m.path = path
 	if m.Chats == nil {
 		m.Chats = map[string]*told{}
 	}
-	return m, nil
+	m.Lost = m.Lost || err != nil
+	return &m, err
 }
 
 func (m *memory) save() error { return save(m.path, m) }
+
+// newUnreadable leaves out what was told. Those without any id cannot be told apart, so only the first
+// counts.
+func (m *memory) newUnreadable(list []wallapop.Unreadable) []wallapop.Unreadable {
+	var out []wallapop.Unreadable
+	for _, u := range list {
+		if !slices.Contains(m.Unreadable, u) && !slices.Contains(out, u) {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+func (m *memory) addUnreadable(list []wallapop.Unreadable) {
+	m.Unreadable = append(m.Unreadable, list...)
+	m.Unreadable = m.Unreadable[max(0, len(m.Unreadable)-unreadableKept):]
+}
 
 func (m *memory) isNew(chat string, msg wallapop.ChatMessage) bool {
 	at := msg.At.UnixMilli()

@@ -81,7 +81,11 @@ type apiError struct {
 }
 
 func (e *apiError) Error() string {
-	return fmt.Sprintf("wallapop: %s answered %d: %s", e.Path, e.Status, e.Body)
+	msg := fmt.Sprintf("wallapop: %s answered %d", e.Path, e.Status)
+	if e.Body != "" {
+		msg += ": " + e.Body
+	}
+	return msg
 }
 
 func (e *apiError) Is(target error) bool {

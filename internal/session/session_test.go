@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -140,5 +141,138 @@ func TestTheFileStaysPrivate(t *testing.T) {
 	left, err := os.ReadDir(store.dir())
 	if err != nil || len(left) != 1 {
 		t.Fatalf("the folder holds %v, err %v", left, err)
+	}
+}
+
+// blockWrites puts a folder where the temporary file goes, as root ignores permissions.
+func blockWrites(t *testing.T, store *Store) (unblock func()) {
+	t.Helper()
+	tmp := store.Path() + ".tmp"
+	if err := os.MkdirAll(filepath.Join(tmp, "in the way"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := os.RemoveAll(tmp); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestNoRenewalWhenTheDiskTakesNoWrites(t *testing.T) {
+	t.Parallel()
+	store := storeWith(t, &Session{CookieValue: "c1", AccessToken: "old"})
+	blockWrites(t, store)
+	err := store.Renew(context.Background(), "old", func(context.Context, string, string) (Renewal, error) {
+		t.Error("the cookie was rolled with nowhere to save it")
+		return Renewal{}, nil
+	})
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+}
+
+func TestARolledCookieTheDiskRefused(t *testing.T) {
+	t.Parallel()
+	fresh := tokenFor(time.Hour)
+	noMint := func(t *testing.T) func(context.Context, string, string) (Renewal, error) {
+		return func(context.Context, string, string) (Renewal, error) {
+			t.Error("minted again")
+			return Renewal{}, nil
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		meanwhile func(*testing.T, *Store)
+		then      func(*testing.T, *Store) error
+		want      string
+	}{
+		"is saved by the next renewal": {
+			then: func(t *testing.T, s *Store) error { return s.Renew(context.Background(), "old", noMint(t)) },
+			want: "c2",
+		},
+		"survives a reload": {
+			meanwhile: func(t *testing.T, s *Store) {
+				if _, err := s.Load(); err != nil {
+					t.Fatal(err)
+				}
+			},
+			then: func(t *testing.T, s *Store) error { return s.Renew(context.Background(), "old", noMint(t)) },
+			want: "c2",
+		},
+		"is saved with the nickname": {
+			then: func(_ *testing.T, s *Store) error { return s.SetNickname("M.") },
+			want: "c2",
+		},
+		"loses to an import": {
+			meanwhile: func(t *testing.T, s *Store) {
+				if err := NewStore(s.dir()).Save(&Session{CookieValue: "imported", AccessToken: fresh}); err != nil {
+					t.Fatal(err)
+				}
+			},
+			then: func(t *testing.T, s *Store) error { return s.Renew(context.Background(), "old", noMint(t)) },
+			want: "imported",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store := storeWith(t, &Session{CookieValue: "c1", AccessToken: "old"})
+			var unblock func()
+			err := store.Renew(context.Background(), "old", func(context.Context, string, string) (Renewal, error) {
+				unblock = blockWrites(t, store)
+				return Renewal{Access: fresh, Cookie: "c2"}, nil
+			})
+			if err == nil {
+				t.Fatal("the failed save was not reported")
+			}
+			if err := store.Renew(context.Background(), "old", noMint(t)); err == nil {
+				t.Fatal("still blocked, but no error")
+			}
+
+			unblock()
+			if tc.meanwhile != nil {
+				tc.meanwhile(t, store)
+			}
+			if err := tc.then(t, store); err != nil {
+				t.Fatal(err)
+			}
+			onDisk, err := NewStore(store.dir()).Load()
+			if err != nil || onDisk.CookieValue != tc.want || onDisk.AccessToken != fresh {
+				t.Fatalf("disk holds %+v, err %v", onDisk, err)
+			}
+			if store.Current().CookieValue != tc.want {
+				t.Fatalf("memory holds %q", store.Current().CookieValue)
+			}
+		})
+	}
+}
+
+func TestSetNicknameChangesNothingElse(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	want := Session{
+		CookieName: "name", CookieValue: "c1", AccessToken: "tok", DeviceID: "dev", UserID: "user",
+		Nickname: "Old", ImportedAt: at, RenewedAt: at, Expires: at,
+	}
+	stored := want
+	store := storeWith(t, &stored)
+	if err := store.SetNickname(""); err != nil {
+		t.Fatal(err)
+	}
+	if got := *store.Current(); got != want {
+		t.Fatalf("an empty name changed it to %+v", got)
+	}
+
+	want.Nickname = "New"
+	if err := store.SetNickname("New"); err != nil {
+		t.Fatal(err)
+	}
+	onDisk, err := NewStore(store.dir()).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for where, got := range map[string]*Session{"disk": onDisk, "memory": store.Current()} {
+		if *got != want {
+			t.Errorf("%s holds %+v", where, got)
+		}
 	}
 }

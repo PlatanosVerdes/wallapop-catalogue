@@ -83,7 +83,7 @@ func TestClientsSharingASessionRenewOnce(t *testing.T) {
 				defer wg.Done()
 				client := New([]*session.Store{store, other}[i%2])
 				client.BaseURL, client.WebURL = srv.URL, srv.URL
-				if _, _, err := client.Inbox(context.Background(), "", 1); err != nil {
+				if _, err := client.Inbox(context.Background(), "", 1); err != nil {
 					t.Error(err)
 				}
 				if err := client.Session.(*session.Store).SetNickname("M."); err != nil {
@@ -120,7 +120,7 @@ func TestATokenStoredByAnotherProcessCanBeSpentToo(t *testing.T) {
 
 	client := New(store)
 	client.BaseURL, client.WebURL = srv.URL, srv.URL
-	if _, _, err := client.Inbox(context.Background(), "", 1); err != nil {
+	if _, err := client.Inbox(context.Background(), "", 1); err != nil {
 		t.Fatal(err)
 	}
 	if site.renewals != 1 {

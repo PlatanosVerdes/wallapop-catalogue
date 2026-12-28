@@ -1,58 +1,53 @@
 package wallapop
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"time"
 )
 
 const (
-	PathOffers      = "/api/v3/delivery/seller/requests"
-	PathOffer       = "/api/v3/delivery/seller/requests/%s"
-	PathAcceptOffer = "/api/v3/delivery/seller/requests/%s/accept"
+	PathOffers = "/api/v3/delivery/seller/requests"
+	PathOffer  = "/api/v3/delivery/seller/requests/%s"
 
 	OfferPending = "pending"
-
-	handoverLocal = "LOCAL"
 )
 
-// ErrNotAcceptable means the offer can only be accepted in Wallapop itself.
-var ErrNotAcceptable = errors.New("wallapop: the offer cannot be accepted from here")
-
+// Offer can be rejected from here but not accepted: that takes a drop-off mode and a carrier picked on
+// a screen of theirs.
 type Offer struct {
-	ID         string
-	Status     string // "pending", "accepted"...
-	Amount     Price
-	BuyerID    string
-	ItemID     string
-	ExpiresAt  time.Time
-	Acceptable bool // false when accepting needs a choice only the app offers
-	Why        string
-
-	// DropOffMode and Carrier are how the seller chose to ship. The API does not suggest them.
-	DropOffMode string
-	Carrier     string
+	ID        string
+	Status    string // "pending", "accepted"...
+	Amount    Price
+	BuyerID   string
+	ItemID    string
+	ExpiresAt time.Time
 }
 
 type sellerRequest struct {
-	ID            string `json:"id"`
-	BuyerUserHash string `json:"buyer_user_hash"`
-	OfferedPrice  Price  `json:"offered_price"`
-	HandoverMode  string `json:"handover_mode"`
+	ID            id    `json:"id"`
+	BuyerUserHash id    `json:"buyer_user_hash"`
+	OfferedPrice  Price `json:"offered_price"`
 	Status        struct {
 		Request string `json:"request"`
 	} `json:"status"`
 	ExpiresAt json.RawMessage `json:"expires_at"`
+	ItemHash  id              `json:"item_hash"`
 	Items     []struct {
-		ItemHash string `json:"item_hash"`
+		ItemHash id `json:"item_hash"`
 	} `json:"items"`
 }
 
+// Offers is how to go from a conversation to its offers: the id in a chat's offer link is not known to
+// be theirs.
 func (c *Client) Offers(ctx context.Context, buyerID, itemID string) ([]Offer, error) {
+	if buyerID == "" || itemID == "" {
+		return nil, errors.New("wallapop: offers need a buyer and a listing")
+	}
 	query := url.Values{}
 	query.Set("buyer_user_hash", buyerID)
 	query.Set("item_hash", itemID)
@@ -67,14 +62,14 @@ func (c *Client) Offers(ctx context.Context, buyerID, itemID string) ([]Offer, e
 		if err != nil {
 			return nil, err
 		}
-		if offer.ItemID == "" {
-			offer.ItemID = itemID
-		}
+		offer.BuyerID = cmp.Or(offer.BuyerID, buyerID)
+		offer.ItemID = cmp.Or(offer.ItemID, itemID)
 		offers = append(offers, offer)
 	}
 	return offers, nil
 }
 
+// Offer reads again one that Offers answered.
 func (c *Client) Offer(ctx context.Context, id string) (Offer, error) {
 	path, err := pathWithID(PathOffer, id)
 	if err != nil {
@@ -92,43 +87,17 @@ func (r sellerRequest) offer() (Offer, error) {
 		return Offer{}, errors.New("wallapop: an offer came without id or status")
 	}
 	offer := Offer{
-		ID:        r.ID,
+		ID:        string(r.ID),
 		Status:    r.Status.Request,
 		Amount:    r.OfferedPrice,
-		BuyerID:   r.BuyerUserHash,
+		BuyerID:   string(r.BuyerUserHash),
 		ExpiresAt: looseTime(r.ExpiresAt),
+		ItemID:    string(r.ItemHash),
 	}
-	if len(r.Items) > 0 {
-		offer.ItemID = r.Items[0].ItemHash
-	}
-	// Never Acceptable: accepting takes a drop-off mode and a carrier picked on a screen of theirs.
-	switch {
-	case r.Status.Request != OfferPending:
-		offer.Why = "La oferta ya no está pendiente."
-	case r.HandoverMode == handoverLocal:
-		offer.Why = "Es una venta en persona: hay que aceptarla en Wallapop."
-	default:
-		offer.Why = "Hay que elegir cómo enviar el paquete: acéptala en Wallapop."
+	if offer.ItemID == "" && len(r.Items) > 0 {
+		offer.ItemID = string(r.Items[0].ItemHash)
 	}
 	return offer, nil
-}
-
-// AcceptOffer can be retried: Wallapop gets the same transaction id for the same offer every time.
-func (c *Client) AcceptOffer(ctx context.Context, offer Offer) error {
-	if !offer.Acceptable || offer.DropOffMode == "" || offer.Carrier == "" {
-		return fmt.Errorf("%w: %s", ErrNotAcceptable, offer.Why)
-	}
-	path, err := pathWithID(PathAcceptOffer, offer.ID)
-	if err != nil {
-		return err
-	}
-	body := struct {
-		DropOffMode   string `json:"drop_off_mode"`
-		Carrier       string `json:"carrier"`
-		TransactionID string `json:"transaction_id"`
-	}{offer.DropOffMode, offer.Carrier, uuidFrom("accept " + offer.ID)}
-	_, err = c.do(ctx, http.MethodPost, path, nil, body, nil)
-	return err
 }
 
 func (c *Client) RejectOffer(ctx context.Context, id string) error {

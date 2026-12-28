@@ -26,8 +26,8 @@ func TestDefaultsAreUsable(t *testing.T) {
 			t.Errorf("%s defaulted to %s", d.name, d.value)
 		}
 	}
-	if !cfg.Inbox || cfg.TelegramPush {
-		t.Errorf("by default Inbox is %v and TelegramPush %v", cfg.Inbox, cfg.TelegramPush)
+	if !cfg.Inbox || cfg.InboxEvery != 2*time.Minute {
+		t.Errorf("by default Inbox is %v every %s", cfg.Inbox, cfg.InboxEvery)
 	}
 	if cfg.RetryEvery >= cfg.Interval {
 		t.Errorf("RetryEvery (%s) should be shorter than Interval (%s)", cfg.RetryEvery, cfg.Interval)

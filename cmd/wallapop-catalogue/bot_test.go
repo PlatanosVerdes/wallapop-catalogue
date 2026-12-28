@@ -100,12 +100,18 @@ func newBot(t *testing.T) (*botState, *commands.Listener, *chat) {
 	cfg := config.Config{DataDir: dir, BaseURL: srv.URL, WebURL: srv.URL, Scheme: "none", TelegramChat: "42"}
 	l := &commands.Listener{Bot: bot, Log: log}
 	b := newBotState(cfg, accounts, l, book, func(string) time.Time { return time.Time{} })
-	b.deletePause = 0
+	b.pause = 0
 	return b, l, c
 }
 
+// handle waits for everything the update sets off.
+func handle(l *commands.Listener, update telegram.Update) {
+	l.Handle(context.Background(), update)
+	l.Lanes.Wait()
+}
+
 func press(l *commands.Listener, data string) {
-	l.Dispatch(context.Background(), telegram.Update{CallbackQuery: &telegram.CallbackQuery{
+	handle(l, telegram.Update{CallbackQuery: &telegram.CallbackQuery{
 		ID: "q", Data: data, Message: &telegram.Message{MessageID: 77, Chat: telegram.Chat{ID: 42}},
 	}})
 }
@@ -122,8 +128,8 @@ func wants(t *testing.T, got string, parts ...string) {
 func TestTheMenuReplacesTheOldOne(t *testing.T) {
 	_, l, c := newBot(t)
 	menu := telegram.Update{Message: &telegram.Message{MessageID: 5, Text: "/menu", Chat: telegram.Chat{ID: 42}}}
-	l.Dispatch(context.Background(), menu)
-	l.Dispatch(context.Background(), menu)
+	handle(l, menu)
+	handle(l, menu)
 
 	text, keys := c.last()
 	wants(t, text, "Mis anuncios", "<b>north</b>", "<b>south</b>")
@@ -187,11 +193,12 @@ func TestThePassReportsInThePanel(t *testing.T) {
 	passing.Unlock()
 
 	press(l, "pass")
-	// The pass holds the lock until its report is out.
-	passing.Lock()
-	defer passing.Unlock()
 	text, _ := c.last()
 	wants(t, text, "1 de 1 caducado reactivado", "session rejected")
+
+	handle(l, telegram.Update{Message: &telegram.Message{MessageID: 5, Text: "/reactivar", Chat: telegram.Chat{ID: 42}}})
+	text, _ = c.last()
+	wants(t, text, "ninguno caducado", "session rejected")
 }
 
 func TestAPanelTelegramLostIsSentAgain(t *testing.T) {

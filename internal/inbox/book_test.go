@@ -30,7 +30,7 @@ func TestTheBookSurvivesARestart(t *testing.T) {
 	if taken, err := b.Take(Reply{Message: 9, Chat: chat, Text: "hi", State: Queued}); !taken || err != nil {
 		t.Fatalf("not taken: %v", err)
 	}
-	if _, err := b.Move(9, Queued, Sending); err != nil {
+	if err := b.Move(9, Queued, Sending); err != nil {
 		t.Fatal(err)
 	}
 
@@ -45,14 +45,18 @@ func TestTheBookSurvivesARestart(t *testing.T) {
 	if left := b.Unfinished(); len(left) != 1 || left[0].Text != "hi" {
 		t.Errorf("unfinished: %+v", left)
 	}
-	if _, err := b.Move(9, Sending, Settled); err != nil {
+	if err := b.Settle(9, Sent, "sent"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Move(9, Sending, Failed); !errors.Is(err, ErrNotThere) {
+	if err := b.Move(9, Sending, Failed); !errors.Is(err, ErrNotThere) {
 		t.Errorf("a settled reply moved: %v", err)
 	}
-	if b.Replies[0].Text != "" || len(b.Unfinished()) != 0 {
-		t.Error("the text of a settled reply was kept")
+	b = openBook(t, dir)
+	if left := b.Untold(); len(left) != 1 || left[0].Text != "" || left[0].Outcome != "sent" || len(b.Unfinished()) != 0 {
+		t.Errorf("untold: %+v", left)
+	}
+	if err := b.Told(9, 12); err != nil || len(b.Untold()) != 0 {
+		t.Errorf("a told reply is still to be told: %v", err)
 	}
 	info, err := os.Stat(filepath.Join(dir, "chat.json"))
 	if err != nil || info.Mode().Perm() != 0o600 {
@@ -74,6 +78,45 @@ func TestTheBookStaysSmall(t *testing.T) {
 	}
 	if _, ok := b.Find(9999); !ok || len(b.Links) != linksKept || len(b.Replies) != repliesKept {
 		t.Errorf("kept %d links and %d replies", len(b.Links), len(b.Replies))
+	}
+}
+
+func TestALostBookStartsAnew(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "chat.json")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, err := OpenBook(dir)
+	if err == nil {
+		t.Error("the loss was not reported")
+	}
+	if err := b.Tie(Link{Message: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path + ".unreadable"); err != nil {
+		t.Error(err)
+	}
+	if _, ok := openBook(t, dir).Find(1); !ok {
+		t.Error("the new book was not saved")
+	}
+}
+
+// What has happened is not undone because the disk is full.
+func TestAnOutcomeThatCannotBeSavedIsRemembered(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	b := openBook(t, dir)
+	if _, err := b.Take(Reply{Message: 1, State: Sending}); err != nil {
+		t.Fatal(err)
+	}
+	b.path = filepath.Join(dir, "gone", "chat.json")
+	if b.Settle(1, Sent, "sent") == nil {
+		t.Fatal("it was saved nowhere")
+	}
+	if left := b.Untold(); len(left) != 1 || left[0].State != Sent {
+		t.Errorf("untold: %+v", left)
 	}
 }
 

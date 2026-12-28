@@ -6,38 +6,31 @@ import (
 	"errors"
 	"fmt"
 	"os"
+
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/atomicfile"
 )
 
-// save replaces the file whole. It holds private conversations, so only the owner reads it.
 func save(path string, data any) error {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return fmt.Errorf("encoding %s: %w", path, err)
 	}
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(raw)
-	// Without the sync a power cut can leave the new name on an empty file.
-	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.Write(path, raw)
 }
 
-// load leaves data as it was when there is no file yet.
-func load(path string, data any) error {
+// load answers an empty value when there is no file yet, and with an error when there is one it cannot
+// read. That one is moved aside: stopping the service over it would only make it restart for ever.
+func load[T any](path string) (T, error) {
+	var data, none T
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return none, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(raw, &data)
 	}
 	if err != nil {
-		return err
+		return none, errors.Join(fmt.Errorf("reading %s: %w", path, err), os.Rename(path, path+".unreadable"))
 	}
-	if err := json.Unmarshal(raw, data); err != nil {
-		return fmt.Errorf("reading %s: %w", path, err)
-	}
-	return nil
+	return data, nil
 }

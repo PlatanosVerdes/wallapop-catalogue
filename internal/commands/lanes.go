@@ -6,33 +6,44 @@ import "sync"
 type Lanes struct {
 	mu      sync.Mutex
 	waiting map[string][]func()
-	busy    sync.WaitGroup
+	// idle is closed once every lane is empty. Work may come while somebody waits, which a
+	// sync.WaitGroup does not allow.
+	idle chan struct{}
 }
 
 func (l *Lanes) Do(lane string, work func()) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.waiting == nil {
+	if len(l.waiting) == 0 {
 		l.waiting = map[string][]func(){}
+		l.idle = make(chan struct{})
 	}
 	queue, running := l.waiting[lane]
 	l.waiting[lane] = append(queue, work)
 	if !running {
-		l.busy.Add(1)
 		go l.run(lane)
 	}
 }
 
 // Wait returns once every lane is empty.
-func (l *Lanes) Wait() { l.busy.Wait() }
+func (l *Lanes) Wait() {
+	l.mu.Lock()
+	idle := l.idle
+	l.mu.Unlock()
+	if idle != nil {
+		<-idle
+	}
+}
 
 func (l *Lanes) run(lane string) {
-	defer l.busy.Done()
 	for {
 		l.mu.Lock()
 		queue := l.waiting[lane]
 		if len(queue) == 0 {
 			delete(l.waiting, lane)
+			if len(l.waiting) == 0 {
+				close(l.idle)
+			}
 			l.mu.Unlock()
 			return
 		}

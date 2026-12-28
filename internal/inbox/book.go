@@ -20,7 +20,10 @@ type Link struct {
 	// Account is its name in the settings.
 	Account string                `json:"account"`
 	Chat    wallapop.Conversation `json:"chat"`
-	// Offer is the one last shown in the message, nil once it is settled.
+	// Notice is what Wallapop wrote about an offer, to show it again.
+	Notice string `json:"notice,omitempty"`
+	URL    string `json:"url,omitempty"`
+	// Offer is the one the message can reject, nil when there is none.
 	Offer *wallapop.Offer `json:"offer,omitempty"`
 	// Reply is the unsent reply the message offers to send.
 	Reply int64 `json:"reply,omitempty"`
@@ -32,18 +35,27 @@ const (
 	Queued ReplyState = "queued"
 	// Sending is saved before the call, so one cut short is never taken for unsent.
 	Sending ReplyState = "sending"
-	Failed  ReplyState = "failed"
-	Settled ReplyState = "settled"
+	Sent    ReplyState = "sent"
+	// Unsure is a reply nobody knows whether it was sent.
+	Unsure ReplyState = "unsure"
+	Failed ReplyState = "failed"
 )
+
+func (s ReplyState) Settled() bool { return s == Sent || s == Unsure || s == Failed }
 
 // Reply is what the owner wrote for somebody, known by their Telegram message.
 type Reply struct {
 	Message int64                 `json:"message"`
 	Account string                `json:"account"`
 	Chat    wallapop.Conversation `json:"chat"`
-	// Text is forgotten once it is settled.
+	// Text is forgotten once it cannot be sent again.
 	Text  string     `json:"text,omitempty"`
 	State ReplyState `json:"state"`
+	// Outcome is what the owner has to know, in HTML, and Told whether Telegram took it.
+	Outcome string `json:"outcome,omitempty"`
+	Told    bool   `json:"told,omitempty"`
+	// Status is the message that tells it, 0 until there is one.
+	Status int64 `json:"status,omitempty"`
 }
 
 // Book is the bot's memory of its own chat, in chat.json in the data folder.
@@ -54,26 +66,38 @@ type Book struct {
 }
 
 type pages struct {
-	Links   []Link  `json:"links"`
-	Replies []Reply `json:"replies"`
+	Links     []Link     `json:"links"`
+	Replies   []Reply    `json:"replies"`
+	Deletions []Deletion `json:"deletions,omitempty"`
 }
 
+// OpenBook always answers a book that works. The error says that the old one was lost.
 func OpenBook(dir string) (*Book, error) {
 	b := &Book{path: filepath.Join(dir, "chat.json")}
-	return b, load(b.path, &b.pages)
+	var err error
+	b.pages, err = load[pages](b.path)
+	return b, err
 }
 
-// change undoes itself when it cannot be saved: what is not on disk would be done twice.
+// change is for what must be on disk before going on, or a restart would do it twice. It undoes itself
+// when it cannot be saved.
 func (b *Book) change(edit func(*pages)) error {
-	next := pages{Links: slices.Clone(b.Links), Replies: slices.Clone(b.Replies)}
+	before := b.pages
+	if err := b.note(edit); err != nil {
+		b.pages = before
+		return err
+	}
+	return nil
+}
+
+// note is for what has already happened: it is kept in memory even when it cannot be saved.
+func (b *Book) note(edit func(*pages)) error {
+	next := pages{Links: slices.Clone(b.Links), Replies: slices.Clone(b.Replies), Deletions: slices.Clone(b.Deletions)}
 	edit(&next)
 	next.Links = lastOf(next.Links, linksKept)
 	next.Replies = lastOf(next.Replies, repliesKept)
-	if err := save(b.path, next); err != nil {
-		return err
-	}
 	b.pages = next
-	return nil
+	return save(b.path, next)
 }
 
 func lastOf[T any](list []T, kept int) []T { return list[max(0, len(list)-kept):] }
@@ -83,7 +107,7 @@ func (b *Book) Tie(link Link) error {
 	link.Chat.Messages = nil
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.change(func(p *pages) {
+	return b.note(func(p *pages) {
 		p.Links = slices.DeleteFunc(p.Links, func(l Link) bool { return l.Message == link.Message })
 		p.Links = append(p.Links, link)
 	})
@@ -99,46 +123,85 @@ func (b *Book) Find(message int64) (Link, bool) {
 	return b.Links[at], true
 }
 
+func (p *pages) reply(message int64) int {
+	return slices.IndexFunc(p.Replies, func(r Reply) bool { return r.Message == message })
+}
+
 // Take records a reply, and answers false when that message was already taken.
 func (b *Book) Take(r Reply) (bool, error) {
 	r.Chat.Messages = nil
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if slices.ContainsFunc(b.Replies, func(known Reply) bool { return known.Message == r.Message }) {
+	if b.reply(r.Message) >= 0 {
 		return false, nil
 	}
 	err := b.change(func(p *pages) { p.Replies = append(p.Replies, r) })
 	return err == nil, err
 }
 
+func (b *Book) Reply(message int64) (Reply, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	at := b.reply(message)
+	if at < 0 {
+		return Reply{}, false
+	}
+	return b.Replies[at], true
+}
+
 var ErrNotThere = errors.New("inbox: that reply is not waiting")
 
 // Move takes a reply from one state to another, so only one of two callers gets it.
-func (b *Book) Move(message int64, from, to ReplyState) (Reply, error) {
+func (b *Book) Move(message int64, from, to ReplyState) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	at := slices.IndexFunc(b.Replies, func(r Reply) bool { return r.Message == message && r.State == from })
-	if at < 0 {
-		return Reply{}, ErrNotThere
+	at := b.reply(message)
+	if at < 0 || b.Replies[at].State != from {
+		return ErrNotThere
 	}
-	before := b.Replies[at]
-	return before, b.change(func(p *pages) {
-		p.Replies[at].State = to
-		if to == Settled {
-			p.Replies[at].Text = ""
+	return b.change(func(p *pages) { p.Replies[at].State = to })
+}
+
+// Settle records how a reply ended, which is still to be told.
+func (b *Book) Settle(message int64, state ReplyState, outcome string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.note(func(p *pages) {
+		at := p.reply(message)
+		if at < 0 {
+			return
+		}
+		r := &p.Replies[at]
+		r.State, r.Outcome, r.Told = state, outcome, false
+		if state != Failed {
+			r.Text = ""
+		}
+	})
+}
+
+// Told records the message that told how a reply ended.
+func (b *Book) Told(message, status int64) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.note(func(p *pages) {
+		if at := p.reply(message); at >= 0 {
+			p.Replies[at].Told, p.Replies[at].Status = true, status
 		}
 	})
 }
 
 // Unfinished answers the replies a stop left halfway.
 func (b *Book) Unfinished() []Reply {
+	return b.replies(func(r Reply) bool { return !r.State.Settled() })
+}
+
+// Untold answers the replies whose outcome the owner does not know yet.
+func (b *Book) Untold() []Reply {
+	return b.replies(func(r Reply) bool { return r.State.Settled() && !r.Told })
+}
+
+func (b *Book) replies(wanted func(Reply) bool) []Reply {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var left []Reply
-	for _, r := range b.Replies {
-		if r.State == Queued || r.State == Sending {
-			left = append(left, r)
-		}
-	}
-	return left
+	return slices.DeleteFunc(slices.Clone(b.Replies), func(r Reply) bool { return !wanted(r) })
 }

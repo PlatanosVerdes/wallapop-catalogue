@@ -15,7 +15,7 @@ import (
 	"unicode/utf16"
 )
 
-const api = "https://api.telegram.org/bot"
+const DefaultAPIURL = "https://api.telegram.org/bot"
 
 type Bot struct {
 	Token string
@@ -32,7 +32,7 @@ func New(token, chat string) *Bot {
 		Chat:   chat,
 		HTTP:   &http.Client{Timeout: 20 * time.Second},
 		Poll:   &http.Client{Timeout: 2 * pollSeconds * time.Second},
-		APIURL: api,
+		APIURL: DefaultAPIURL,
 	}
 }
 
@@ -191,43 +191,15 @@ func Escape(s string) string {
 // A token has one reader: Telegram answers a second getUpdates caller with 409.
 
 type Chat struct {
-	ID        int64  `json:"id"`
-	Type      string `json:"type"`
-	Title     string `json:"title"`
-	FirstName string `json:"first_name"`
-	LastName  string `json:"last_name"`
-	Username  string `json:"username"`
-}
-
-func (c Chat) Name() string {
-	name := c.Title
-	if name == "" {
-		name = strings.TrimSpace(c.FirstName + " " + c.LastName)
-	}
-	if c.Username != "" {
-		if name == "" {
-			return "@" + c.Username
-		}
-		name += " (@" + c.Username + ")"
-	}
-	if name == "" {
-		return strconv.FormatInt(c.ID, 10)
-	}
-	return name
+	ID int64 `json:"id"`
 }
 
 type Message struct {
-	MessageID int64     `json:"message_id"`
-	Date      int64     `json:"date"`
-	Text      string    `json:"text"`
-	Chat      Chat      `json:"chat"`
-	Location  *Location `json:"location"`
-	ReplyTo   *Message  `json:"reply_to_message"`
-}
-
-type Location struct {
-	Latitude  float64 `json:"latitude"`
-	Longitude float64 `json:"longitude"`
+	MessageID int64    `json:"message_id"`
+	Date      int64    `json:"date"`
+	Text      string   `json:"text"`
+	Chat      Chat     `json:"chat"`
+	ReplyTo   *Message `json:"reply_to_message"`
 }
 
 type Update struct {

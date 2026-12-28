@@ -15,11 +15,11 @@
     "handover_mode": "LOCAL",
     "offered_price": {"amount": 130, "currency": "EUR"},
     "status": {"request": "pending"},
-    "expires_at": 1700000000000
+    "expires_at": 1700000000000,
+    "item_hash": "item-2"
   },
   {
     "id": "offer-3",
-    "buyer_user_hash": "buyer-1",
     "status": {"request": "expired"},
     "expires_at": "soon"
   }

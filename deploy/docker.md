@@ -13,6 +13,8 @@ Entry for its `docker-compose.yml`:
     labels:
       prometheus.probe: "http://wallapop-catalogue:8000/healthz"
     restart: unless-stopped
+    # Longer than the 35 s the service takes at most to finish what is half done.
+    stop_grace_period: 40s
     profiles: [wallapop, all]
     mem_limit: 64m
     memswap_limit: 64m

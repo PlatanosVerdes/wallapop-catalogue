@@ -18,13 +18,16 @@ type Health struct {
 	NextRun    func(account string) time.Time
 	// Inbox is nil when the conversations are not watched.
 	Inbox func(account string) (inbox.Status, bool)
+	// BotFailing is since when Telegram cannot be read, zero while it can. Nil without a bot.
+	BotFailing func() time.Time
 }
 
 type payload struct {
 	// Status is the worst of the accounts.
-	Status   string  `json:"status"`
-	Version  string  `json:"version"`
-	Accounts []state `json:"accounts"`
+	Status     string    `json:"status"`
+	Version    string    `json:"version"`
+	BotFailing time.Time `json:"bot_failing_since,omitzero"`
+	Accounts   []state   `json:"accounts"`
 }
 
 type state struct {
@@ -39,7 +42,10 @@ type state struct {
 }
 
 // inboxWarnAfter lets a passing failure go by without a word.
-const inboxWarnAfter = 3
+const (
+	inboxWarnAfter = 3
+	botWarnAfter   = 3 * time.Minute
+)
 
 func (h *Health) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -53,6 +59,14 @@ func (h *Health) Handler() http.Handler {
 				body.Status = st.Status
 			}
 			body.Accounts = append(body.Accounts, st)
+		}
+		if h.BotFailing != nil {
+			if since := h.BotFailing(); !since.IsZero() && time.Since(since) >= botWarnAfter {
+				body.BotFailing = since
+				if body.Status == "ok" {
+					body.Status = "warn"
+				}
+			}
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -105,7 +119,10 @@ func (h *Health) check(a *account.Account) state {
 	if h.Inbox != nil {
 		if status, ok := h.Inbox(a.Name); ok {
 			st.Inbox = &status
-			if status.Failures >= inboxWarnAfter && st.Status == "ok" {
+			switch {
+			case status.Rejected && st.Status != "down":
+				down("the session was rejected while reading the inbox")
+			case status.Failures >= inboxWarnAfter && st.Status == "ok":
 				st.Status = "warn"
 			}
 		}

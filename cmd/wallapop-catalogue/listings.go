@@ -3,9 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -78,11 +76,19 @@ func (b *botState) onSelection(ctx context.Context, press commands.Press, verb s
 		b.mu.Unlock()
 		return notice, show(p)
 	}
-	if verb == viewPick {
+	id, position, _ := strings.Cut(rest, ":")
+	b.mu.Lock()
+	last := b.deleting[n]
+	b.mu.Unlock()
+	switch {
+	case last.now:
+		return "Ya se están borrando", nil
+	case verb == viewPick:
 		return restart("")
+	case verb == viewDeleteYes && id == last.id:
+		return "Ya está hecho", nil
 	}
 
-	id, position, _ := strings.Cut(rest, ":")
 	switch verb {
 	case viewTick:
 		at, err := strconv.Atoi(position)
@@ -125,16 +131,7 @@ func (b *botState) onSelection(ctx context.Context, press commands.Press, verb s
 		if !ok {
 			return restart(pickAgain)
 		}
-		if err := show(panel{text: "🗑 Borrando " + count(len(sel.items), "anuncio", "anuncios") + "…"}); err != nil {
-			return "", err
-		}
-		b.lanes.Do("delete", func() {
-			done := b.deleteAll(ctx, n, sel.items)
-			if err := b.show(context.WithoutCancel(ctx), press.Chat, press.Message.MessageID, done); err != nil {
-				b.log.Error("could not tell how the deletion went", "err", err)
-			}
-		})
-		return "", nil
+		return "", b.startDeletion(ctx, n, press.Message.MessageID, sel)
 	}
 	return "", nil
 }
@@ -154,7 +151,7 @@ func (b *botState) tick(n int, id string, at int) (p panel, notice string, ok bo
 	return b.pickPanel(n, *sel), "", true
 }
 
-// takeSelection removes the selection, so a second press of the same button finds nothing.
+// takeSelection removes the selection, so it can be used only once.
 func (b *botState) takeSelection(n int, id string, asked bool) (selection, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -184,7 +181,7 @@ func (b *botState) pickPanel(n int, sel selection) panel {
 	}
 	last := []telegram.Button{nav("‹ Volver", fmt.Sprint(viewAccount, n))}
 	if chosen := len(sel.chosen()); chosen > 0 {
-		last = append([]telegram.Button{{Text: fmt.Sprintf("🗑 Borrar %d", chosen), Data: prefix + fmt.Sprint(viewDeleteAsk, n, ":", sel.id), Style: "danger"}}, last...)
+		last = append([]telegram.Button{{Text: fmt.Sprintf("🗑 Borrar %d", chosen), Data: fmt.Sprint(viewDeleteAsk, n, ":", sel.id), Style: "danger"}}, last...)
 	}
 	keys.Rows = append(keys.Rows, last)
 	return panel{text: text, keys: keys}
@@ -199,89 +196,10 @@ func (b *botState) confirmDelete(n int, sel selection) panel {
 		text: fmt.Sprintf("🗑 ¿Borrar %s de %s?\n\n%s\n\n<b>No se puede deshacer.</b>",
 			count(len(sel.items), "anuncio", "anuncios"), bold(b.accountName(n)), strings.Join(lines, "\n")),
 		keys: keyboard([]telegram.Button{
-			{Text: fmt.Sprintf("🗑 Sí, borrar %d", len(sel.items)), Data: prefix + fmt.Sprint(viewDeleteYes, n, ":", sel.id), Style: "danger"},
+			{Text: fmt.Sprintf("🗑 Sí, borrar %d", len(sel.items)), Data: fmt.Sprint(viewDeleteYes, n, ":", sel.id), Style: "danger"},
 			nav("‹ Cancelar", fmt.Sprint(viewAccount, n)),
 		}),
 	}
-}
-
-// deleteAll deletes the confirmed listings one by one, leaving out any that changed since.
-func (b *botState) deleteAll(ctx context.Context, n int, confirmed []wallapop.Item) panel {
-	now, err := b.load(ctx, n)
-	if err != nil {
-		return b.errorPanel(n, err)
-	}
-	shop, err := b.shop(ctx, n)
-	if err != nil {
-		return b.errorPanel(n, err)
-	}
-
-	type leftover struct {
-		item  wallapop.Item
-		why   string
-		tried bool
-	}
-	var kept []leftover
-	deleted, tried := 0, false
-	var stop error
-	for _, item := range confirmed {
-		current, there := find(now, item.ID)
-		switch {
-		case !there:
-			kept = append(kept, leftover{item: item, why: "ya no estaba"})
-			continue
-		case !sameListing(item, current):
-			kept = append(kept, leftover{item: item, why: "ha cambiado"})
-			continue
-		}
-		if tried && stop == nil {
-			select {
-			case <-ctx.Done():
-				stop = ctx.Err()
-			case <-time.After(b.deletePause):
-			}
-		}
-		if stop != nil {
-			kept = append(kept, leftover{item: item, why: "sin intentar"})
-			continue
-		}
-		tried = true
-		err := shop.DeleteItem(ctx, item.ID)
-		if err == nil || errors.Is(err, wallapop.ErrNotFound) {
-			b.log.Info("listing deleted", "id", item.ID)
-			deleted++
-			continue
-		}
-		b.log.Error("could not delete a listing", "id", item.ID, "err", err)
-		kept = append(kept, leftover{item: item, why: plainReason(err, titleLimit), tried: true})
-		if errors.Is(err, wallapop.ErrUnauthorized) {
-			stop = err
-		}
-	}
-	b.forgetItems(n)
-
-	// A call that failed may have worked all the same.
-	if slices.ContainsFunc(kept, func(l leftover) bool { return l.tried }) {
-		if after, err := b.load(ctx, n); err == nil {
-			kept = slices.DeleteFunc(kept, func(l leftover) bool {
-				_, there := find(after, l.item.ID)
-				gone := l.tried && !there
-				if gone {
-					deleted++
-				}
-				return gone
-			})
-		}
-	}
-
-	text := "🗑 " + bold(b.accountName(n)) + "\n" + count(deleted, "anuncio borrado", "anuncios borrados")
-	if len(kept) > 0 {
-		text += "\n\n⚠️ Sin borrar:"
-		for _, l := range kept {
-			text += "\n- " + listingLine(l.item) + ": " + telegram.Escape(l.why)
-		}
-	}
-	return panel{text: text, keys: keyboard([]telegram.Button{nav("📦 Ver anuncios", fmt.Sprint(viewAccount, n)), nav("‹ Menú", viewHome)})}
 }
 
 func (b *botState) forgetItems(n int) {

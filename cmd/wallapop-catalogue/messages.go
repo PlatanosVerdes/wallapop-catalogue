@@ -12,6 +12,7 @@ import (
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/commands"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/reactivate"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
@@ -56,6 +57,9 @@ func euros(p wallapop.Price) string {
 }
 
 func itemURL(slug string) string { return "https://es.wallapop.com/item/" + slug }
+
+// chatsURL is where the conversations are when there is no link to one.
+const chatsURL = "https://es.wallapop.com/app/chat"
 
 func openButtons(slug string) []telegram.Button {
 	if slug == "" {
@@ -102,13 +106,16 @@ func (b *botState) tell(ctx context.Context, n int, notice inbox.Notice) (int, e
 	var p panel
 	switch notice.Kind {
 	case inbox.Offer:
-		p = b.offerPanel(ctx, n, &link, inbox.OfferID(first))
-	case inbox.Sale, inbox.Shipping:
-		title := "💰 <b>Venta</b>"
-		if notice.Kind == inbox.Shipping {
-			title = "📦 <b>Novedades del envío</b>"
-		}
-		text := telegram.Escape(telegram.Cut(first.Text, bodyLimit))
+		link.Notice, link.URL = telegram.Cut(first.Text, bodyLimit), offerURL(first.OfferURL)
+		link.Offer = b.findOffer(ctx, n, notice.Chat, first.Text)
+		p = b.offerPanel(n, link)
+	case inbox.OfferNews, inbox.Sale, inbox.Shipping:
+		title := map[inbox.Kind]string{
+			inbox.OfferNews: "💶 <b>Novedades de una oferta</b>",
+			inbox.Sale:      "💰 <b>Venta</b>",
+			inbox.Shipping:  "📦 <b>Novedades del envío</b>",
+		}[notice.Kind]
+		text := telegram.Escape(cmp.Or(telegram.Cut(first.Text, bodyLimit), onlyInApp))
 		p = panel{text: title + ": " + bold(personOf(notice.Chat)) + "\n" + b.about(n, notice.Chat) + "\n\n" + text, keys: talkKeys(notice.Chat)}
 	default:
 		var body string
@@ -171,6 +178,11 @@ func (b *botState) onText(ctx context.Context, req commands.Request) (commands.R
 	}
 
 	reply := inbox.Reply{Message: req.MessageID, Account: link.Account, Chat: link.Chat, Text: req.Args, State: inbox.Queued}
+	late := time.Since(req.Sent) > lateAfter
+	if late {
+		reply.State = inbox.Failed
+		reply.Outcome = "⏳ Me ha llegado tarde tu mensaje para " + bold(personOf(reply.Chat)) + ", así que no lo he enviado."
+	}
 	taken, err := b.book.Take(reply)
 	if err != nil {
 		b.log.Error("could not save a reply", "err", err)
@@ -180,123 +192,173 @@ func (b *botState) onText(ctx context.Context, req commands.Request) (commands.R
 		b.log.Info("a reply that was already taken came again")
 		return commands.Reply{}, nil
 	}
-	if time.Since(req.Sent) > lateAfter {
-		b.lanes.Do(laneOf(reply), func() {
-			b.offerAgain(ctx, reply, inbox.Queued, 0, "⏳ Me ha llegado tarde tu mensaje para "+bold(personOf(reply.Chat))+", así que no lo he enviado.")
-		})
-		return commands.Reply{}, nil
-	}
-	b.lanes.Do(laneOf(reply), func() { b.deliver(ctx, reply, 0) })
+	b.lanes.Do(laneOf(reply), func() {
+		if !late {
+			b.deliver(ctx, reply)
+		}
+		b.tellReply(ctx, reply.Message)
+	})
 	return commands.Reply{}, nil
 }
 
 // laneOf keeps what goes to one person in the order it was written.
 func laneOf(r inbox.Reply) string { return "talk " + r.Account + " " + r.Chat.ID }
 
-// deliver sends a queued reply once. The outcome goes in status when it is not 0, or else hangs
-// from the owner's message.
-func (b *botState) deliver(ctx context.Context, r inbox.Reply, status int64) {
-	who := bold(personOf(r.Chat))
-	failed := func(from inbox.ReplyState, reason string) {
-		b.offerAgain(ctx, r, from, status, "⚠️ No se ha enviado a "+who+": "+reason+".")
+// deliver sends a queued reply once and records how it went, to be told apart. When the service is
+// already stopping it leaves it queued, and the next start says so.
+func (b *botState) deliver(ctx context.Context, r inbox.Reply) {
+	if ctx.Err() != nil {
+		return
 	}
+	who := bold(personOf(r.Chat))
+	failed := func(why string) { b.settle(r, inbox.Failed, "⚠️ No se ha enviado a "+who+": "+why+".") }
 
 	n, ok := b.accountNamed(r.Account)
 	if !ok {
-		failed(inbox.Queued, "esa cuenta ya no está")
+		failed("esa cuenta ya no está")
 		return
 	}
-	call, cancel := context.WithTimeout(ctx, callLimit)
+	// A stop does not cut it: half sent is worse than a few seconds more.
+	call, cancel := context.WithTimeout(context.WithoutCancel(ctx), callLimit)
 	defer cancel()
 	shop, err := b.shop(call, n)
 	if err != nil {
-		failed(inbox.Queued, reason(err))
+		failed(reason(err))
 		return
 	}
-	if _, err := b.book.Move(r.Message, inbox.Queued, inbox.Sending); err != nil {
+	if err := b.book.Move(r.Message, inbox.Queued, inbox.Sending); err != nil {
 		if !errors.Is(err, inbox.ErrNotThere) {
-			failed(inbox.Queued, "no lo puedo guardar")
+			failed("no lo puedo guardar")
 		}
 		return
 	}
 
 	err = shop.SendMessage(call, r.Chat, r.Text)
-	if err != nil && !errors.Is(err, wallapop.ErrOutcomeUnknown) {
-		b.log.Error("a reply was not sent", "err", err)
-		failed(inbox.Sending, reason(err))
-		return
-	}
-	text := "✅ Enviado a " + who
-	if label := b.accounts[n].Label(); label != "" {
-		text += " desde " + bold(label)
-	}
-	if err != nil {
+	switch {
+	case err == nil:
+		text := "✅ Enviado a " + who
+		if label := b.accounts[n].Label(); label != "" {
+			text += " desde " + bold(label)
+		}
+		b.settle(r, inbox.Sent, text)
+	case errors.Is(err, wallapop.ErrOutcomeUnknown):
 		b.log.Error("a reply may not have been sent", "err", err)
-		text = maybeSent(r)
+		b.settle(r, inbox.Unsure, maybeSent(r))
+	default:
+		b.log.Error("a reply was not sent", "err", err)
+		failed(reason(err))
 	}
-	if _, err := b.book.Move(r.Message, inbox.Sending, inbox.Settled); err != nil {
-		b.log.Error("could not save a sent reply", "err", err)
+}
+
+func (b *botState) settle(r inbox.Reply, state inbox.ReplyState, outcome string) {
+	if err := b.book.Settle(r.Message, state, outcome); err != nil {
+		b.log.Error("could not save how a reply went", "err", err)
 	}
-	b.report(ctx, r, status, panel{text: text, keys: talkKeys(r.Chat)}, inbox.Link{Account: r.Account, Chat: r.Chat})
 }
 
 func maybeSent(r inbox.Reply) string {
 	return "❓ Tu mensaje para " + bold(personOf(r.Chat)) + " puede haberse enviado o no. Compruébalo en Wallapop antes de repetirlo."
 }
 
-// offerAgain keeps the text of an unsent reply behind a button. One that cannot be told stays
-// queued, and the next start explains it.
-func (b *botState) offerAgain(ctx context.Context, r inbox.Reply, from inbox.ReplyState, status int64, text string) {
-	keys := talkWith(r.Chat, []telegram.Button{nav("🔁 Enviar ahora", pressAgain)})
-	to := inbox.Failed
-	if !b.report(ctx, r, status, panel{text: text, keys: keys}, inbox.Link{Account: r.Account, Chat: r.Chat, Reply: r.Message}) {
-		to = inbox.Queued
+// tellReply tells how a reply ended, unless it was already told. An unsent one keeps its text behind a
+// button.
+func (b *botState) tellReply(ctx context.Context, message int64) {
+	r, ok := b.book.Reply(message)
+	if !ok || r.Told || !r.State.Settled() {
+		return
 	}
-	if _, err := b.book.Move(r.Message, from, to); err != nil {
-		b.log.Error("could not save an unsent reply", "err", err)
+	link := inbox.Link{Account: r.Account, Chat: r.Chat}
+	p := panel{text: r.Outcome, keys: talkKeys(r.Chat)}
+	if r.State == inbox.Failed {
+		link.Reply = r.Message
+		p.keys = talkWith(r.Chat, []telegram.Button{nav("🔁 Enviar ahora", pressAgain)})
 	}
-}
-
-// report tells how a reply went even when the service is stopping.
-func (b *botState) report(ctx context.Context, r inbox.Reply, status int64, p panel, link inbox.Link) bool {
-	ctx = context.WithoutCancel(ctx)
-	if status != 0 {
-		return b.redraw(ctx, status, p, link) == nil
-	}
-	id, err := b.bot.To(b.cfg.TelegramChat).Reply(ctx, r.Message, p.text, p.keys)
+	id, err := b.place(ctx, r.Status, r.Message, p)
 	if err != nil {
-		b.log.Error("could not tell how a reply went", "err", err)
-		return false
+		b.log.Error("could not tell how a reply went, it will be tried again", "err", err)
+		return
 	}
 	b.tie(id, link)
-	return true
+	if err := b.book.Told(message, id); err != nil {
+		b.log.Error("could not save that a reply was told", "err", err)
+	}
 }
 
-// redraw rewrites a message and what it is about, or sends it anew when it can no longer change.
-func (b *botState) redraw(ctx context.Context, message int64, p panel, link inbox.Link) error {
+// place rewrites a message, or sends it anew when it cannot, hanging from another one if given. It
+// works even when the service is stopping.
+func (b *botState) place(ctx context.Context, message, hangFrom int64, p panel) (int64, error) {
+	ctx = context.WithoutCancel(ctx)
 	bot := b.bot.To(b.cfg.TelegramChat)
-	err := bot.EditText(ctx, message, p.text, p.keys)
-	if errors.Is(err, telegram.ErrGone) {
-		message, err = bot.Send(ctx, p.text, p.keys)
+	if message != 0 {
+		err := bot.EditText(ctx, message, p.text, p.keys)
+		if err != nil && !errors.Is(err, telegram.ErrGone) && !errors.Is(err, telegram.ErrRefused) {
+			time.Sleep(b.pause)
+			err = bot.EditText(ctx, message, p.text, p.keys)
+		}
+		if err == nil {
+			return message, nil
+		}
+		b.log.Error("could not rewrite a message, sending it anew", "err", err)
 	}
-	if err != nil {
-		b.log.Error("could not rewrite a message", "err", err)
-		return err
+	if hangFrom != 0 {
+		return bot.Reply(ctx, hangFrom, p.text, p.keys)
 	}
-	b.tie(message, link)
-	return nil
+	return bot.Send(ctx, p.text, p.keys)
 }
 
-// settleUnfinished explains the replies the last stop left halfway. None is sent by itself.
-func (b *botState) settleUnfinished(ctx context.Context, left []inbox.Reply) {
-	for _, r := range left {
-		if r.State == inbox.Sending {
-			if b.report(ctx, r, 0, panel{text: maybeSent(r), keys: talkKeys(r.Chat)}, inbox.Link{Account: r.Account, Chat: r.Chat}) {
-				_, _ = b.book.Move(r.Message, inbox.Sending, inbox.Settled)
-			}
-			continue
+// redraw only logs a failure: what the message would say has already happened.
+func (b *botState) redraw(ctx context.Context, p panel, link inbox.Link) {
+	b.tie(link.Message, link)
+	id, err := b.place(ctx, link.Message, 0, p)
+	if err != nil {
+		b.log.Error("could not show how something went", "err", err)
+		return
+	}
+	if id != link.Message {
+		b.tie(id, link)
+	}
+}
+
+// settleUnfinished explains what the last stop left halfway. Nothing is sent or deleted by itself.
+func (b *botState) settleUnfinished() {
+	for _, r := range b.book.Unfinished() {
+		state, outcome := inbox.Unsure, maybeSent(r)
+		if r.State == inbox.Queued {
+			state = inbox.Failed
+			outcome = "⏳ Me he reiniciado antes de enviar tu mensaje a " + bold(personOf(r.Chat)) + ", así que no lo ha recibido."
 		}
-		b.offerAgain(ctx, r, inbox.Queued, 0, "⏳ Me he reiniciado antes de enviar tu mensaje a "+bold(personOf(r.Chat))+", así que no lo ha recibido.")
+		b.settle(r, state, outcome)
+	}
+	for _, d := range b.book.PendingDeletions() {
+		d.Cut = true
+		if err := b.book.SaveDeletion(d); err != nil {
+			b.log.Error("could not save how a deletion went", "err", err)
+		}
+	}
+}
+
+// tellAgainEvery is how often Telegram is tried again with what it did not take.
+const tellAgainEvery = time.Minute
+
+func (b *botState) keepTelling(ctx context.Context) {
+	for {
+		b.tellPending(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(tellAgainEvery):
+		}
+	}
+}
+
+func (b *botState) tellPending(ctx context.Context) {
+	for _, r := range b.book.Untold() {
+		b.lanes.Do(laneOf(r), func() { b.tellReply(ctx, r.Message) })
+	}
+	for _, d := range b.book.PendingDeletions() {
+		if !b.isDeleting(d.ID) {
+			b.lanes.Do(laneDelete, func() { b.finishDeletion(ctx, d.ID) })
+		}
 	}
 }
 
@@ -304,12 +366,51 @@ func reason(err error) string { return telegram.Escape(plainReason(err, 200)) }
 
 func plainReason(err error, limit int) string {
 	switch {
-	case errors.Is(err, wallapop.ErrUnauthorized):
+	case errors.Is(err, wallapop.ErrUnauthorized), errors.Is(err, errNoSession):
 		return "la sesión no vale, hay que importarla otra vez"
+	case errors.Is(err, wallapop.ErrOtherUser):
+		return "la conversación es de otro usuario de Wallapop, y esta cuenta tiene ahora una sesión distinta. Contéstale en Wallapop"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "Wallapop no contesta"
 	}
 	return telegram.Cut(err.Error(), limit)
+}
+
+// warn tells what is wrong with an account. A rejected session also brings its pass forward, which is
+// what raises the alert.
+func (b *botState) warn(ctx context.Context, n int, trouble inbox.Trouble, chat *wallapop.Conversation) error {
+	var title, text string
+	link := inbox.Link{Account: b.accounts[n].Name}
+	open := []telegram.Button{{Text: "🔗 Abrir Wallapop", URL: chatsURL}}
+	keys := keyboard(open)
+	switch trouble {
+	case inbox.SessionRejected:
+		if last, ok := reactivate.LoadResult(b.accounts[n].Dir); !ok || !last.NeedsHuman {
+			b.passSoon(n)
+		}
+		title = "🔑 <b>La sesión ya no vale</b>"
+		text = "No puedo leer los mensajes ni reactivar anuncios hasta que se importe otra vez."
+		keys = nil
+	case inbox.MemoryLost:
+		title = "⚠️ <b>He perdido la memoria de los avisos</b>"
+		text = "Empiezo de cero, así que puede que no te haya avisado de algún mensaje reciente."
+	case inbox.NotReadable:
+		title = "⚠️ <b>Hay algo nuevo que no he podido leer</b>"
+		text = "Míralo en Wallapop."
+		if chat != nil {
+			link.Chat = *chat
+			title += " de " + bold(personOf(*chat))
+			keys = talkWith(*chat, open)
+		}
+	}
+	if label := b.accounts[n].Label(); label != "" {
+		title += "\n👤 Cuenta: " + telegram.Escape(label)
+	}
+	id, err := b.bot.To(b.cfg.TelegramChat).Send(ctx, title+"\n\n"+text, keys)
+	if err == nil && chat != nil {
+		b.tie(id, link)
+	}
+	return err
 }
 
 // onNotice takes the presses on messages tied to a conversation.
@@ -326,17 +427,31 @@ func (b *botState) onNotice(ctx context.Context, press commands.Press, verb stri
 	case pressAnswer:
 		return "", b.ask(ctx, n, link.Chat)
 	case pressAgain:
-		r, err := b.book.Move(link.Reply, inbox.Failed, inbox.Queued)
-		if errors.Is(err, inbox.ErrNotThere) {
-			return "Ese mensaje ya no está pendiente", nil
-		}
-		if err != nil {
-			return "", err
-		}
-		b.lanes.Do(laneOf(r), func() { b.deliver(ctx, r, link.Message) })
-		return "Enviando…", nil
+		return b.sendAgain(ctx, link.Reply)
 	}
 	return b.onOffer(ctx, n, link, verb)
+}
+
+func (b *botState) sendAgain(ctx context.Context, message int64) (string, error) {
+	err := b.book.Move(message, inbox.Failed, inbox.Queued)
+	r, ok := b.book.Reply(message)
+	switch {
+	case err == nil:
+		b.lanes.Do(laneOf(r), func() { b.deliver(ctx, r); b.tellReply(ctx, r.Message) })
+		return "Enviando…", nil
+	case !errors.Is(err, inbox.ErrNotThere):
+		return "", err
+	case !ok:
+		return "Ese mensaje ya no está pendiente", nil
+	}
+	b.lanes.Do(laneOf(r), func() { b.tellReply(ctx, r.Message) })
+	switch r.State {
+	case inbox.Sent:
+		return "Ya se envió", nil
+	case inbox.Unsure:
+		return "Puede que ya se enviara, compruébalo en Wallapop", nil
+	}
+	return "Se está enviando", nil
 }
 
 func (b *botState) ask(ctx context.Context, n int, chat wallapop.Conversation) error {

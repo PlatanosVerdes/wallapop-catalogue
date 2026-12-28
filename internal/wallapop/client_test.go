@@ -235,9 +235,13 @@ func TestAFailingSiteIsNotADeadSession(t *testing.T) {
 			t.Parallel()
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(status)
+				fmt.Fprint(w, "s3cret")
 			}))
 			defer srv.Close()
 			err := newTestClient(srv.URL, &fakeSession{cookie: "c"}).RenewSession(context.Background())
+			if err != nil && strings.Contains(err.Error(), "s3cret") {
+				t.Errorf("the error quotes the answer: %v", err)
+			}
 			if err == nil || errors.Is(err, ErrUnauthorized) != dead {
 				t.Fatalf("got %v", err)
 			}
@@ -253,7 +257,7 @@ func TestErrorsNeverQuoteTheAnswer(t *testing.T) {
 	defer srv.Close()
 	client := newTestClient(srv.URL, &fakeSession{access: "tok", cookie: "c"})
 
-	_, _, inboxErr := client.Inbox(context.Background(), "", 5)
+	_, inboxErr := client.Inbox(context.Background(), "", 5)
 	for _, err := range []error{inboxErr, client.RenewSession(context.Background())} {
 		if err == nil || strings.Contains(err.Error(), "s3cret") {
 			t.Errorf("got %v", err)

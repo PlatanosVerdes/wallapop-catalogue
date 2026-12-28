@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,6 +44,9 @@ type site struct {
 	pageSize int
 	err      error
 	reads    int
+	// failNext makes every page but the first fail.
+	failNext   bool
+	unreadable []wallapop.Unreadable
 }
 
 func newSite() *site { return &site{chats: map[string]*wallapop.Conversation{}, pageSize: 30} }
@@ -57,10 +62,10 @@ func (s *site) add(chat string, messages ...wallapop.ChatMessage) {
 	}
 }
 
-func (s *site) Inbox(_ context.Context, from string, messages int) ([]wallapop.Conversation, string, error) {
+func (s *site) Inbox(_ context.Context, from string, messages int) (wallapop.Inbox, error) {
 	s.reads++
-	if s.err != nil {
-		return nil, "", s.err
+	if s.err != nil || (s.failNext && from != "") {
+		return wallapop.Inbox{}, errors.Join(s.err, errors.New("answered 502"))
 	}
 	var all []wallapop.Conversation
 	for _, c := range s.chats {
@@ -75,7 +80,11 @@ func (s *site) Inbox(_ context.Context, from string, messages int) ([]wallapop.C
 	if end < len(all) {
 		next = strconv.Itoa(end)
 	}
-	return all[skip:end], next, nil
+	page := wallapop.Inbox{Conversations: all[skip:end], Next: next}
+	if from == "" {
+		page.Unreadable = s.unreadable
+	}
+	return page, nil
 }
 
 type ear struct {
@@ -84,9 +93,11 @@ type ear struct {
 	failAfter int
 	// each is how many messages fit in a notice; 0 is all.
 	each int
+	// troubles are what it was warned about, with the conversation.
+	troubles []string
 }
 
-var kindNames = map[Kind]string{Message: "message", Offer: "offer", Sale: "sale", Shipping: "shipping"}
+var kindNames = map[Kind]string{Message: "message", Offer: "offer", OfferNews: "news", Sale: "sale", Shipping: "shipping"}
 
 func (e *ear) tell(_ context.Context, n Notice) (int, error) {
 	if e.failAfter == 0 {
@@ -105,6 +116,28 @@ func (e *ear) tell(_ context.Context, n Notice) (int, error) {
 	return len(fits), nil
 }
 
+var troubleNames = map[Trouble]string{SessionRejected: "rejected", MemoryLost: "lost", NotReadable: "unreadable"}
+
+func (e *ear) warn(_ context.Context, t Trouble, chat *wallapop.Conversation) error {
+	if e.failAfter == 0 {
+		return errors.New("403")
+	}
+	about := ""
+	if chat != nil {
+		about = " " + chat.ID
+	}
+	e.troubles = append(e.troubles, troubleNames[t]+about)
+	return nil
+}
+
+func (e *ear) expectTroubles(t *testing.T, want ...string) {
+	t.Helper()
+	if !slices.Equal(e.troubles, want) {
+		t.Errorf("warned %q, want %q", e.troubles, want)
+	}
+	e.troubles = nil
+}
+
 func (e *ear) expect(t *testing.T, want ...string) {
 	t.Helper()
 	if !slices.Equal(e.heard, want) {
@@ -118,6 +151,7 @@ func watcher(dir string, s *site, e *ear) *Watcher {
 		Dir: dir, Every: time.Minute, MaxWait: 15 * time.Minute,
 		Open: func(context.Context) (Reader, error) { return s, nil },
 		Tell: e.tell,
+		Warn: e.warn,
 		Log:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 }
@@ -271,6 +305,30 @@ func TestKinds(t *testing.T) {
 			after: []wallapop.ChatMessage{delivery("1", 1, "Prepara el paquete", ""), delivery("2", 2, "Paquete en camino", "")},
 			want:  []string{"a shipping 1"},
 		},
+		"a sale that warns it may be called off": {
+			after: []wallapop.ChatMessage{delivery("1", 1, "¡Has vendido Lamp! Envíalo en 5 días o la venta se cancelará.", "")},
+			want:  []string{"a sale 1"},
+		},
+		"a sale with the link of its offer": {
+			before: []wallapop.ChatMessage{delivery("1", -1, "X ha hecho una oferta de 10,00€.", "o1")},
+			after:  []wallapop.ChatMessage{delivery("2", 2, "¡Has vendido Lamp!", "o1")},
+			want:   []string{"a sale 2"},
+		},
+		"an offer without a link": {
+			after: []wallapop.ChatMessage{delivery("1", 1, "X ha hecho una oferta de 10,00€.", "")},
+			want:  []string{"a news 1"},
+		},
+		"an offer with a link of no use": {
+			after: []wallapop.ChatMessage{delivery("1", 1, "X ha hecho una oferta de 10,00€.", "?src=chat")},
+			want:  []string{"a news 1"},
+		},
+		"offers whose links end alike": {
+			after: []wallapop.ChatMessage{delivery("1", 1, "Una oferta de 10,00€.", "o1/items"), delivery("2", 2, "Una oferta de 12,00€.", "o2/items"), delivery("3", 3, "Una oferta de 12,00€.", "o2?src=chat")},
+			want:  []string{"a offer 1", "a offer 2"},
+		},
+		"the claim period of a sale": {
+			after: []wallapop.ChatMessage{{ID: "1", Kind: "delivery_transaction_claim_period_started", Text: "Has vendido Lamp", At: at(1)}},
+		},
 		"a sale called off": {
 			after: []wallapop.ChatMessage{delivery("1", 1, "La venta se ha cancelado", "")},
 		},
@@ -362,6 +420,148 @@ func TestFailuresWaitLongerAndNeverSpin(t *testing.T) {
 	if wait := w.wait(); wait > w.Every*6/5 {
 		t.Errorf("once it works it still waits %s", wait)
 	}
+}
+
+func TestAQuietRoundReadsOnePageAndWritesNothing(t *testing.T) {
+	t.Parallel()
+	s, e, dir := newSite(), &ear{failAfter: -1}, t.TempDir()
+	for i := range 70 {
+		s.add(fmt.Sprint("c", i), text(fmt.Sprint("m", i), 100*i))
+	}
+	w := watcher(dir, s, e)
+	round(t, w)
+	s.add("a", text("new", 100000))
+	round(t, w)
+
+	if err := os.Remove(filepath.Join(dir, "inbox.json")); err != nil {
+		t.Fatal(err)
+	}
+	s.reads = 0
+	round(t, w)
+	if _, err := os.Stat(filepath.Join(dir, "inbox.json")); !errors.Is(err, os.ErrNotExist) || s.reads != 1 {
+		t.Errorf("a quiet round read %d pages and wrote its memory: %v", s.reads, err)
+	}
+}
+
+func TestAPageThatFailsIsReadAgain(t *testing.T) {
+	t.Parallel()
+	s, e := newSite(), &ear{failAfter: -1}
+	s.pageSize = 1
+	s.add("old", text("0", 0))
+	w := watcher(t.TempDir(), s, e)
+	round(t, w)
+	s.add("a", text("1", 100))
+	s.add("b", text("2", 200))
+	s.failNext = true
+	if w.Round(context.Background()) == nil {
+		t.Fatal("the failure was lost")
+	}
+	e.expect(t, "b message 2")
+	s.failNext = false
+	round(t, w)
+	e.expect(t, "a message 1")
+}
+
+func TestARejectedSessionIsToldOnce(t *testing.T) {
+	t.Parallel()
+	s, e, dir := newSite(), &ear{failAfter: -1}, t.TempDir()
+	w := watcher(dir, s, e)
+	round(t, w)
+	s.err = wallapop.ErrUnauthorized
+	e.failAfter = 0
+	_ = w.Round(context.Background())
+	e.failAfter = -1
+	_ = w.Round(context.Background())
+	_ = w.Round(context.Background())
+	_ = watcher(dir, s, e).Round(context.Background())
+	e.expectTroubles(t, "rejected")
+	s.err = errors.New("answered 502")
+	_ = w.Round(context.Background())
+	if !w.Status().Rejected {
+		t.Error("another failure hid that the session was rejected")
+	}
+	s.err = nil
+	round(t, w)
+	if w.Status().Rejected {
+		t.Error("it is still rejected after reading the inbox")
+	}
+	s.err = wallapop.ErrUnauthorized
+	_ = w.Round(context.Background())
+	e.expectTroubles(t, "rejected")
+}
+
+func TestALostMemoryStartsAnewAndIsTold(t *testing.T) {
+	t.Parallel()
+	for name, content := range map[string]string{"empty": "", "cut": `{"primed":true,"chats":{"a"`} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, e, dir := newSite(), &ear{}, t.TempDir()
+			s.add("a", text("1", 1))
+			path := filepath.Join(dir, "inbox.json")
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := watcher(dir, s, e).Round(context.Background()); !errors.Is(err, errTelling) {
+				t.Fatalf("the round ended with %v", err)
+			}
+			e.failAfter = -1
+			w := watcher(dir, s, e)
+			round(t, w)
+			round(t, w)
+			e.expect(t)
+			e.expectTroubles(t, "lost")
+			if kept, err := os.ReadFile(path + ".unreadable"); err != nil || string(kept) != content {
+				t.Errorf("the old memory was not kept: %q %v", kept, err)
+			}
+			s.add("a", text("2", 2))
+			round(t, w)
+			e.expect(t, "a message 2")
+		})
+	}
+}
+
+func TestWhatCannotBeReadIsToldOnceAndStopsNothing(t *testing.T) {
+	t.Parallel()
+	s, e, dir := newSite(), &ear{failAfter: -1}, t.TempDir()
+	s.unreadable = []wallapop.Unreadable{{ConversationID: "known"}}
+	w := watcher(dir, s, e)
+	round(t, w)
+	e.expectTroubles(t)
+
+	s.add("a", text("1", 1))
+	s.unreadable = append(s.unreadable, wallapop.Unreadable{ConversationID: "a", MessageID: "2"})
+	round(t, w)
+	e.expect(t, "a message 1")
+	e.expectTroubles(t, "unreadable a")
+
+	s.unreadable = append(s.unreadable, wallapop.Unreadable{}, wallapop.Unreadable{}, wallapop.Unreadable{ConversationID: "b"})
+	round(t, w)
+	round(t, watcher(dir, s, e))
+	e.expectTroubles(t, "unreadable")
+}
+
+// A page with nothing readable must not hide the ones behind it.
+func TestAPageWithNoDatesDoesNotEndTheRead(t *testing.T) {
+	t.Parallel()
+	s, e := newSite(), &ear{failAfter: -1}
+	s.pageSize = 1
+	s.add("old", text("0", 0))
+	w := watcher(t.TempDir(), s, e)
+	round(t, w)
+	s.add("a", text("1", 1))
+	blank := &blankFirst{site: s}
+	w.Open = func(context.Context) (Reader, error) { return blank, nil }
+	round(t, w)
+	e.expect(t, "a message 1")
+}
+
+type blankFirst struct{ site *site }
+
+func (b *blankFirst) Inbox(ctx context.Context, from string, messages int) (wallapop.Inbox, error) {
+	if from == "" {
+		return wallapop.Inbox{Next: "0"}, nil
+	}
+	return b.site.Inbox(ctx, from, messages)
 }
 
 func TestWakeEndsTheWait(t *testing.T) {

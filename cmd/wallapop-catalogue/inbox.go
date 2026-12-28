@@ -10,18 +10,20 @@ import (
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/config"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/metrics"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
 // inboxPushEvery is slower than the reads: an alert does not need every minute.
 const inboxPushEvery = 5 * time.Minute
 
 type watchers struct {
-	accounts []*account.Account
-	list     []*inbox.Watcher
+	accounts  []*account.Account
+	list      []*inbox.Watcher
+	pushEvery time.Duration
 }
 
 func newWatchers(cfg config.Config, b *botState) *watchers {
-	w := &watchers{accounts: b.accounts}
+	w := &watchers{accounts: b.accounts, pushEvery: inboxPushEvery}
 	for n, a := range b.accounts {
 		w.list = append(w.list, &inbox.Watcher{
 			Dir:     a.Dir,
@@ -29,7 +31,10 @@ func newWatchers(cfg config.Config, b *botState) *watchers {
 			MaxWait: cfg.RetryEvery,
 			Open:    func(ctx context.Context) (inbox.Reader, error) { return b.shop(ctx, n) },
 			Tell:    func(ctx context.Context, notice inbox.Notice) (int, error) { return b.tell(ctx, n, notice) },
-			Log:     b.log.With("account", a.Name),
+			Warn: func(ctx context.Context, t inbox.Trouble, chat *wallapop.Conversation) error {
+				return b.warn(ctx, n, t, chat)
+			},
+			Log: b.log.With("account", a.Name),
 		})
 	}
 	return w
@@ -44,7 +49,7 @@ func (w *watchers) run(ctx context.Context, wg *sync.WaitGroup, cfg config.Confi
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(inboxPushEvery):
+			case <-time.After(w.pushEvery):
 			}
 			if err := metrics.New(cfg.Pushgateway, "wallapop-inbox").Push(ctx, w.gauges()); err != nil {
 				log.Error("could not push the inbox metrics", "err", err)

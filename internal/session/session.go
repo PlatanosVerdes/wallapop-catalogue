@@ -13,6 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/atomicfile"
 )
 
 var ErrMissing = errors.New("session: no session imported yet")
@@ -41,6 +43,9 @@ type Store struct {
 	path string
 	mu   sync.RWMutex
 	cur  *Session
+	// unsaved is a renewed session the disk refused, minted from the cookie in unsavedFrom.
+	unsaved     *Session
+	unsavedFrom string
 }
 
 func NewStore(dir string) *Store {
@@ -118,15 +123,33 @@ func (s *Store) write(sess *Session) error {
 	if err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
+	if err := atomicfile.Write(s.path, raw); err != nil {
+		return fmt.Errorf("saving the session: %w", err)
 	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		return err
-	}
-	s.cur = sess
+	s.cur, s.unsaved = sess, nil
 	return nil
+}
+
+func (s *Store) keepUnsaved(sess *Session, mintedFrom string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unsaved, s.unsavedFrom = sess, mintedFrom
+}
+
+// latest needs the lock held. It reads the file, not the memory: another process may have imported or
+// renewed the session. An unsaved one is saved first, unless the file has moved on from its cookie.
+func (s *Store) latest() (*Session, error) {
+	stored, err := s.Load()
+	if err != nil {
+		return nil, err
+	}
+	s.mu.RLock()
+	unsaved, from := s.unsaved, s.unsavedFrom
+	s.mu.RUnlock()
+	if unsaved == nil || stored.CookieValue != from {
+		return stored, nil
+	}
+	return unsaved, s.write(unsaved)
 }
 
 func (s *Store) AccessToken() string {
@@ -157,8 +180,7 @@ func (s *Store) Renew(ctx context.Context, used string, mint func(ctx context.Co
 		return err
 	}
 
-	// The file, not the memory: another process may have imported or renewed the session.
-	cur, err := s.Load()
+	cur, err := s.latest()
 	if err != nil {
 		return err
 	}
@@ -166,6 +188,10 @@ func (s *Store) Renew(ctx context.Context, used string, mint func(ctx context.Co
 		return nil
 	}
 
+	// A disk that takes no writes has to show now, not once the cookie has rolled.
+	if err := s.write(cur); err != nil {
+		return err
+	}
 	// Not cancellable: the cookie may have rolled already, and dropping the answer would lose it.
 	renewal, err := mint(context.WithoutCancel(ctx), cur.CookieName, cur.CookieValue)
 	if err != nil {
@@ -181,7 +207,11 @@ func (s *Store) Renew(ctx context.Context, used string, mint func(ctx context.Co
 		next.Expires = renewal.Expires
 	}
 	next.fillFromClaims()
-	return s.write(&next)
+	if err := s.write(&next); err != nil {
+		s.keepUnsaved(&next, cur.CookieValue)
+		return err
+	}
+	return nil
 }
 
 func (s *Store) SetNickname(name string) error {
@@ -191,7 +221,7 @@ func (s *Store) SetNickname(name string) error {
 	}
 	defer unlock()
 
-	cur, err := s.Load()
+	cur, err := s.latest()
 	if err != nil {
 		return err
 	}

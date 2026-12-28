@@ -15,7 +15,7 @@ import (
 
 const chatToken = "p0+tok/en=="
 
-var testConversation = Conversation{ID: "conv-1", WithID: "buyer-1", Channel: "chat/1.a"}
+var testConversation = Conversation{ID: "conv-1", SelfID: "me-1", WithID: "buyer-1", Channel: "chat/1.a"}
 
 // chatServer stands in for the API and for PubNub; publish handles the latter.
 func chatServer(t *testing.T, publish http.HandlerFunc) *Client {
@@ -119,7 +119,7 @@ func TestSendMessageFailures(t *testing.T) {
 		unknown bool
 	}{
 		"refused":              {answer(200, `[0,"Message Too Large","17000000000000000"]`), false},
-		"forbidden":            {answer(403, `{"message":"Forbidden","status":403}`), false},
+		"forbidden":            {answer(403, `{"message":"Forbidden","status":403}`), true},
 		"too long a URL":       {answer(414, ``), false},
 		"server error":         {answer(503, ``), true},
 		"empty answer":         {answer(200, ``), true},
@@ -171,6 +171,21 @@ func TestSendMessageUnreachableChatIsNotUnknown(t *testing.T) {
 	err := client.SendMessage(context.Background(), testConversation, "hola")
 	if err == nil || errors.Is(err, ErrOutcomeUnknown) || strings.Contains(err.Error(), "/publish/") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestSendMessageOnlyFromTheUserOfTheConversation(t *testing.T) {
+	t.Parallel()
+	for name, self := range map[string]string{"another user": "me-2", "not known": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			client := chatServer(t, func(http.ResponseWriter, *http.Request) { t.Error("published") })
+			conv := testConversation
+			conv.SelfID = self
+			if err := client.SendMessage(context.Background(), conv, "hola"); !errors.Is(err, ErrOtherUser) {
+				t.Fatalf("got %v", err)
+			}
+		})
 	}
 }
 

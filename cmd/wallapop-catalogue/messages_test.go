@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -33,6 +34,9 @@ type fakeShop struct {
 	fail    map[string]error // by listing, or by method
 	did     []string
 	sending chan struct{}
+	// deleting holds the deletions until it is closed, and onDelete runs in each.
+	deleting chan struct{}
+	onDelete func()
 }
 
 func (s *fakeShop) act(method, what string) error {
@@ -48,8 +52,8 @@ func (s *fakeShop) done() []string {
 	return slices.Clone(s.did)
 }
 
-func (s *fakeShop) Inbox(context.Context, string, int) ([]wallapop.Conversation, string, error) {
-	return s.talks, "", s.fail["inbox"]
+func (s *fakeShop) Inbox(context.Context, string, int) (wallapop.Inbox, error) {
+	return wallapop.Inbox{Conversations: s.talks}, s.fail["inbox"]
 }
 
 func (s *fakeShop) SendMessage(_ context.Context, c wallapop.Conversation, text string) error {
@@ -57,6 +61,12 @@ func (s *fakeShop) SendMessage(_ context.Context, c wallapop.Conversation, text 
 		<-s.sending
 	}
 	return s.act("send", c.ID+": "+text)
+}
+
+func (s *fakeShop) Offers(context.Context, string, string) ([]wallapop.Offer, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Collect(maps.Values(s.offers)), s.fail["offers"]
 }
 
 func (s *fakeShop) Offer(_ context.Context, id string) (wallapop.Offer, error) {
@@ -71,14 +81,6 @@ func (s *fakeShop) settle(id, status string) {
 	o := s.offers[id]
 	o.Status = status
 	s.offers[id] = o
-}
-
-func (s *fakeShop) AcceptOffer(_ context.Context, o wallapop.Offer) error {
-	err := s.act("accept", o.ID)
-	if err == nil {
-		s.settle(o.ID, "accepted")
-	}
-	return err
 }
 
 func (s *fakeShop) RejectOffer(_ context.Context, id string) error {
@@ -112,6 +114,12 @@ func (s *fakeShop) Reserve(_ context.Context, id string, reserved bool) error {
 }
 
 func (s *fakeShop) DeleteItem(_ context.Context, id string) error {
+	if s.deleting != nil {
+		<-s.deleting
+	}
+	if s.onDelete != nil {
+		s.onDelete()
+	}
 	if err := s.act("delete", id); err != nil {
 		return err
 	}
@@ -155,6 +163,14 @@ type phone struct {
 	toasts  []string
 	status  int
 	refuses string
+	// frozen fails every edit.
+	frozen bool
+}
+
+func (p *phone) set(change func(*phone)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	change(p)
 }
 
 func (p *phone) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -163,6 +179,10 @@ func (p *phone) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	method := r.URL.Path[strings.LastIndexByte(r.URL.Path, '/')+1:]
 	text := r.Form.Get("text")
+	if p.frozen && method == "editMessageText" {
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
 	if p.status != 0 || (p.refuses != "" && strings.Contains(text, p.refuses)) {
 		w.WriteHeader(max(p.status, http.StatusBadRequest))
 		return
@@ -249,7 +269,7 @@ func openDesk(t *testing.T, dir string, p *phone) *desk {
 	d := &desk{phone: p, shops: []*fakeShop{{fail: map[string]error{}}, {fail: map[string]error{}}}}
 	d.l = &commands.Listener{Bot: bot, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	d.botState = newBotState(config.Config{DataDir: dir, TelegramChat: "42"}, accounts, d.l, book, func(string) time.Time { return time.Time{} })
-	d.deletePause = 0
+	d.pause = 0
 	d.open = func(_ context.Context, n int) (shop, error) { return d.shops[n], d.shops[n].fail["open"] }
 	return d
 }
@@ -282,7 +302,7 @@ func (d *desk) tap(t *testing.T, message int64, label string) shown {
 }
 
 func talkOf(id string) wallapop.Conversation {
-	return wallapop.Conversation{ID: id, With: "Ana <3", Item: "Desk & lamp", ItemSlug: "desk-1", Price: wallapop.Price{Amount: 160, Currency: "EUR"}, Mine: true}
+	return wallapop.Conversation{ID: id, SelfID: "me", BuyerID: "b", ItemID: "i", With: "Ana <3", Item: "Desk & lamp", ItemSlug: "desk-1", Price: wallapop.Price{Amount: 160, Currency: "EUR"}, Mine: true}
 }
 
 func texts(list ...string) []wallapop.ChatMessage {
@@ -486,6 +506,140 @@ func TestAReplyThatFails(t *testing.T) {
 	wants(t, d.phone.last(t).text, "No se ha enviado", "importarla otra vez")
 }
 
+// Telegram is down while the reply is sent, refused or left in doubt.
+func TestAnOutcomeIsToldOnceTelegramIsBack(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		method string
+		err    error
+		want   string
+		again  bool
+	}{
+		"sent":     {want: "✅ Enviado"},
+		"unsure":   {"send", wallapop.ErrOutcomeUnknown, "puede haberse enviado o no", false},
+		"refused":  {"send", errors.New("refused"), "No se ha enviado", true},
+		"not open": {"open", errors.New("no route"), "No se ha enviado", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := newDesk(t)
+			m := d.notice(t, 0, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("hi")})
+			d.shops[0].fail[tc.method] = tc.err
+			d.phone.set(func(p *phone) { p.status = http.StatusBadGateway })
+			d.reply(1, m.id, "hello")
+			d.tellPending(t.Context())
+			d.lanes.Wait()
+			d.phone.set(func(p *phone) { p.status = 0 })
+			before := d.shops[0].done()
+
+			d.tellPending(t.Context())
+			d.tellPending(t.Context())
+			d.lanes.Wait()
+			if d.phone.count() != 2 || !slices.Equal(d.shops[0].done(), before) {
+				t.Fatalf("%d messages after doing %v", d.phone.count(), d.shops[0].done())
+			}
+			told := d.phone.last(t)
+			wants(t, told.text, tc.want)
+			wants(t, told.replyTo, `"message_id":1,`)
+			if told.has("Enviar ahora") != tc.again {
+				t.Errorf("the buttons are %+v", told.keys)
+			}
+			if tc.again {
+				delete(d.shops[0].fail, tc.method)
+				wants(t, d.tap(t, told.id, "Enviar ahora").text, "✅ Enviado")
+			}
+		})
+	}
+}
+
+func TestSendingAgainNeverGetsStuck(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	m := d.notice(t, 0, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("hi")})
+	d.shops[0].fail["send"] = errors.New("boom")
+	d.reply(1, m.id, "hello")
+	failed := d.phone.last(t)
+
+	d.phone.set(func(p *phone) { p.status = http.StatusBadGateway })
+	d.press(failed.id, pressAgain)
+	d.lanes.Wait()
+	d.phone.set(func(p *phone) { p.status = 0 })
+	delete(d.shops[0].fail, "send")
+	d.phone.set(func(p *phone) { p.frozen = true })
+	d.press(failed.id, pressAgain)
+	d.lanes.Wait()
+	wants(t, d.phone.last(t).text, "✅ Enviado")
+	if got := d.shops[0].done(); len(got) != 3 {
+		t.Errorf("tried %v", got)
+	}
+	// The old message could not be rewritten, so its button is still there.
+	d.press(failed.id, pressAgain)
+	d.lanes.Wait()
+	wants(t, d.phone.toast(), "Ya se envió")
+	if got := d.shops[0].done(); len(got) != 3 {
+		t.Errorf("sent again: %v", got)
+	}
+}
+
+func TestAReplyFromAnotherUserSaysSo(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	m := d.notice(t, 0, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("hi")})
+	if link, _ := d.book.Find(m.id); link.Chat.SelfID != "me" {
+		t.Errorf("the user of the conversation was lost: %+v", link.Chat)
+	}
+	d.shops[0].fail["send"] = wallapop.ErrOtherUser
+	d.reply(1, m.id, "hello")
+	wants(t, d.phone.last(t).text, "No se ha enviado", "es de otro usuario de Wallapop")
+}
+
+func TestAReplyLeftForAfterTheRestart(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	m := d.notice(t, 0, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("hi")})
+	link, _ := d.book.Find(m.id)
+	r := inbox.Reply{Message: 1, Account: link.Account, Chat: link.Chat, Text: "hello", State: inbox.Queued}
+	if _, err := d.book.Take(r); err != nil {
+		t.Fatal(err)
+	}
+	stopping, cancel := context.WithCancel(t.Context())
+	cancel()
+	d.deliver(stopping, r)
+	if left := d.book.Unfinished(); len(left) != 1 || len(d.shops[0].done()) != 0 {
+		t.Errorf("a stopping service did %v and left %+v", d.shops[0].done(), left)
+	}
+}
+
+func TestWarnings(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	var early []int
+	d.passSoon = func(n int) { early = append(early, n) }
+	chat := talkOf("c")
+	for _, tc := range []struct {
+		trouble inbox.Trouble
+		chat    *wallapop.Conversation
+		want    []string
+	}{
+		{inbox.SessionRejected, nil, []string{"sesión ya no vale", "Cuenta: south", "se importe otra vez"}},
+		{inbox.MemoryLost, nil, []string{"perdido la memoria", "Cuenta: south"}},
+		{inbox.NotReadable, nil, []string{"no he podido leer", "Cuenta: south"}},
+		{inbox.NotReadable, &chat, []string{"no he podido leer</b> de <b>Ana &lt;3</b>"}},
+	} {
+		if err := d.warn(t.Context(), 1, tc.trouble, tc.chat); err != nil {
+			t.Fatal(err)
+		}
+		wants(t, d.phone.last(t).text, tc.want...)
+	}
+	d.reply(1, d.phone.last(t).id, "hello")
+	if got := d.shops[1].done(); !slices.Equal(got, []string{"send c: hello"}) {
+		t.Errorf("answering the warning did %v", got)
+	}
+	if !slices.Equal(early, []int{1}) {
+		t.Errorf("brought forward the passes of %v", early)
+	}
+}
+
 func TestALateReplyAsksFirst(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
@@ -518,7 +672,9 @@ func TestRepliesCutShortByAStop(t *testing.T) {
 		}
 	}
 	d = openDesk(t, dir, p)
-	d.settleUnfinished(context.Background(), d.book.Unfinished())
+	d.settleUnfinished()
+	d.tellPending(context.Background())
+	d.lanes.Wait()
 	if p.count() != 2 || len(d.shops[0].done()) != 0 {
 		t.Fatalf("told %d, did %v", p.count(), d.shops[0].done())
 	}

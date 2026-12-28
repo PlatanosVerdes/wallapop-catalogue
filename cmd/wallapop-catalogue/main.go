@@ -7,25 +7,19 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
-	"github.com/PlatanosVerdes/wallapop-catalogue/internal/commands"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/config"
-	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/metrics"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/reactivate"
-	"github.com/PlatanosVerdes/wallapop-catalogue/internal/server"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
-	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
@@ -136,149 +130,6 @@ func cmdRun(cfg config.Config, accounts []*account.Account, log *slog.Logger, ar
 	return nil
 }
 
-func cmdServe(cfg config.Config, accounts []*account.Account, log *slog.Logger, args []string) error {
-	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	port := fs.Int("port", cfg.Port, "port for /healthz")
-	interval := fs.Duration("interval", cfg.Interval, "time between reactivation passes")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	next := newSchedule()
-	listener := &commands.Listener{Bot: telegram.New(cfg.TelegramToken, cfg.TelegramChat), Log: log}
-	var b *botState
-	var inboxes *watchers
-	if listener.Bot.Enabled() {
-		book, err := inbox.OpenBook(cfg.DataDir)
-		if err != nil {
-			return err
-		}
-		b = newBotState(cfg, accounts, listener, book, next.at)
-		if cfg.Inbox {
-			inboxes = newWatchers(cfg, b)
-			b.wake = inboxes.wake
-		}
-	}
-
-	health := &server.Health{
-		Version:    buildVersion,
-		Accounts:   accounts,
-		WarnBefore: cfg.WarnBefore,
-		NextRun:    next.at,
-	}
-	if inboxes != nil {
-		health.Inbox = inboxes.status
-	}
-	mux := http.NewServeMux()
-	mux.Handle("/", health.Handler())
-	srv := &http.Server{
-		Addr:              ":" + strconv.Itoa(*port),
-		Handler:           mux,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	go func() {
-		log.Info("listening", "addr", srv.Addr, "version", buildVersion)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Error("http server stopped", "err", err)
-			stop()
-		}
-	}()
-
-	// Each account waits on its own, so a dead session does not make the others retry.
-	var wg sync.WaitGroup
-	for _, a := range accounts {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for {
-				res := scheduledPass(ctx, cfg, accounts, a, log)
-
-				// Retry soon, so a session imported by hand works in minutes, not tomorrow.
-				wait := *interval
-				if !res.OK() {
-					wait = cfg.RetryEvery
-				}
-				at := time.Now().Add(wait)
-				next.set(a.Name, at)
-				log.Info("next pass", "account", a.Name, "at", at.Format(time.RFC3339), "after_failure", !res.OK())
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(wait):
-				}
-			}
-		}()
-	}
-
-	if b != nil {
-		// Listed before listening, so a reply of now is not taken for one cut short.
-		left := b.book.Unfinished()
-		wg.Go(func() { b.settleUnfinished(ctx, left) })
-		if inboxes != nil {
-			inboxes.run(ctx, &wg, cfg, log)
-		}
-		if cfg.TelegramPush {
-			pushUpdates(ctx, mux, listener, log)
-		} else {
-			wg.Go(func() {
-				if err := listener.Serve(ctx); err != nil {
-					log.Error("the bot stopped listening", "err", err)
-				}
-			})
-		}
-	}
-
-	<-ctx.Done()
-	waitFor(func() { wg.Wait(); listener.Lanes.Wait() }, stopLimit)
-	shutdown, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	return srv.Shutdown(shutdown)
-}
-
-// stopLimit leaves time before docker kills the container, 10 s after asking it to stop.
-const stopLimit = 7 * time.Second
-
-// waitFor lets what is half done finish, up to a limit.
-func waitFor(finish func(), limit time.Duration) {
-	done := make(chan struct{})
-	go func() { finish(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(limit):
-	}
-}
-
-type schedule struct {
-	mu sync.Mutex
-	by map[string]time.Time
-}
-
-func newSchedule() *schedule { return &schedule{by: map[string]time.Time{}} }
-
-func (s *schedule) set(name string, at time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.by[name] = at
-}
-
-func (s *schedule) at(name string) time.Time {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.by[name]
-}
-
-// Two passes at once would reactivate the same listing twice.
-var passing sync.Mutex
-
-func scheduledPass(ctx context.Context, cfg config.Config, accounts []*account.Account, a *account.Account, log *slog.Logger) reactivate.Result {
-	passing.Lock()
-	defer passing.Unlock()
-	return onePass(ctx, cfg, accounts, a, log, false)
-}
-
 // onePass never sends a message itself: the alert rules decide.
 func onePass(ctx context.Context, cfg config.Config, accounts []*account.Account, a *account.Account, log *slog.Logger, dryRun bool) reactivate.Result {
 	if a.Name != "" {
@@ -300,7 +151,7 @@ func onePass(ctx context.Context, cfg config.Config, accounts []*account.Account
 
 	client, err := openClient(ctx, cfg, a, log)
 	if err != nil {
-		return report(reactivate.Result{StartedAt: time.Now(), Error: err.Error(), NeedsHuman: true})
+		return report(reactivate.Result{StartedAt: time.Now(), Error: err.Error(), NeedsHuman: needsHuman(err)})
 	}
 	learnNickname(ctx, client, a.Store, log)
 
@@ -312,10 +163,18 @@ func onePass(ctx context.Context, cfg config.Config, accounts []*account.Account
 	}, log))
 }
 
+// errNoSession is a session file that is missing or cannot be read.
+var errNoSession = errors.New("no usable session")
+
+// needsHuman says whether only a new session can fix it.
+func needsHuman(err error) bool {
+	return errors.Is(err, wallapop.ErrUnauthorized) || errors.Is(err, errNoSession)
+}
+
 func openClient(ctx context.Context, cfg config.Config, a *account.Account, log *slog.Logger) (*wallapop.Client, error) {
 	if _, err := a.Store.Load(); err != nil {
 		log.Error("no usable session", "err", err)
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errNoSession, err)
 	}
 	client := newClient(cfg, a.Store)
 

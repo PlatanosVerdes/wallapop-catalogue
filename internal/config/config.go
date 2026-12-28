@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
@@ -36,8 +37,7 @@ type Config struct {
 	// TelegramChat is the owner's, the only chat the bot answers.
 	TelegramToken string
 	TelegramChat  string
-	// TelegramPush leaves reading the bot to switchboard, which posts the updates here.
-	TelegramPush bool
+	TelegramURL   string
 
 	// Inbox watches the conversations every InboxEvery and tells what is new.
 	Inbox      bool
@@ -68,10 +68,10 @@ func Load() (Config, error) {
 
 		TelegramToken: env("WALLA_TELEGRAM_TOKEN", ""),
 		TelegramChat:  env("WALLA_TELEGRAM_CHAT", ""),
-		TelegramPush:  env("WALLA_TELEGRAM_UPDATES", "poll") == "push",
+		TelegramURL:   env("WALLA_TELEGRAM_URL", telegram.DefaultAPIURL),
 
 		Inbox:      env("WALLA_INBOX", "on") == "on",
-		InboxEvery: duration("WALLA_INBOX_EVERY", time.Minute),
+		InboxEvery: duration("WALLA_INBOX_EVERY", 2*time.Minute),
 
 		LogJSON: env("WALLA_LOG_JSON", "") == "1",
 	}

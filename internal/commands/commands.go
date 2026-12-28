@@ -17,8 +17,6 @@ type Command struct {
 	// Name has no slash: "busquedas".
 	Name string
 	Help string
-	// Open commands answer anybody, not only the chats Allowed lets in.
-	Open bool
 	// Hidden commands are left out of the bot's menu.
 	Hidden bool
 	Run    func(ctx context.Context, req Request) (Reply, error)
@@ -29,8 +27,6 @@ type Request struct {
 	// MessageID is the person's message, which a panel deletes to keep the chat tidy.
 	MessageID int64
 	Args      string
-	// Location is set when a place was sent instead of text.
-	Location *telegram.Location
 	// ReplyTo is the message this one answers, 0 for none.
 	ReplyTo int64
 	// Sent is when the person wrote it, which may be long before it is read.
@@ -72,20 +68,41 @@ type Listener struct {
 	Lanes Lanes
 
 	once sync.Once
+
+	mu           sync.Mutex
+	failingSince time.Time
+}
+
+// FailingSince is when Telegram stopped being readable, zero while it is.
+func (l *Listener) FailingSince() time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.failingSince
+}
+
+func (l *Listener) noteRead(err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch {
+	case err == nil:
+		l.failingSince = time.Time{}
+	case l.failingSince.IsZero():
+		l.failingSince = time.Now()
+	}
 }
 
 // Telegram hands over this many updates at most in one read.
 const fullBatch = 100
 
-// Serve is the only getUpdates caller in the service.
-func (l *Listener) Serve(ctx context.Context) error {
+// Serve reads the bot until the context ends. It is the only getUpdates caller in the service.
+func (l *Listener) Serve(ctx context.Context) {
 	if l.Bot == nil || !l.Bot.Enabled() {
-		return nil
+		return
 	}
 	l.once.Do(l.defaults)
 	defer l.Lanes.Wait()
 
-	if err := l.Bot.SetCommands(ctx, l.Menu()); err != nil {
+	if err := l.Bot.SetCommands(ctx, l.menu()); err != nil {
 		l.Log.Warn("could not publish the command menu", "err", err)
 	}
 
@@ -95,16 +112,18 @@ func (l *Listener) Serve(ctx context.Context) error {
 		updates, err := l.Bot.Updates(ctx, offset)
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil
+				return
 			}
+			l.noteRead(err)
 			l.Log.Error("could not read the updates", "err", err)
 			select {
 			case <-ctx.Done():
-				return nil
+				return
 			case <-time.After(l.Backoff):
 			}
 			continue
 		}
+		l.noteRead(nil)
 
 		for _, update := range updates {
 			offset = update.UpdateID + 1
@@ -135,19 +154,6 @@ func (l *Listener) Handle(ctx context.Context, update telegram.Update) {
 	}
 }
 
-// Dispatch is Handle for whoever needs to wait for the answer.
-func (l *Listener) Dispatch(ctx context.Context, update telegram.Update) {
-	l.once.Do(l.defaults)
-	switch {
-	case update.CallbackQuery != nil:
-		l.press(ctx, *update.CallbackQuery)
-	case update.Message != nil:
-		if answer := l.handle(ctx, *update.Message); answer != nil {
-			answer()
-		}
-	}
-}
-
 func (l *Listener) defaults() {
 	if l.Backoff == 0 {
 		l.Backoff = 10 * time.Second
@@ -157,8 +163,7 @@ func (l *Listener) defaults() {
 	}
 }
 
-// Menu is what switchboard publishes as the bot's menu for this service.
-func (l *Listener) Menu() []telegram.Command {
+func (l *Listener) menu() []telegram.Command {
 	menu := make([]telegram.Command, 0, len(l.Commands))
 	for _, cmd := range l.Commands {
 		if cmd.Hidden {
@@ -175,7 +180,7 @@ func (l *Listener) allowed(chat string) bool { return l.Allowed != nil && l.Allo
 func (l *Listener) handle(ctx context.Context, msg telegram.Message) func() {
 	chat := strconv.FormatInt(msg.Chat.ID, 10)
 	name, args := parse(msg.Text)
-	req := Request{Chat: msg.Chat, MessageID: msg.MessageID, Args: args, Location: msg.Location, Sent: time.Now()}
+	req := Request{Chat: msg.Chat, MessageID: msg.MessageID, Args: args, Sent: time.Now()}
 	if msg.Date > 0 {
 		req.Sent = time.Unix(msg.Date, 0)
 	}
@@ -202,7 +207,7 @@ func (l *Listener) handle(ctx context.Context, msg telegram.Message) func() {
 		if cmd.Name != name {
 			continue
 		}
-		if !cmd.Open && !l.allowed(chat) {
+		if !l.allowed(chat) {
 			l.Log.Warn("a command from a chat not let in was ignored", "chat", chat, "name", name)
 			return nil
 		}
