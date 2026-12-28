@@ -10,6 +10,9 @@ import (
 	"time"
 )
 
+// ClockSlack is how far Wallapop's clock may be behind.
+const ClockSlack = time.Minute
+
 const (
 	PathInbox = "/bff/messaging/inbox"
 

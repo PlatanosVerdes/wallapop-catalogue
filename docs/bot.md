@@ -18,6 +18,30 @@ An unknown command and its answer go away with the next command or button, or af
 What you write is never deleted unless it is in a card. Telegram only lets a bot delete for 48 hours:
 what it can no longer delete stays, without its buttons if it was a card.
 
+Texts are short and say nothing twice. With several accounts a notice ends in "para" and the account's
+name; with a single one the name never shows.
+
+## Accounts
+
+⚙️ Cuentas lists the accounts, each with its session and what is off in it. An account has three
+switches, all on until pressed, and each account has its own:
+
+| Switch | While it is off |
+| :--- | :--- |
+| 💬 Mensajes | Messages from people are not told, because they already arrive in the app |
+| 💶 Ofertas y ventas | Offers, acceptances, sales and shipping are not told. The card of an offer already in the chat is still brought up to date, without ringing |
+| 🔄 Renovar anuncios | The daily pass renews nothing. `/reactivar` and the buttons of a listing still do |
+
+The inbox is still read while a switch is off. Turning it on again tells only what arrives from then on:
+what came in between, or was waiting to be told when it was turned off, never is. Something from the
+minute before may still be, as the two clocks may differ. A conversation with a
+message and an offer follows both switches, each for its own part. Answering, 📜 Chat and `/mensajes`
+work as always, and how an answer went is always told. So is a session that has to be signed in again.
+The warnings that some message may be missing stop only when both messages and offers are off.
+
+If the switches cannot be read the bot says so once. Everything is told but nothing is renewed, until one
+is pressed or 💾 Guardar así saves them all on.
+
 ## Messages
 
 Each account's inbox is read about every two minutes. The first read of an account only notes where it
@@ -28,12 +52,16 @@ Each conversation has one card, which changes as things happen. When the person 
 or not, a new card rings at the bottom and the old one is deleted once Telegram has taken the new one.
 It shows the last 6 messages of both, also those you wrote in the app, and always every new one. All
 that the person said since you last wrote stays too, while it fits. "Hay
-mensajes anteriores" says that there are more, and a text too long is cut with "…". 📜 Ver conversación
+mensajes anteriores" says that there are more, and a text too long is cut with "…". 📜 Chat
 opens it in the menu, page by page, up to the 30 messages Wallapop gives; older ones are in the app.
 
 An answer under way, not sent or in doubt goes along to the new card. If it has no room there, the old
 card stays with it. One in doubt that Wallapop already shows counts as sent. Offers, sales and warnings
-have cards of their own, which a message does not touch.
+have cards of their own. The next message or offer of the conversation removes the card of an offer that
+is over, unless it has an answer not sent, refused or in doubt.
+
+Under a card there are ✏️ Responder, 📜 Chat and a single 🔗, which opens the offer or the sale when there
+is one, and the listing otherwise.
 
 A message counts as told only when Telegram takes it. If Telegram or Wallapop fail, the next rounds try
 again, waiting longer each time, up to `WALLA_RETRY_EVERY`. If the service stops in the instant between
@@ -94,14 +122,17 @@ A price offer and a paid sale are two things, with ids that have nothing to do w
 
 ### 💶 An offer
 
-Nobody has paid yet. Its card says who offers how much and what you ask, and has a button only for what
-Wallapop lets you do right then: ✅ Aceptar, ❌ Rechazar, 💬 Contraofertar. When it is not your turn, or
-the offer is over, it has none and says Wallapop's own status. If the offer cannot be read, the notice
+Nobody has paid yet. Its card says how much is offered of what you ask, for which listing and by whom, and
+has a button only for what Wallapop lets you do right then: ✅ Aceptar, ❌ Rechazar, 💬 Contraofertar. When
+it is not your turn, or the offer is over, it has none and ends with a line that says how it stands:
+⏳ your counter-offer waits, 🤝 accepted, ❌ rejected, ⌛ expired, ✅ bought. A status the bot does not know
+is shown as Wallapop writes it. If the offer cannot be read, the notice
 comes with the text of the chat and the link, and the card gets its price and buttons once it can: it is
 tried up to 10 times, and again with any news in that conversation.
 
-- Accepting and rejecting ask first. Once accepted (🤝), the buyer has 24 hours to buy at that price, and
-  the listing is not reserved.
+- Accepting and rejecting ask first, with the listing, the person and the account. Once accepted, the
+  buyer has 24 hours to buy at that price. The listing is not reserved meanwhile, so somebody else may
+  buy it.
 - 💬 asks for an amount, like `95` or `95,50`: more than what is offered, and no more than what you ask.
   Then it asks for a yes.
 
@@ -110,12 +141,12 @@ for you, nothing is sent and the card shows it as it is now. A question takes on
 restart, and pressing it again sends nothing. Nor is anything sent if the session is now of another
 Wallapop user. The card says ⏳ Enviando… meanwhile, and then what Wallapop shows:
 
-- Done: ✅ or ❌, without buttons. Accepting carries no price, so if the buyer changed it at that moment
-  the card warns with both prices.
+- Done: how the offer stands now, without its buttons. Accepting carries no price, so if the buyer
+  changed it at that moment the card warns with both prices.
 - Refused: ⚠️ with the reason, and the buttons again if it still can be answered.
-- Nobody knows, because of a timeout or an error on their side, or because the service stopped halfway: ❓,
-  without buttons, and it has to be checked in Wallapop. The next news about that offer brings the card
-  up to date.
+- Nobody knows, because of a timeout or an error on their side, or because the service stopped halfway:
+  ❓, without buttons, and it has to be checked in Wallapop. The next news about that offer brings the
+  card up to date.
 
 There is one card per offer. A new price or an acceptance rings in a new card that replaces the old one,
 once for each price and even if Wallapop gives no buttons for it; what you did yourself, a rejection or an
@@ -146,19 +177,20 @@ reservation, delete it or, when expired, reactivate it. Opening one asks Wallapo
 what it refuses is not offered. While it refuses everything, as with a request under way, the listing
 says so.
 
-A 💤 listing is counted apart, and has one of two reasons:
+The menu and the account count the same: 💤 inactivos are those over the limit, and caducados all the
+expired ones, renewed or not. The menu has the numbers of the last pass. A 💤 listing has one of two reasons:
 
 - Wallapop keeps it inactive because the account is over its limit of listings. A pass never touches it.
   ▶️ Activar asks first, and then says what Wallapop shows. The call was read from the site's code.
 - It expired and the owner had asked not to renew it.
 
-Wallapop does not let a private account hide a listing, but it hides the expired ones by itself, some
-two months after they were renewed. ⏳ Dejar caducar leaves a listing out of the passes, the daily one
-and `/reactivar`, so it stays visible until then. ♻️ Volver a renovar undoes it, and reactivates it right
-then if it had expired. The choice is in the account's `let_expire.json`, up to 500 listings, and is
-forgotten when the listing is deleted from the bot. If that file cannot be read it is moved aside, and
-nothing is renewed until the bot has said so and for a day after, not to show what was meant to be
-hidden.
+Wallapop does not let a private account hide a listing, but it hides the expired ones by itself, some two
+months after they were renewed. ⏳ Dejar caducar leaves a listing out of the passes, the daily one and
+`/reactivar`, so it stays visible until then. ♻️ Volver a renovar undoes it, and reactivates it right
+then if it had expired. It says so when the renewals of the account are off. The choice is in the
+account's `let_expire.json`, up to 500 listings, and is forgotten when the listing is deleted from the
+bot. If that file cannot be read it is moved aside, and nothing is renewed until the bot has said so and
+for a day after, not to show what was meant to be hidden.
 
 🗑 Borrar varios ticks up to 25 listings and then shows their titles to confirm. Only those are
 deleted, one by one, and any that changed meanwhile is left out. A list older than 10 minutes, from
@@ -170,7 +202,7 @@ A pass does not hold any of this up.
 
 ## Holidays
 
-🏖 Modo vacaciones is Wallapop's own mode, for one account or all of them. It does not hide the
+🏖 Vacaciones is Wallapop's own mode, for one account or all of them. It does not hide the
 listings: nobody can buy them, and buyers read in the chat that the seller is on holiday. The bot shows
 Wallapop's own conditions before asking for the yes, and does not go on without them.
 

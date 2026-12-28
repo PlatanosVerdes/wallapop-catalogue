@@ -204,7 +204,7 @@ func TestServeStartsWorksAndStops(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	w.until(t, "the reply cut short is explained", func() bool { return w.told("puede haberse enviado o no") == 1 })
+	w.until(t, "the reply cut short is explained", func() bool { return w.told("No sé si le ha llegado") == 1 })
 	w.until(t, "the inbox is read", func() bool { return w.inboxes > 0 })
 	w.until(t, "the pass is pushed", func() bool { return strings.Contains(w.pushed["wallapop-catalogue"], "wallapop_last_run_status 0") })
 	w.hear(2, "/menu", 0)
@@ -244,7 +244,7 @@ func TestARejectedSessionRaisesTheAlertAtOnce(t *testing.T) {
 	// Nothing else would read the inbox in an hour, so this also shows that /start wakes the watchers.
 	w.hear(3, "/start", 0)
 	w.until(t, "the alert metric is pushed", func() bool { return strings.Contains(w.pushed["wallapop-catalogue"], "wallapop_last_run_status 2") })
-	w.until(t, "the owner is told", func() bool { return w.told("La sesión ya no vale") == 1 })
+	w.until(t, "the owner is told", func() bool { return w.told("ya no vale") == 1 })
 	eventually(t, health, `"status": "down"`, `"rejected": true`)
 	stop()
 	finished(t, done)

@@ -14,7 +14,9 @@ import (
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/config"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/reactivate"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/server"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/settings"
 )
 
 func TestOnePassPerAccount(t *testing.T) {
@@ -50,17 +52,17 @@ func TestOnePassPerAccount(t *testing.T) {
 	cfg := config.Config{BaseURL: web.URL, WebURL: web.URL, Scheme: "none", Pushgateway: web.URL}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	if res := onePass(context.Background(), cfg, accounts, accounts[0], log, true); !res.OK() {
+	if res := onePass(context.Background(), cfg, accounts, accounts[0], log, dryPass); !res.OK() {
 		t.Fatalf("the dry run failed: %s", res.Error)
 	}
 	if _, ok := reactivate.LoadResult(accounts[0].Dir); ok || pushed != "" {
 		t.Error("a dry run was recorded as a pass")
 	}
 
-	if res := onePass(context.Background(), cfg, accounts, accounts[0], log, false); !res.OK() || res.Catalogue != 2 {
+	if res := onePass(context.Background(), cfg, accounts, accounts[0], log, daily); !res.OK() || res.Catalogue != 2 {
 		t.Errorf("north came back as %+v", res)
 	}
-	if res := onePass(context.Background(), cfg, accounts, accounts[1], log, false); !res.NeedsHuman {
+	if res := onePass(context.Background(), cfg, accounts, accounts[1], log, daily); !res.NeedsHuman {
 		t.Errorf("south came back as %+v", res)
 	}
 	for _, want := range []string{
@@ -100,7 +102,7 @@ func TestOnlyARejectedSessionNeedsAHuman(t *testing.T) {
 				}
 			}
 			cfg := config.Config{BaseURL: web.URL, WebURL: web.URL, Scheme: "none"}
-			res := onePass(context.Background(), cfg, accounts, accounts[0], slog.New(slog.NewTextHandler(io.Discard, nil)), false)
+			res := onePass(context.Background(), cfg, accounts, accounts[0], slog.New(slog.NewTextHandler(io.Discard, nil)), daily)
 			if res.Error == "" || res.NeedsHuman != tc.human {
 				t.Errorf("came back as %+v", res)
 			}
@@ -138,4 +140,26 @@ func TestAccountsWithTheSameNameKeepTheirOwnSeries(t *testing.T) {
 			t.Errorf("the push lacks %s:\n%s", want, pushed)
 		}
 	}
+}
+
+func TestTheDailyPassWithTheRenewalsOff(t *testing.T) {
+	b, _, c := newBot(t)
+	a := b.accounts[0]
+	if err := a.Settings.Set(settings.Renewals, false); err != nil {
+		t.Fatal(err)
+	}
+	res := onePass(t.Context(), b.cfg, b.accounts, a, b.log, daily)
+	if !res.OK() || len(res.Reactivated) != 0 || res.LetGo != 1 {
+		t.Errorf("the daily pass came back as %+v", res)
+	}
+	health := &server.Health{Accounts: b.accounts[:1]}
+	rec := httptest.NewRecorder()
+	health.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	wants(t, rec.Body.String(), `"status": "ok"`)
+	wants(t, b.homePanel(t.Context()).text, "Apagado: renovar anuncios")
+
+	passing.Lock()
+	b.pass(t.Context(), "42", 0)
+	text, _ := c.last()
+	wants(t, text, "1 de 1 caducado reactivado")
 }

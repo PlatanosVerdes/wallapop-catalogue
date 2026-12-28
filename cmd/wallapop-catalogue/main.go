@@ -118,9 +118,13 @@ func cmdRun(cfg config.Config, accounts []*account.Account, log *slog.Logger, ar
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	kind := byHand
+	if *dryRun {
+		kind = dryPass
+	}
 	clean := true
 	for _, a := range accounts {
-		res := onePass(ctx, cfg, accounts, a, log, *dryRun)
+		res := onePass(ctx, cfg, accounts, a, log, kind)
 		fmt.Println(res.Summary())
 		clean = clean && res.OK()
 	}
@@ -130,14 +134,24 @@ func cmdRun(cfg config.Config, accounts []*account.Account, log *slog.Logger, ar
 	return nil
 }
 
+type passKind int
+
+const (
+	daily passKind = iota
+	// byHand also renews in an account with the renewals off.
+	byHand
+	// dryPass says what byHand would do.
+	dryPass
+)
+
 // onePass never sends a message itself: the alert rules decide.
-func onePass(ctx context.Context, cfg config.Config, accounts []*account.Account, a *account.Account, log *slog.Logger, dryRun bool) reactivate.Result {
+func onePass(ctx context.Context, cfg config.Config, accounts []*account.Account, a *account.Account, log *slog.Logger, kind passKind) reactivate.Result {
 	if a.Name != "" {
 		log = log.With("account", a.Name)
 	}
 	report := func(res reactivate.Result) reactivate.Result {
 		res.Account = a.Label()
-		if dryRun {
+		if kind == dryPass {
 			return res
 		}
 		if err := reactivate.SaveResult(a.Dir, res); err != nil {
@@ -157,7 +171,9 @@ func onePass(ctx context.Context, cfg config.Config, accounts []*account.Account
 
 	return report(reactivate.Run(ctx, client, reactivate.Options{
 		LetGo:     a.LetGo,
-		DryRun:    dryRun,
+		Settings:  a.Settings,
+		ByHand:    kind != daily,
+		DryRun:    kind == dryPass,
 		MinPause:  cfg.MinPause,
 		MaxPause:  cfg.MaxPause,
 		MaxPerRun: cfg.MaxPerRun,

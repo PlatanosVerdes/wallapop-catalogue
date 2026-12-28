@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/settings"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
@@ -49,15 +50,19 @@ type Watcher struct {
 	Every   time.Duration
 	MaxWait time.Duration
 	Open    func(ctx context.Context) (Reader, error)
-	// Tell answers how many of the notice's messages Telegram has accepted.
+	// Tell answers how many of the notice's messages are dealt with: Telegram took them, or they are Quiet.
 	Tell func(ctx context.Context, n Notice) (int, error)
 	// Warn tells a trouble, once if it gets through. The chat is the one it is about, or nil.
 	Warn func(ctx context.Context, t Trouble, chat *wallapop.Conversation) error
-	Log  *slog.Logger
+	// Settings is what the owner turned off, nil for nothing.
+	Settings *settings.Store
+	Log      *slog.Logger
 
 	memory *memory
-	once   sync.Once
-	wake   chan struct{}
+	// damaged is set once the log says that the settings cannot be read.
+	damaged bool
+	once    sync.Once
+	wake    chan struct{}
 
 	mu     sync.Mutex
 	status Status
@@ -219,12 +224,30 @@ func (w *Watcher) warn(ctx context.Context, t Trouble, chat *wallapop.Conversati
 	return nil
 }
 
+// chosen is read every time, because the owner may change it during a round.
+func (w *Watcher) chosen() settings.Settings {
+	chosen, err := w.Settings.Load()
+	if err != nil && !w.damaged {
+		w.Log.Warn("could not read the settings, so everything is told", "err", err)
+	}
+	w.damaged = err != nil
+	return chosen
+}
+
+// silent means that nothing in the inbox is told, so neither is what may be missing from it.
+func (w *Watcher) silent() bool {
+	chosen := w.chosen()
+	return !chosen.On(settings.Messages) && !chosen.On(settings.Offers)
+}
+
 func (w *Watcher) warnLost(ctx context.Context) error {
 	if !w.memory.Lost {
 		return nil
 	}
-	if err := w.warn(ctx, MemoryLost, nil); err != nil {
-		return err
+	if !w.silent() {
+		if err := w.warn(ctx, MemoryLost, nil); err != nil {
+			return err
+		}
 	}
 	w.memory.Lost = false
 	return w.memory.save()
@@ -244,8 +267,10 @@ func (w *Watcher) warnUnreadable(ctx context.Context, seen seen) error {
 			about = &seen.chats[at]
 		}
 	}
-	if err := w.warn(ctx, NotReadable, about); err != nil {
-		return err
+	if !w.silent() {
+		if err := w.warn(ctx, NotReadable, about); err != nil {
+			return err
+		}
 	}
 	w.memory.addUnreadable(seen.unreadable)
 	return w.memory.save()
@@ -319,6 +344,7 @@ type news struct {
 func (w *Watcher) tell(ctx context.Context, chats []wallapop.Conversation) error {
 	var all []news
 	changed := false
+	chosen := w.chosen()
 	seen := map[string]bool{}
 	for _, chat := range chats {
 		// A conversation moves up while the pages are read, so it can come twice.
@@ -326,7 +352,7 @@ func (w *Watcher) tell(ctx context.Context, chats []wallapop.Conversation) error
 			continue
 		}
 		seen[chat.ID] = true
-		notices, skip := sift(chat, func(m wallapop.ChatMessage) bool { return w.memory.isNew(chat.ID, m) })
+		notices, skip := sift(chat, chosen, func(m wallapop.ChatMessage) bool { return w.memory.isNew(chat.ID, m) })
 		for _, n := range notices {
 			all = append(all, news{chat: chat.ID, at: n.Messages[0].At, notice: n})
 		}
@@ -345,6 +371,7 @@ func (w *Watcher) tell(ctx context.Context, chats []wallapop.Conversation) error
 	slices.SortStableFunc(all, func(a, b news) int { return a.at.Compare(b.at) })
 	for _, n := range all {
 		for left := n.notice; len(left.Messages) > 0; left.Full = false {
+			left.Quiet = w.chosen().Muted(switchOf(left.Kind), left.Messages[len(left.Messages)-1].At)
 			told, err := w.Tell(ctx, left)
 			if told > 0 {
 				w.memory.add(n.chat, left.Messages[:told])

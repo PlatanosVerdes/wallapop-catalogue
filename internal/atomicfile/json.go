@@ -18,9 +18,9 @@ func SaveJSON(path string, data any) error {
 	return Write(path, raw)
 }
 
-// LoadJSON answers an empty value when there is no file yet, and with an error when there is one it
-// cannot read. That one is moved aside: stopping the service over it would only make it restart for ever.
-func LoadJSON[T any](path string) (T, error) {
+// ReadJSON answers an empty value when there is no file yet, and with an error when there is one it
+// cannot read.
+func ReadJSON[T any](path string) (T, error) {
 	var data, none T
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -30,7 +30,17 @@ func LoadJSON[T any](path string) (T, error) {
 		err = json.Unmarshal(raw, &data)
 	}
 	if err != nil {
-		return none, errors.Join(fmt.Errorf("reading %s: %w", path, err), os.Rename(path, path+Unreadable))
+		return none, fmt.Errorf("reading %s: %w", path, err)
 	}
 	return data, nil
+}
+
+// LoadJSON is ReadJSON, and moves aside a file it cannot read: stopping the service over it would only
+// make it restart for ever.
+func LoadJSON[T any](path string) (T, error) {
+	data, err := ReadJSON[T](path)
+	if err != nil {
+		err = errors.Join(err, os.Rename(path, path+Unreadable))
+	}
+	return data, err
 }

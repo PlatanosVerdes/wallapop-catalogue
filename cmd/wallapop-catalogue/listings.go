@@ -178,12 +178,12 @@ func (b *botState) takeSelection(n int, id string, asked bool) (selection, bool)
 }
 
 func (b *botState) pickPanel(n int, sel selection) panel {
-	text := "🗑 " + bold(b.accountName(n)) + "\nMarca los que quieras borrar"
+	text := "🗑 ¿Cuáles borro" + b.ofAccount(n) + "?"
 	if len(sel.items) == 0 {
-		text = "🗑 " + bold(b.accountName(n)) + "\nSin anuncios"
+		text = "🗑 Sin anuncios"
 	}
 	if len(sel.items) > listingsShown {
-		text += fmt.Sprintf(", salen los %d primeros", listingsShown)
+		text += fmt.Sprintf("\nSalen los %d primeros", listingsShown)
 	}
 	keys, letGo := &telegram.Keyboard{}, b.letGo(n)
 	for at, item := range sel.items[:min(len(sel.items), listingsShown)] {
@@ -207,13 +207,21 @@ func (b *botState) confirmDelete(n int, sel selection) panel {
 		lines = append(lines, "- "+listingLine(item))
 	}
 	return panel{
-		text: fmt.Sprintf("🗑 ¿Borrar %s de %s?\n\n%s\n\n<b>No se puede deshacer.</b>",
-			count(len(sel.items), "anuncio", "anuncios"), bold(b.accountName(n)), strings.Join(lines, "\n")),
+		text: fmt.Sprintf("🗑 ¿Borrar %s%s? <b>No se puede deshacer</b>\n\n%s",
+			count(len(sel.items), "anuncio", "anuncios"), b.ofAccount(n), strings.Join(lines, "\n")),
 		keys: keyboard([]telegram.Button{
 			{Text: fmt.Sprintf("🗑 Sí, borrar %d", len(sel.items)), Data: fmt.Sprint(viewDeleteYes, n, ":", sel.id), Style: "danger"},
 			nav("‹ Cancelar", fmt.Sprint(viewAccount, n)),
 		}),
 	}
+}
+
+// ofAccount is empty with a single account.
+func (b *botState) ofAccount(n int) string {
+	if label := b.label(n); label != "" {
+		return " de " + telegram.Escape(label)
+	}
+	return ""
 }
 
 func (b *botState) forgetItems(n int) {
@@ -233,24 +241,40 @@ func (b *botState) reserve(ctx context.Context, n int, id string, reserved bool)
 // letGo is what the owner lets expire in an account.
 func (b *botState) letGo(n int) map[string]bool { return b.accounts[n].LetGo.State().IDs }
 
-// tellLost says once that the list of what to let expire was lost.
+// tellLost says once what of an account cannot be read: what to let expire, or its settings.
 func (b *botState) tellLost(ctx context.Context) {
-	for _, a := range b.accounts {
+	for n, a := range b.accounts {
+		b.tellDamaged(ctx, n)
 		if !a.LetGo.State().Untold {
 			continue
 		}
-		title := "⚠️ <b>He perdido la lista de los anuncios que dejas caducar</b>"
-		if label := a.Label(); label != "" {
-			title += "\n👤 Cuenta: " + telegram.Escape(label)
-		}
-		_, err := b.bot.To(b.cfg.TelegramChat).Send(ctx, title+"\n\nNo renovaré nada durante un día, para no enseñar algo que no quieres. "+
-			"Márcalos otra vez con ⏳ Dejar caducar.", keyboard(menuRow()))
+		_, err := b.bot.To(b.cfg.TelegramChat).Send(ctx, "⚠️ He perdido la lista de los que dejas caducar"+b.ofAccount(n)+
+			". Márcalos otra vez: no renuevo nada durante un día.", keyboard(menuRow()))
 		if err == nil {
 			err = a.LetGo.Told()
 		}
 		if err != nil {
 			b.log.Error("could not tell that a list was lost", "err", err)
 		}
+	}
+}
+
+func (b *botState) tellDamaged(ctx context.Context, n int) {
+	a := b.accounts[n]
+	_, damaged := a.Settings.Load()
+	if (damaged != nil) == b.book.Damaged(a.Name) {
+		return
+	}
+	var err error
+	if damaged != nil {
+		_, err = b.bot.To(b.cfg.TelegramChat).Send(ctx, "⚠️ No puedo leer los ajustes"+b.ofAccount(n)+
+			". Te aviso de todo y no renuevo nada hasta que los guardes.", keyboard([]telegram.Button{nav("⚙️ Ajustes", settingsView(n)), nav("‹ Menú", viewHome)}))
+	}
+	if err == nil {
+		err = b.book.SetDamaged(a.Name, damaged != nil)
+	}
+	if err != nil {
+		b.log.Error("could not tell that the settings cannot be read", "err", err)
 	}
 }
 
@@ -270,8 +294,8 @@ func (b *botState) itemActions(ctx context.Context, n int, id string) wallapop.A
 	return actions
 }
 
-func confirmActivate(n int, item wallapop.Item) panel {
-	return panel{text: bold(item.Title) + "\nSe verá en Wallapop. ¿Activarlo?", keys: keyboard([]telegram.Button{
+func (b *botState) confirmActivate(n int, item wallapop.Item) panel {
+	return panel{text: "¿Activar " + bold(item.Title) + b.ofAccount(n) + "?", keys: keyboard([]telegram.Button{
 		nav("▶️ Sí, activar", fmt.Sprint(viewActivateYes, n, ":", item.ID)),
 		nav("‹ Cancelar", fmt.Sprint(viewItem, n, ":", item.ID)),
 	})}
@@ -299,9 +323,9 @@ func (b *botState) activate(ctx context.Context, n int, item wallapop.Item) (str
 	if !current.Inactive() {
 		return "▶️ Activado", p
 	}
-	p.text += "\n\n⚠️ Wallapop no lo ha activado: sigue marcado como que supera el límite de anuncios."
+	p.text += "\n⚠️ Wallapop no lo ha activado"
 	if failed != nil {
-		p.text += "\n<i>" + reason(failed) + "</i>"
+		p.text += ": " + reason(failed)
 	}
 	return "Sigue inactivo", p
 }

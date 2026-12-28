@@ -26,17 +26,17 @@ func TestHolidaysInBothAccounts(t *testing.T) {
 	t.Parallel()
 	d, id := openMenu(t)
 	until := midnight(time.Now()).AddDate(0, 0, 14)
-	wants(t, d.tap(t, id, "Modo vacaciones").text, "north", "south", "No está de vacaciones", "¿De qué cuenta?")
+	wants(t, d.tap(t, id, "Vacaciones").text, "north", "south", "Sin vacaciones")
 	d.tap(t, id, "Las dos")
 	ask := d.tap(t, id, "2 semanas, el "+until.Format("02/01"))
-	wants(t, ask.text, "<b>north</b> y <b>south</b>", until.Format("02/01/2006"), "- No se podrán &lt;comprar&gt;\n- Seguirán visibles")
+	wants(t, ask.text, "en las 2 cuentas", until.Format("02/01/2006"), "- No se podrán &lt;comprar&gt;\n- Seguirán visibles")
 	if strings.Count(ask.text, "Seguirán visibles") != 1 || len(d.shops[0].done()) != 0 {
 		t.Errorf("asks %s", ask.text)
 	}
 	d.shops[1].fail["set vacation"] = errors.New("answered <500>")
 	m := d.tap(t, id, "Sí")
-	wants(t, m.text, "<b>north</b>\n✅ 🏖 De vacaciones hasta el "+until.Format("02/01"),
-		"<b>south</b>\n⚠️ Wallapop no lo ha cambiado: answered &lt;500&gt;\nAhora mismo: No está de vacaciones")
+	wants(t, m.text, "<b>north</b>\n✅ 🏖 Hasta el "+until.Format("02/01"),
+		"<b>south</b>\n⚠️ Wallapop no lo ha cambiado: answered &lt;500&gt;\nAhora: Sin vacaciones")
 	for _, shop := range d.shops {
 		if got := shop.done(); !slices.Equal(got, []string{"set vacation " + until.Format(dayLayout)}) {
 			t.Errorf("did %v", got)
@@ -44,11 +44,11 @@ func TestHolidaysInBothAccounts(t *testing.T) {
 	}
 
 	menu := d.tap(t, id, "Menú")
-	wants(t, menu.text, "🏖 De vacaciones hasta el "+until.Format("02/01"))
+	wants(t, menu.text, "🏖 Hasta el "+until.Format("02/01"))
 	if !menu.has("Cambiar fecha: north") || menu.has("Acabar: south") {
 		t.Errorf("the menu offers %+v", menu.keys)
 	}
-	wants(t, d.tap(t, id, "Acabar: north").text, "<b>north</b>\n✅ Ya no está de vacaciones")
+	wants(t, d.tap(t, id, "Acabar: north").text, "<b>north</b>\n✅ Sin vacaciones")
 	if got := d.shops[0].done(); got[len(got)-1] != "set vacation 0001-01-01" || len(d.shops[1].done()) != 1 {
 		t.Errorf("did %v", got)
 	}
@@ -59,16 +59,16 @@ func TestHolidaysTellWhatWallapopShows(t *testing.T) {
 	d, _ := openMenu(t)
 	until := midnight(time.Now()).AddDate(0, 0, 7)
 	d.shops[0].fail["vacation"] = errors.New("answered 502")
-	wants(t, d.setVacations(t.Context(), "0", []int{0}, until).text, "❓", "no he podido comprobar", "502")
+	wants(t, d.setVacations(t.Context(), "0", []int{0}, until).text, "❓", "no lo he podido comprobar", "502")
 	d.shops[0].fail["set vacation"] = errors.New("boom")
 	wants(t, d.setVacations(t.Context(), "0", []int{0}, until).text, "ni comprobar: boom")
 	// The call fails but Wallapop did it.
 	delete(d.shops[0].fail, "vacation")
 	d.shops[0].vacation = wallapop.Vacation{On: true, Until: until}
-	wants(t, d.setVacations(t.Context(), "0", []int{0}, until).text, "✅ 🏖 De vacaciones hasta el")
+	wants(t, d.setVacations(t.Context(), "0", []int{0}, until).text, "✅ 🏖 Hasta el")
 	delete(d.shops[0].fail, "set vacation")
 	d.shops[0].undated = true
-	wants(t, d.setVacations(t.Context(), "0", []int{0}, until).text, "⚠️ Wallapop no muestra lo que le he pedido\nAhora mismo: 🏖 De vacaciones")
+	wants(t, d.setVacations(t.Context(), "0", []int{0}, until).text, "⚠️ Wallapop no muestra el cambio\nAhora: 🏖 De vacaciones")
 	d.shops[0].fail["vacation"] = errors.New("answered 502")
 	p := d.confirmVacation(t.Context(), "0", []int{0}, until)
 	wants(t, p.text, "así que no sigo")
@@ -85,7 +85,7 @@ func TestTheMenuOpensWithoutTheHolidays(t *testing.T) {
 	m := d.tap(t, id, "Sesiones")
 	m = d.tap(t, m.id, "Menú")
 	wants(t, m.text, "Mis anuncios", "🏖 De vacaciones")
-	if !m.has("Modo vacaciones") || m.has("Acabar: north") || !m.has("Acabar: south") {
+	if !m.has("Vacaciones") || m.has("Acabar: north") || !m.has("Acabar: south") {
 		t.Errorf("the menu is %+v", m.keys)
 	}
 }
@@ -93,7 +93,7 @@ func TestTheMenuOpensWithoutTheHolidays(t *testing.T) {
 func TestWritingTheDate(t *testing.T) {
 	t.Parallel()
 	d, id := openMenu(t)
-	d.tap(t, id, "Modo vacaciones")
+	d.tap(t, id, "Vacaciones")
 	d.tap(t, id, "north")
 	if m := d.tap(t, id, "Otra fecha"); !m.has("Cancelar") || !d.phone.last(t).asks {
 		t.Fatalf("the chat is %+v", d.phone.alive())

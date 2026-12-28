@@ -17,8 +17,6 @@ import (
 const (
 	// cardMessages is how many messages a card shows, unless more of them are new.
 	cardMessages = 6
-	// clockSlack is how far Wallapop's clock may be behind.
-	clockSlack = time.Minute
 )
 
 // entry is one message in a card, either from Wallapop or a reply with its state.
@@ -149,7 +147,7 @@ func claim(before []wallapop.ChatMessage, written []inbox.Reply) map[int64]int {
 				continue
 			}
 			for i, m := range before {
-				if m.Mine && !taken[i] && strings.TrimSpace(m.Text) == strings.TrimSpace(r.Text) && !m.At.Before(r.At.Add(-clockSlack)) {
+				if m.Mine && !taken[i] && strings.TrimSpace(m.Text) == strings.TrimSpace(r.Text) && !m.At.Before(r.At.Add(-wallapop.ClockSlack)) {
 					claimed[r.Message], taken[i] = i, true
 					break
 				}

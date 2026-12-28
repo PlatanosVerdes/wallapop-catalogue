@@ -17,7 +17,7 @@ func TestLettingAListingExpire(t *testing.T) {
 	d, id := withItems(t, 2)
 	d.tap(t, id, "Thing <1>")
 	m := d.tap(t, id, "Dejar caducar")
-	wants(t, m.text, "Activo", "Dejando caducar: sigue visible hasta que Wallapop lo caduque, y no lo renovaré.")
+	wants(t, m.text, "Activo", "⏳ Lo dejo caducar")
 	if !m.has("Volver a renovar") || m.has("Dejar caducar") || !m.has("Reservar") || !m.has("Borrar") {
 		t.Errorf("it offers %+v", m.keys)
 	}
@@ -28,7 +28,7 @@ func TestLettingAListingExpire(t *testing.T) {
 
 	d.tap(t, id, "Thing <1>")
 	m = d.tap(t, id, "Volver a renovar")
-	wants(t, d.phone.toast(), "Lo volveré a renovar")
+	wants(t, d.phone.toast(), "Se renovará")
 	if !m.has("Dejar caducar") || d.letGo(1)["item1"] || len(d.shops[1].done()) != 0 {
 		t.Errorf("it offers %+v after %v", m.keys, d.shops[1].done())
 	}
@@ -54,12 +54,12 @@ func TestAnExpiredListingLeftAlone(t *testing.T) {
 	}
 	delete(d.shops[1].fail, "reactivate")
 	list := d.tap(t, id, "Otra vez")
-	wants(t, list.text, "1 anuncio, 💤 1 inactivo")
+	wants(t, list.text, "2 anuncios, 1 caducado")
 	if !list.has("💤 Thing <1>") {
 		t.Errorf("the list is %+v", list.keys)
 	}
 	m := d.tap(t, id, "Thing <1>")
-	wants(t, m.text, "💤 Caducado: nadie lo ve. No lo renuevo porque así lo pediste.")
+	wants(t, m.text, "💤 Caducado, no lo renuevo")
 	if m.has("Reactivar") || strings.Contains(m.text, "límite") {
 		t.Errorf("it offers %+v", m.keys)
 	}
@@ -84,18 +84,18 @@ func TestALostListIsToldOnce(t *testing.T) {
 	if d.phone.count() != 1 {
 		t.Fatalf("told %d times", d.phone.count())
 	}
-	wants(t, d.phone.last(t).text, "He perdido la lista", "Cuenta: south", "durante un día")
+	wants(t, d.phone.last(t).text, "He perdido la lista", "de south", "durante un día")
 }
 
 func TestThePassCountsTheOnesLeftAloneApart(t *testing.T) {
 	t.Parallel()
 	res := reactivate.Result{Catalogue: 6, LetGo: 2, Inactive: 1}
-	wants(t, outcome(res), "6 anuncios, 💤 2 caducados que no renuevo porque así lo pediste")
-	wants(t, totals(res), "3 anuncios, 💤 3 inactivos")
+	wants(t, outcome(res), "6 anuncios, 💤 2 caducados sin renovar")
+	wants(t, totals(res), "5 anuncios, 💤 1 inactivo, 2 caducados")
 	if !res.OK() || strings.Contains(outcome(res), "fallido") {
 		t.Error("they read as failures")
 	}
-	wants(t, outcome(reactivate.Result{Catalogue: 6, Expired: 1, Held: true}), "No he renovado nada")
+	wants(t, outcome(reactivate.Result{Catalogue: 6, Expired: 1, Held: true}), "Nada renovado")
 	wants(t, outcome(reactivate.Result{Catalogue: 6, Expired: 2, Reactivated: []string{"a"}, Held: true}), "1 de 2", "he parado")
 }
 
