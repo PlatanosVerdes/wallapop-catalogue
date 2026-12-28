@@ -2,12 +2,14 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
@@ -33,14 +35,19 @@ type Config struct {
 	Pushgateway string
 	WarnBefore  time.Duration
 
-	// The services bot: TelegramChat is the owner's, the only chat it answers.
+	// TelegramChat is the owner's, the only chat the bot answers.
 	TelegramToken string
 	TelegramChat  string
-	// TelegramPush leaves reading the bot to switchboard, which posts the updates here.
-	TelegramPush bool
+	TelegramURL   string
+
+	// Inbox watches the conversations every InboxEvery and tells what is new.
+	Inbox      bool
+	InboxEvery time.Duration
 
 	LogJSON bool
 }
+
+const minInboxEvery = 20 * time.Second
 
 func Load() (Config, error) {
 	cfg := Config{
@@ -62,7 +69,10 @@ func Load() (Config, error) {
 
 		TelegramToken: env("WALLA_TELEGRAM_TOKEN", ""),
 		TelegramChat:  env("WALLA_TELEGRAM_CHAT", ""),
-		TelegramPush:  env("WALLA_TELEGRAM_UPDATES", "poll") == "push",
+		TelegramURL:   env("WALLA_TELEGRAM_URL", telegram.DefaultAPIURL),
+
+		Inbox:      env("WALLA_INBOX", "on") == "on",
+		InboxEvery: duration("WALLA_INBOX_EVERY", 2*time.Minute),
 
 		LogJSON: env("WALLA_LOG_JSON", "") == "1",
 	}
@@ -73,6 +83,15 @@ func Load() (Config, error) {
 	}
 	if cfg.Interval < time.Minute {
 		return cfg, fmt.Errorf("WALLA_INTERVAL (%s) is under a minute, which would spin", cfg.Interval)
+	}
+	if cfg.InboxEvery < minInboxEvery {
+		return cfg, fmt.Errorf("WALLA_INBOX_EVERY (%s) is under %s, too many calls for one account", cfg.InboxEvery, minInboxEvery)
+	}
+	if v := env("WALLA_INBOX", "on"); v != "on" && v != "off" {
+		return cfg, fmt.Errorf("WALLA_INBOX %q is not on or off", v)
+	}
+	if (cfg.TelegramToken == "") != (cfg.TelegramChat == "") {
+		return cfg, errors.New("WALLA_TELEGRAM_TOKEN and WALLA_TELEGRAM_CHAT go together, and only one is set")
 	}
 	if cfg.MaxPause < cfg.MinPause {
 		return cfg, fmt.Errorf("WALLA_MAX_PAUSE (%s) is below WALLA_MIN_PAUSE (%s)", cfg.MaxPause, cfg.MinPause)

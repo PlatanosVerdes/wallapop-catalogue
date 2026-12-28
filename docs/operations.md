@@ -9,6 +9,15 @@ In `WALLA_DATA_DIR`:
 | `session.json` | The session |
 | `last_run.json` | The last pass |
 | `panel.json` | The menu's message id |
+| `inbox.json` | What was already told: up to 300 conversations, 60 messages each |
+| `chat.json` | Which conversation each message of the bot is about (500), the replies written (200), and any deletion not yet reported |
+
+`session.json`, `last_run.json` and `inbox.json` are per account; the other two are at the root.
+`chat.json` holds names, the text of offers and, until it is sent, the text of a reply, so only its
+owner can read it.
+
+An `inbox.json` or `chat.json` that cannot be read is moved to `*.unreadable`, logged, and started anew.
+Without its `chat.json` the bot no longer knows what its older messages are about.
 
 ## Accounts
 
@@ -16,12 +25,12 @@ In `WALLA_DATA_DIR`:
 retries. The first keeps its files at the root of the data folder, where a single account has them,
 and every other one has a folder with its name. Changing which one is first therefore swaps their
 sessions: move the files too. These names are only for the folders and the CLI: the bot, the alerts
-and the metrics show the name on the Wallapop profile, read at each renewal.
+and the metrics show the name on the Wallapop profile, read on each pass and when a session is imported.
 
 ## CLI
 
 ```bash
-wallapop-catalogue serve                   # the daily pass, the bot's commands, /healthz
+wallapop-catalogue serve                   # the messages, the daily pass, the bot, /healthz
 wallapop-catalogue run --dry-run           # what a pass would reactivate
 wallapop-catalogue session show | refresh  # check the session
 
@@ -33,11 +42,13 @@ wallapop-catalogue session import --account work
 
 | Variable | Default | |
 | :--- | :--- | :--- |
-| `WALLA_TELEGRAM_TOKEN` | – | @PlatanosServicesBot's token (empty = no commands) |
-| `WALLA_TELEGRAM_CHAT` | – | Owner's chat, the only one answered |
+| `WALLA_TELEGRAM_TOKEN` | – | @catapopbot's token (without it and the chat there is no bot, and `/healthz` warns) |
+| `WALLA_TELEGRAM_CHAT` | – | Owner's chat, the only one answered. Only one of the two set is an error |
 | `WALLA_ACCOUNTS` | – | Names of the accounts, comma separated (empty = a single one) |
 | `WALLA_INTERVAL` | `24h` | Time between passes |
-| `WALLA_RETRY_EVERY` | `15m` | Retry after a failed pass |
+| `WALLA_INBOX` | `on` | `off` stops watching the messages; the menu keeps working |
+| `WALLA_INBOX_EVERY` | `2m` | Time between reads of each inbox, give or take a fifth (at least `20s`) |
+| `WALLA_RETRY_EVERY` | `15m` | Retry after a failed pass, and the longest wait of an inbox that fails |
 | `WALLA_MIN_PAUSE` / `MAX_PAUSE` | `20s` / `90s` | Pause between reactivations |
 | `WALLA_MAX_PER_RUN` | `25` | Listings touched per pass |
 | `WALLA_WARN_BEFORE` | `72h` | `/healthz` warns this long before the cookie expires |
@@ -46,16 +57,37 @@ wallapop-catalogue session import --account work
 | `WALLA_PUSHGATEWAY` | – | Where metrics go |
 | `WALLA_LOG_JSON` | – | `1` for JSON logs |
 
-Endpoints can be overridden without a rebuild: `WALLA_BASE_URL`, `WALLA_WEB_URL`,
+Endpoints can be overridden without a rebuild: `WALLA_TELEGRAM_URL`, `WALLA_BASE_URL`, `WALLA_WEB_URL`,
 `WALLA_PATH_ITEMS`, `WALLA_PATH_REACTIVATE`, `WALLA_REACTIVATE_METHOD`, `WALLA_SIGN_SCHEME`,
 `WALLA_DEVICE_ID`, `WALLA_APP_VERSION`.
 
 ## Health
 
-`/healthz` always answers 200 while the process runs. Each account's `status` is `down` without a
-valid session, `warn` when the cookie is about to expire or the last pass failed, `ok` otherwise; the
-top one is the worst of them.
+`/healthz` always answers 200 while the process runs. Each account has a `status`:
+
+- `down` needs somebody to import the session: there is none, it cannot be read, its cookie expired, or
+  Wallapop rejected it in the last pass or while reading the inbox.
+- `warn` fixes itself, or can wait: the cookie is about to expire, the last pass failed for another
+  reason (the network, a 5xx, a 403), or the inbox failed three times in a row.
+- `ok` otherwise.
+
+The top `status` is the worst of them, and at least `warn` when there is no bot (`bot_missing`) or
+Telegram cannot be read for three minutes (`bot_failing_since`, shown from the first failure). `inbox`
+has when it was last read, the failures in a row and why.
 
 Metrics go to the Pushgateway under the job `wallapop-catalogue`: `wallapop_last_run_status`,
 `wallapop_last_run_timestamp`, `wallapop_expired_listings`, `wallapop_reactivated_listings` and
 `wallapop_session_days_remaining`, with an `account` label when the accounts are named (the profile name).
+`wallapop_last_run_status` is 0 when fine, 1 when a retry may fix it and 2 when the session has to be
+imported. A session rejected while reading the inbox brings that account's pass forward, so the 2 is
+there in moments and not the next day.
+
+Every 5 minutes the job `wallapop-inbox` gets `wallapop_inbox_last_read_timestamp` (0 until the first
+read) and `wallapop_inbox_failures`, the rounds failed in a row. It is a job apart, so it does not touch
+the push time of the daily pass.
+
+## Stopping
+
+A stop waits up to 35 s for what is half done: a reply on its way, a deletion, a pass. Compose has to
+allow more than that (`stop_grace_period: 40s`), or docker kills it after 10 s. What does not finish is
+explained after the restart.

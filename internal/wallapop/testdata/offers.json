@@ -1,0 +1,29 @@
+[
+  {
+    "id": "offer-1",
+    "buyer_user_hash": "buyer-1",
+    "handover_mode": "DELIVERY",
+    "carrier_delivery_mode": "CARRIER_OFFICE",
+    "offered_price": {"amount": 140.5, "currency": "EUR"},
+    "status": {"payment": "ready", "request": "pending"},
+    "expires_at": "2026-12-30T10:00:00Z",
+    "bundle_id": null,
+    "items": [{"item_hash": "item-1", "title": "Lamp"}]
+  },
+  {
+    "id": "offer-2",
+    "buyer_user_hash": "buyer-1",
+    "handover_mode": "LOCAL",
+    "offered_price": {"amount": 130, "currency": "EUR"},
+    "status": {"request": "pending"},
+    "expires_at": 1700000000000,
+    "item_hash": "item-2"
+  },
+  {
+    "id": "offer-3",
+    "status": {"request": "expired"},
+    "bundle_id": "bundle-1",
+    "items": [{"item_hash": "item-9"}, {"item_hash": "item-8"}],
+    "expires_at": "soon"
+  }
+]

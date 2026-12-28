@@ -3,11 +3,12 @@ package wallapop
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
 )
 
 // The refresh token is encrypted in the NextAuth cookie, so a fresh access token comes from
@@ -27,20 +28,32 @@ const (
 
 type TokenSource interface {
 	AccessToken() string
-	SessionCookie() (name, value string)
-	Update(access, cookie string, expires time.Time) error
+	Renew(ctx context.Context, used string, mint func(ctx context.Context, cookieName, cookieValue string) (session.Renewal, error)) error
 }
 
-// RenewSession stores the cookie back: it rotates on every read.
+// RenewSession is safe to call from several clients that share one session.
 func (c *Client) RenewSession(ctx context.Context) error {
-	name, value := c.Session.SessionCookie()
+	return c.renew(ctx, c.Session.AccessToken())
+}
+
+func (c *Client) renew(ctx context.Context, used string) error {
+	if err := c.Session.Renew(ctx, used, c.mint); err != nil {
+		return fmt.Errorf("renewing the session: %w", err)
+	}
+	return nil
+}
+
+// mint hands the cookie back too: it rotates on every read. No error may quote the answer, which
+// holds tokens.
+func (c *Client) mint(ctx context.Context, name, value string) (session.Renewal, error) {
+	var none session.Renewal
 	if value == "" {
-		return fmt.Errorf("%w: no session cookie stored", ErrUnauthorized)
+		return none, fmt.Errorf("%w: no session cookie stored", ErrUnauthorized)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.WebURL+PathSession, nil)
 	if err != nil {
-		return err
+		return none, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Accept-Language", "es,en-US;q=0.9")
@@ -50,16 +63,19 @@ func (c *Client) RenewSession(ctx context.Context) error {
 
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return fmt.Errorf("renewing the session: %w", err)
+		return none, err
 	}
 	defer resp.Body.Close()
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
-		return err
+		return none, err
 	}
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("%w: %s answered %d: %s", ErrUnauthorized, PathSession, resp.StatusCode, snippet(raw))
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized:
+		return none, fmt.Errorf("%w: %s answered 401", ErrUnauthorized, PathSession)
+	case resp.StatusCode >= 400:
+		return none, &apiError{Status: resp.StatusCode, Path: PathSession}
 	}
 
 	var answer struct {
@@ -67,18 +83,18 @@ func (c *Client) RenewSession(ctx context.Context) error {
 		Expires string `json:"expires"`
 	}
 	if err := json.Unmarshal(raw, &answer); err != nil {
-		return fmt.Errorf("decoding the session answer: %w (body: %s)", err, snippet(raw))
+		return none, fmt.Errorf("decoding the session answer: %w", err)
 	}
 	// An expired or revoked cookie is answered with an empty session, not an error.
 	if answer.Token == "" {
-		return fmt.Errorf("%w: the session endpoint returned no token (%s)", ErrUnauthorized, snippet(raw))
+		return none, fmt.Errorf("%w: the session endpoint returned no token", ErrUnauthorized)
 	}
 
 	expires, err := time.Parse(time.RFC3339, answer.Expires)
 	if err != nil {
 		expires = time.Time{}
 	}
-	return c.Session.Update(answer.Token, rolledCookie(resp.Cookies(), name), expires)
+	return session.Renewal{Access: answer.Token, Cookie: rolledCookie(resp.Cookies(), name), Expires: expires}, nil
 }
 
 func rolledCookie(cookies []*http.Cookie, name string) string {
@@ -90,15 +106,15 @@ func rolledCookie(cookies []*http.Cookie, name string) string {
 	return ""
 }
 
-func classify(status int, header http.Header, path string, body []byte) error {
+// tokenRejection is nil when the answer says nothing about the session. As in the web app, a bare 403
+// is about that one call.
+func tokenRejection(status int, header http.Header, path string) error {
 	reason := header.Get(headerUnauthorized)
 	switch {
 	case reason == reasonRefreshExpired:
 		return fmt.Errorf("%w: the session can no longer be renewed", ErrUnauthorized)
 	case reason == reasonAccessExpired, status == http.StatusUnauthorized:
 		return fmt.Errorf("%w (%d on %s)", ErrAccessExpired, status, path)
-	case status == http.StatusForbidden:
-		return fmt.Errorf("%w (403 on %s): %s", ErrUnauthorized, path, snippet(body))
 	}
-	return errors.New("classify called on a response that was not a rejection")
+	return nil
 }

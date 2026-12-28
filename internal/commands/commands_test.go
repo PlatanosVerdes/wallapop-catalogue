@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -90,7 +91,7 @@ func (f *telegramFake) server(t *testing.T) *telegram.Bot {
 }
 
 func message(id int64, chat int64, text string) telegram.Update {
-	return telegram.Update{UpdateID: id, Message: &telegram.Message{Text: text, Chat: telegram.Chat{ID: chat, Type: "private"}}}
+	return telegram.Update{UpdateID: id, Message: &telegram.Message{Text: text, Chat: telegram.Chat{ID: chat}}}
 }
 
 const member = "1308329178"
@@ -115,7 +116,7 @@ func listenWith(t *testing.T, fake *telegramFake, listener *Listener) []string {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		_ = listener.Serve(ctx)
+		listener.Serve(ctx)
 		close(done)
 	}()
 
@@ -160,24 +161,66 @@ func TestAnotherChatIsIgnored(t *testing.T) {
 	}
 }
 
-func TestStrangerCanOnlyStart(t *testing.T) {
+func TestAStrangerIsNeverHeard(t *testing.T) {
 	fake := &telegramFake{updates: []telegram.Update{
 		message(2, 999999, "/estado"),
-		message(3, 999999, "https://es.wallapop.com/search?keywords=kallax"),
-		message(4, 999999, "/start"),
+		message(3, 999999, "hello"),
+		message(4, 999999, "/nothing"),
 	}}
-	var texts int
+	var heard int
 	sent := listenWith(t, fake, &Listener{
-		Commands: []Command{
-			{Name: "estado", Run: func(context.Context, Request) (Reply, error) { return Say("secreto"), nil }},
-			{Name: "start", Open: true, Run: func(_ context.Context, req Request) (Reply, error) {
-				return Say("hola " + req.ChatID()), nil
-			}},
-		},
-		OnText: func(context.Context, Request) (Reply, error) { texts++; return Say("guardada"), nil },
+		Commands: []Command{{Name: "estado", Run: func(context.Context, Request) (Reply, error) { heard++; return Say("secret"), nil }}},
+		OnText:   func(context.Context, Request) (Reply, error) { heard++; return Say("saved"), nil },
 	})
-	if len(sent) != 1 || sent[0] != "hola 999999" || texts != 0 {
-		t.Fatalf("a stranger got %v, and %d texts were handled", sent, texts)
+	if len(sent) != 0 || heard != 0 {
+		t.Fatalf("a stranger got %v, and was heard %d times", sent, heard)
+	}
+}
+
+func TestATelegramThatCannotBeReadIsNoticed(t *testing.T) {
+	t.Parallel()
+	var broken atomic.Bool
+	broken.Store(true)
+	polls := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "getUpdates") {
+			polls <- struct{}{}
+		}
+		if broken.Load() {
+			w.WriteHeader(http.StatusConflict)
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(srv.Close)
+	bot := telegram.New("token", member)
+	bot.APIURL = srv.URL + "/bot"
+	l := &Listener{Bot: bot, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Backoff: time.Millisecond}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { l.Serve(ctx); close(done) }()
+	<-polls
+	<-polls
+	since := l.FailingSince()
+	<-polls
+	<-polls
+	if since.IsZero() || !l.FailingSince().Equal(since) {
+		t.Errorf("failing since %v, then since %v", since, l.FailingSince())
+	}
+	broken.Store(false)
+	for range 3 {
+		<-polls
+	}
+	if got := l.FailingSince(); !got.IsZero() {
+		t.Errorf("it reads again and still fails since %v", got)
+	}
+	cancel()
+	for {
+		select {
+		case <-polls:
+		case <-done:
+			return
+		}
 	}
 }
 
@@ -255,7 +298,7 @@ func TestButtonIsAnsweredAndRedrawn(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { _ = listener.Serve(ctx); close(done) }()
+	go func() { listener.Serve(ctx); close(done) }()
 	select {
 	case <-fake.served:
 	case <-time.After(5 * time.Second):
@@ -299,7 +342,7 @@ func TestButtonFromAnotherChatIsIgnored(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { _ = listener.Serve(ctx); close(done) }()
+	go func() { listener.Serve(ctx); close(done) }()
 	select {
 	case <-fake.served:
 	case <-time.After(5 * time.Second):
@@ -374,7 +417,7 @@ func TestQueuedPressIsNotReplayed(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { _ = listener.Serve(ctx); close(done) }()
+	go func() { listener.Serve(ctx); close(done) }()
 	select {
 	case <-fake.served:
 	case <-time.After(5 * time.Second):
@@ -385,5 +428,43 @@ func TestQueuedPressIsNotReplayed(t *testing.T) {
 
 	if ran {
 		t.Fatal("a press queued before the restart was acted on")
+	}
+}
+
+func TestTextWrittenDuringARestartIsHandedOver(t *testing.T) {
+	written := time.Now().Add(-3 * time.Hour).Truncate(time.Second)
+	fake := &telegramFake{serveOn: 1, updates: []telegram.Update{{UpdateID: 9, Message: &telegram.Message{
+		MessageID: 5, Text: "hello", Date: written.Unix(), Chat: telegram.Chat{ID: 1308329178}, ReplyTo: &telegram.Message{MessageID: 4},
+	}}}}
+	var got []Request
+	listenWith(t, fake, &Listener{OnText: func(_ context.Context, req Request) (Reply, error) {
+		got = append(got, req)
+		return Reply{}, nil
+	}})
+	if len(got) != 1 || got[0].ReplyTo != 4 || got[0].MessageID != 5 || !got[0].Sent.Equal(written) {
+		t.Fatalf("OnText saw %+v", got)
+	}
+}
+
+func TestLanes(t *testing.T) {
+	t.Parallel()
+	var lanes Lanes
+	hold := make(chan struct{})
+	var slow []int
+	for i := range 50 {
+		lanes.Do("slow", func() { <-hold; slow = append(slow, i) })
+	}
+	quick := make(chan struct{})
+	lanes.Do("quick", func() { close(quick) })
+	<-quick
+	close(hold)
+	lanes.Wait()
+	for i, got := range slow {
+		if got != i {
+			t.Fatalf("ran in the order %v", slow)
+		}
+	}
+	if len(slow) != 50 {
+		t.Fatalf("ran %d of 50", len(slow))
 	}
 }

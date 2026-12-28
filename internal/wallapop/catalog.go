@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 	"time"
@@ -16,6 +17,8 @@ var (
 	PathMe           = "/api/v3/users/me"
 	PathReactivate   = "/api/v3/items/%s/reactivate"
 	ReactivateMethod = "PUT"
+	PathItem         = "/api/v3/items/%s"
+	PathReserve      = "/api/v3/items/%s/reserve"
 	ItemsPageSize    = 100
 )
 
@@ -46,11 +49,13 @@ type Item struct {
 	Reserved     *Flag  `json:"reserved"`
 }
 
-func (i Item) Modified() time.Time {
-	if i.ModifiedDate == 0 {
+func (i Item) Modified() time.Time { return timeFromMillis(i.ModifiedDate) }
+
+func timeFromMillis(ms int64) time.Time {
+	if ms == 0 {
 		return time.Time{}
 	}
-	return time.UnixMilli(i.ModifiedDate)
+	return time.UnixMilli(ms)
 }
 
 func (i Item) NeedsReactivation() bool { return i.Expired != nil && i.Expired.Flag }
@@ -61,12 +66,20 @@ func (i Item) String() string {
 	return fmt.Sprintf("%s (%.0f %s)", i.Title, i.Price.Amount, i.Price.Currency)
 }
 
+type profile struct {
+	ID        string `json:"id"`
+	MicroName string `json:"micro_name"`
+}
+
+func (c *Client) me(ctx context.Context) (profile, error) {
+	var me profile
+	_, err := c.do(ctx, http.MethodGet, PathMe, nil, nil, &me)
+	return me, err
+}
+
 // Nickname is the name the profile shows, like "J G.".
 func (c *Client) Nickname(ctx context.Context) (string, error) {
-	var me struct {
-		MicroName string `json:"micro_name"`
-	}
-	_, err := c.do(ctx, "GET", PathMe, nil, nil, &me)
+	me, err := c.me(ctx)
 	return me.MicroName, err
 }
 
@@ -117,4 +130,34 @@ func decodeItems(raw json.RawMessage) ([]Item, error) {
 func (c *Client) Reactivate(ctx context.Context, itemID string) error {
 	_, err := c.do(ctx, ReactivateMethod, fmt.Sprintf(PathReactivate, itemID), nil, nil, nil)
 	return err
+}
+
+func (c *Client) Reserve(ctx context.Context, itemID string, reserved bool) error {
+	path, err := pathWithID(PathReserve, itemID)
+	if err != nil {
+		return err
+	}
+	body := struct {
+		Reserved bool `json:"reserved"`
+	}{reserved}
+	_, err = c.do(ctx, http.MethodPut, path, nil, body, nil)
+	return err
+}
+
+// DeleteItem answers ErrNotFound for a listing that was already gone.
+func (c *Client) DeleteItem(ctx context.Context, itemID string) error {
+	path, err := pathWithID(PathItem, itemID)
+	if err != nil {
+		return err
+	}
+	_, err = c.do(ctx, http.MethodDelete, path, nil, nil, nil)
+	return err
+}
+
+// pathWithID refuses an empty id, which would address the whole collection.
+func pathWithID(format, id string) (string, error) {
+	if id == "" {
+		return "", fmt.Errorf("wallapop: no id for %s", format)
+	}
+	return fmt.Sprintf(format, url.PathEscape(id)), nil
 }

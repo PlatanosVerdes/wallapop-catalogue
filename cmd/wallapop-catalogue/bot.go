@@ -2,11 +2,9 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -14,31 +12,77 @@ import (
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/commands"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/config"
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/inbox"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/reactivate"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
-// The services bot is shared, so every command carries the service's prefix.
-const prefix = "wallapop_"
-
 var errPassRunning = errors.New("Hay una pasada en marcha, prueba en un momento")
+
+// shop is what the bot does in Wallapop, for one account.
+type shop interface {
+	inbox.Reader
+	SendMessage(ctx context.Context, conv wallapop.Conversation, text string) error
+	Offers(ctx context.Context, buyerID, itemID string) ([]wallapop.Offer, error)
+	Offer(ctx context.Context, id string) (wallapop.Offer, error)
+	RejectOffer(ctx context.Context, id string) error
+	MyItems(ctx context.Context) ([]wallapop.Item, error)
+	Reactivate(ctx context.Context, itemID string) error
+	Reserve(ctx context.Context, itemID string, reserved bool) error
+	DeleteItem(ctx context.Context, itemID string) error
+}
 
 type botState struct {
 	cfg      config.Config
 	accounts []*account.Account
 	log      *slog.Logger
 	bot      *telegram.Bot
+	book     *inbox.Book
+	lanes    *commands.Lanes
 	nextRun  func(account string) time.Time
+	// wake has the watchers try now: Telegram refuses the notices until the owner presses Start.
+	wake func()
+	// passSoon brings an account's pass forward.
+	passSoon func(account int)
+	// open replaces the real client in the tests.
+	open func(ctx context.Context, account int) (shop, error)
+	// pause goes between deletions, and before trying Telegram again.
+	pause time.Duration
 
 	mu sync.Mutex
 	// items is what each account listed last, so moving around the panel does not ask again.
-	items map[int][]wallapop.Item
+	items      map[int][]wallapop.Item
+	selections map[int]*selection
+	// deleting is the last deletion confirmed in each account.
+	deleting map[int]running
 }
 
-func (b *botState) commands(listener *commands.Listener) []commands.Command {
-	b.bot = listener.Bot
+func newBotState(cfg config.Config, accounts []*account.Account, listener *commands.Listener, book *inbox.Book, nextRun func(string) time.Time) *botState {
+	b := &botState{
+		cfg:        cfg,
+		accounts:   accounts,
+		log:        listener.Log,
+		bot:        listener.Bot,
+		book:       book,
+		lanes:      &listener.Lanes,
+		nextRun:    nextRun,
+		wake:       func() {},
+		passSoon:   func(int) {},
+		pause:      2 * time.Second,
+		items:      map[int][]wallapop.Item{},
+		selections: map[int]*selection{},
+		deleting:   map[int]running{},
+	}
+	listener.Allowed = func(chat string) bool { return chat == cfg.TelegramChat }
+	listener.Commands = b.commands()
+	listener.OnText = b.onText
+	listener.OnButton = b.onButton
+	return b
+}
+
+func (b *botState) commands() []commands.Command {
 	open := func(view func() panel) func(context.Context, commands.Request) (commands.Reply, error) {
 		return func(ctx context.Context, req commands.Request) (commands.Reply, error) {
 			_, err := b.fresh(ctx, req.ChatID(), req.MessageID, view())
@@ -46,10 +90,15 @@ func (b *botState) commands(listener *commands.Listener) []commands.Command {
 		}
 	}
 	return []commands.Command{
-		{Name: prefix + "menu", Help: "Mis anuncios de Wallapop", Run: open(b.homePanel)},
-		{Name: prefix + "estado", Help: "Sesiones y última pasada", Run: open(func() panel { return b.statePanel(time.Now()) })},
+		{Name: "start", Hidden: true, Run: func(ctx context.Context, req commands.Request) (commands.Reply, error) {
+			b.wake()
+			return open(b.homePanel)(ctx, req)
+		}},
+		{Name: "menu", Help: "Mis anuncios y mensajes", Run: open(b.homePanel)},
+		{Name: "mensajes", Help: "Las últimas conversaciones", Run: b.openTalks},
+		{Name: "estado", Help: "Sesiones y última pasada", Run: open(func() panel { return b.statePanel(time.Now()) })},
 		{
-			Name: prefix + "reactivar",
+			Name: "reactivar",
 			Help: "Reactivar lo caducado ahora",
 			Run: func(ctx context.Context, req commands.Request) (commands.Reply, error) {
 				if !passing.TryLock() {
@@ -60,12 +109,14 @@ func (b *botState) commands(listener *commands.Listener) []commands.Command {
 					passing.Unlock()
 					return commands.Reply{}, err
 				}
-				go b.pass(ctx, req.ChatID(), message)
+				b.lanes.Do(lanePass, func() { b.pass(ctx, req.ChatID(), message) })
 				return commands.Reply{}, nil
 			},
 		},
 	}
 }
+
+const lanePass = "pass"
 
 // pass runs with the passing lock held and releases it. It can take half an hour, because of the
 // pauses between listings.
@@ -76,10 +127,10 @@ func (b *botState) pass(ctx context.Context, chat string, message int64) {
 		blocks = append(blocks, outcomeOf(a, onePass(ctx, b.cfg, b.accounts, a, b.log, false)))
 	}
 	b.mu.Lock()
-	b.items = nil
+	clear(b.items)
 	b.mu.Unlock()
 	p := panel{text: "♻️ <b>Reactivar</b>\n\n" + strings.Join(blocks, "\n\n"), keys: keyboard(menuRow())}
-	if err := b.show(ctx, chat, message, p); err != nil {
+	if err := b.show(context.WithoutCancel(ctx), chat, message, p); err != nil {
 		b.log.Error("could not send the pass", "err", err)
 	}
 }
@@ -146,25 +197,4 @@ func count(n int, one, many string) string {
 		return "1 " + one
 	}
 	return fmt.Sprintf("%d %s", n, many)
-}
-
-// pushUpdates takes the bot's updates from switchboard instead of polling Telegram.
-func pushUpdates(ctx context.Context, mux *http.ServeMux, listener *commands.Listener, log *slog.Logger) {
-	mux.HandleFunc("POST /telegram/update", func(w http.ResponseWriter, r *http.Request) {
-		var update telegram.Update
-		if err := json.NewDecoder(r.Body).Decode(&update); err != nil {
-			http.Error(w, "not an update", http.StatusBadRequest)
-			return
-		}
-		// Answered at once: switchboard waits only 15 s and some commands take longer.
-		go listener.Dispatch(ctx, update)
-		w.WriteHeader(http.StatusAccepted)
-	})
-	mux.HandleFunc("GET /telegram/commands", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(listener.Menu()); err != nil {
-			log.Error("could not send the commands", "err", err)
-		}
-	})
-	log.Info("bot updates come from switchboard")
 }

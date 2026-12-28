@@ -7,23 +7,19 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/account"
-	"github.com/PlatanosVerdes/wallapop-catalogue/internal/commands"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/config"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/metrics"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/reactivate"
-	"github.com/PlatanosVerdes/wallapop-catalogue/internal/server"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/session"
-	"github.com/PlatanosVerdes/wallapop-catalogue/internal/telegram"
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/wallapop"
 )
 
@@ -33,7 +29,7 @@ const usage = `wallapop-catalogue ` + "%s" + `
 
   run [--dry-run]        one pass: reactivate everything expired
   serve [--port] [--interval]
-                         the daily pass, the services bot's commands and /healthz
+                         the daily pass, the messages, the bot's commands and /healthz
   session import [--account <name>] [--replace] --cookie <value>
                          store the browser session cookie (also reads it on stdin);
                          --replace accepts another Wallapop user for that account
@@ -134,119 +130,6 @@ func cmdRun(cfg config.Config, accounts []*account.Account, log *slog.Logger, ar
 	return nil
 }
 
-func cmdServe(cfg config.Config, accounts []*account.Account, log *slog.Logger, args []string) error {
-	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	port := fs.Int("port", cfg.Port, "port for /healthz")
-	interval := fs.Duration("interval", cfg.Interval, "time between reactivation passes")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	next := newSchedule()
-	health := &server.Health{
-		Version:    buildVersion,
-		Accounts:   accounts,
-		WarnBefore: cfg.WarnBefore,
-		NextRun:    next.at,
-	}
-	mux := http.NewServeMux()
-	mux.Handle("/", health.Handler())
-	srv := &http.Server{
-		Addr:              ":" + strconv.Itoa(*port),
-		Handler:           mux,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	go func() {
-		log.Info("listening", "addr", srv.Addr, "version", buildVersion)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Error("http server stopped", "err", err)
-			stop()
-		}
-	}()
-
-	// Each account waits on its own, so a dead session does not make the others retry.
-	var wg sync.WaitGroup
-	for _, a := range accounts {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for {
-				res := scheduledPass(ctx, cfg, accounts, a, log)
-
-				// Retry soon, so a session imported by hand works in minutes, not tomorrow.
-				wait := *interval
-				if !res.OK() {
-					wait = cfg.RetryEvery
-				}
-				at := time.Now().Add(wait)
-				next.set(a.Name, at)
-				log.Info("next pass", "account", a.Name, "at", at.Format(time.RFC3339), "after_failure", !res.OK())
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(wait):
-				}
-			}
-		}()
-	}
-
-	if bot := telegram.New(cfg.TelegramToken, cfg.TelegramChat); bot.Enabled() {
-		b := &botState{cfg: cfg, accounts: accounts, log: log, nextRun: next.at}
-		listener := &commands.Listener{
-			Bot:     bot,
-			Allowed: func(chat string) bool { return chat == cfg.TelegramChat },
-			Log:     log,
-		}
-		listener.Commands = b.commands(listener)
-		listener.OnButton = b.onButton
-		if cfg.TelegramPush {
-			pushUpdates(ctx, mux, listener, log)
-		} else {
-			go func() {
-				if err := listener.Serve(ctx); err != nil {
-					log.Error("the bot stopped listening", "err", err)
-				}
-			}()
-		}
-	}
-
-	wg.Wait()
-	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return srv.Shutdown(shutdown)
-}
-
-type schedule struct {
-	mu sync.Mutex
-	by map[string]time.Time
-}
-
-func newSchedule() *schedule { return &schedule{by: map[string]time.Time{}} }
-
-func (s *schedule) set(name string, at time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.by[name] = at
-}
-
-func (s *schedule) at(name string) time.Time {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.by[name]
-}
-
-// Two passes at once would reactivate the same listing twice.
-var passing sync.Mutex
-
-func scheduledPass(ctx context.Context, cfg config.Config, accounts []*account.Account, a *account.Account, log *slog.Logger) reactivate.Result {
-	passing.Lock()
-	defer passing.Unlock()
-	return onePass(ctx, cfg, accounts, a, log, false)
-}
-
 // onePass never sends a message itself: the alert rules decide.
 func onePass(ctx context.Context, cfg config.Config, accounts []*account.Account, a *account.Account, log *slog.Logger, dryRun bool) reactivate.Result {
 	if a.Name != "" {
@@ -268,8 +151,9 @@ func onePass(ctx context.Context, cfg config.Config, accounts []*account.Account
 
 	client, err := openClient(ctx, cfg, a, log)
 	if err != nil {
-		return report(reactivate.Result{StartedAt: time.Now(), Error: err.Error(), NeedsHuman: true})
+		return report(reactivate.Result{StartedAt: time.Now(), Error: err.Error(), NeedsHuman: needsHuman(err)})
 	}
+	learnNickname(ctx, client, a.Store, log)
 
 	return report(reactivate.Run(ctx, client, reactivate.Options{
 		DryRun:    dryRun,
@@ -279,10 +163,18 @@ func onePass(ctx context.Context, cfg config.Config, accounts []*account.Account
 	}, log))
 }
 
+// errNoSession is a session file that is missing or cannot be read.
+var errNoSession = errors.New("no usable session")
+
+// needsHuman says whether only a new session can fix it.
+func needsHuman(err error) bool {
+	return errors.Is(err, wallapop.ErrUnauthorized) || errors.Is(err, errNoSession)
+}
+
 func openClient(ctx context.Context, cfg config.Config, a *account.Account, log *slog.Logger) (*wallapop.Client, error) {
 	if _, err := a.Store.Load(); err != nil {
 		log.Error("no usable session", "err", err)
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errNoSession, err)
 	}
 	client := newClient(cfg, a.Store)
 
@@ -292,7 +184,9 @@ func openClient(ctx context.Context, cfg config.Config, a *account.Account, log 
 			log.Error("the session could not be renewed", "err", err)
 			return nil, err
 		}
-		log.Info("session renewed")
+		log.Debug("session renewed")
+	}
+	if a.Store.Current().Nickname == "" {
 		learnNickname(ctx, client, a.Store, log)
 	}
 	return client, nil
@@ -312,19 +206,28 @@ func learnNickname(ctx context.Context, client *wallapop.Client, store *session.
 // push replaces the whole group, so it carries every account's last pass.
 func push(ctx context.Context, cfg config.Config, accounts []*account.Account) error {
 	var gauges []metrics.Gauge
-	used := map[string]bool{}
-	for _, a := range accounts {
-		// Profile names can repeat, and the gateway refuses a push with the same series twice.
-		label := a.Label()
-		if used[label] {
-			label = a.Name
-		}
-		used[label] = true
+	labels := seriesNames(accounts)
+	for n, a := range accounts {
+		label := labels[n]
 		if res, ok := reactivate.LoadResult(a.Dir); ok {
 			gauges = append(gauges, gaugesOf(a, label, res)...)
 		}
 	}
 	return metrics.New(cfg.Pushgateway, "wallapop-catalogue").Push(ctx, gauges)
+}
+
+// seriesNames falls back to the name in the settings: profile names can repeat, and the gateway
+// refuses a push with the same series twice.
+func seriesNames(accounts []*account.Account) []string {
+	var names []string
+	for _, a := range accounts {
+		name := a.Label()
+		if slices.Contains(names, name) {
+			name = a.Name
+		}
+		names = append(names, name)
+	}
+	return names
 }
 
 // Status: 0 fine, 1 a retry may fix it, 2 needs a human.

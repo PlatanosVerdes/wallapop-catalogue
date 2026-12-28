@@ -73,6 +73,41 @@ func TestOnePassPerAccount(t *testing.T) {
 	}
 }
 
+func TestOnlyARejectedSessionNeedsAHuman(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer http.HandlerFunc
+		lose   bool
+		human  bool
+	}{
+		"empty session": {answer: func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{}`) }, human: true},
+		"401":           {answer: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(401) }, human: true},
+		"missing file":  {answer: func(http.ResponseWriter, *http.Request) {}, lose: true, human: true},
+		"bare 403":      {answer: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(403) }},
+		"502":           {answer: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(502) }},
+		"cut":           {answer: func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			web := httptest.NewServer(tc.answer)
+			defer web.Close()
+			accounts, err := account.Open(t.TempDir(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.lose {
+				if err := accounts[0].Store.Save(session.New("a.b.c.d.e")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg := config.Config{BaseURL: web.URL, WebURL: web.URL, Scheme: "none"}
+			res := onePass(context.Background(), cfg, accounts, accounts[0], slog.New(slog.NewTextHandler(io.Discard, nil)), false)
+			if res.Error == "" || res.NeedsHuman != tc.human {
+				t.Errorf("came back as %+v", res)
+			}
+		})
+	}
+}
+
 func TestAccountsWithTheSameNameKeepTheirOwnSeries(t *testing.T) {
 	var pushed string
 	gateway := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {

@@ -2,6 +2,7 @@
 package session
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -10,7 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+
+	"github.com/PlatanosVerdes/wallapop-catalogue/internal/atomicfile"
 )
 
 var ErrMissing = errors.New("session: no session imported yet")
@@ -39,6 +43,9 @@ type Store struct {
 	path string
 	mu   sync.RWMutex
 	cur  *Session
+	// unsaved is a renewed session the disk refused, minted from the cookie in unsavedFrom.
+	unsaved     *Session
+	unsavedFrom string
 }
 
 func NewStore(dir string) *Store {
@@ -46,6 +53,8 @@ func NewStore(dir string) *Store {
 }
 
 func (s *Store) Path() string { return s.path }
+
+func (s *Store) dir() string { return filepath.Dir(s.path) }
 
 func (s *Store) Load() (*Session, error) {
 	s.mu.Lock()
@@ -73,25 +82,74 @@ func (s *Store) Load() (*Session, error) {
 }
 
 func (s *Store) Save(sess *Session) error {
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.write(sess)
+}
+
+// lock is taken on the folder, not on the file: the file is replaced on every write. It also keeps
+// out other processes, like a session import while the server runs.
+func (s *Store) lock() (unlock func(), err error) {
+	dir := s.dir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("locking %s: %w", dir, err)
+	}
+	return func() { f.Close() }, nil
+}
+
+// write needs the lock held.
+func (s *Store) write(sess *Session) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
-		return err
-	}
 	raw, err := json.MarshalIndent(sess, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
+	if err := atomicfile.Write(s.path, raw); err != nil {
+		return fmt.Errorf("saving the session: %w", err)
 	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		return err
-	}
-	s.cur = sess
+	s.cur, s.unsaved = sess, nil
 	return nil
+}
+
+func (s *Store) keepUnsaved(sess *Session, mintedFrom string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unsaved, s.unsavedFrom = sess, mintedFrom
+}
+
+// latest needs the lock held. It reads the file, not the memory: another process may have imported or
+// renewed the session. An unsaved one is saved first, unless the file has moved on from its cookie.
+func (s *Store) latest() (*Session, error) {
+	stored, err := s.Load()
+	if err != nil {
+		return nil, err
+	}
+	s.mu.RLock()
+	unsaved, from := s.unsaved, s.unsavedFrom
+	s.mu.RUnlock()
+	if unsaved == nil || stored.CookieValue != from {
+		return stored, nil
+	}
+	return unsaved, s.write(unsaved)
 }
 
 func (s *Store) AccessToken() string {
@@ -103,60 +161,81 @@ func (s *Store) AccessToken() string {
 	return s.cur.AccessToken
 }
 
-func (s *Store) SessionCookie() (string, string) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.cur == nil {
-		return DefaultCookieName, ""
-	}
-	return s.cur.CookieName, s.cur.CookieValue
+// Renewal is what the site answers when a session is renewed. An empty Cookie means it did not roll.
+type Renewal struct {
+	Access  string
+	Cookie  string
+	Expires time.Time
 }
 
-// The cookie rolls on every read, so the session lives as long as passes keep happening.
-func (s *Store) Update(access, cookie string, expires time.Time) error {
-	s.mu.RLock()
-	cur := s.cur
-	s.mu.RUnlock()
-	if cur == nil {
-		return ErrMissing
+// Renew replaces the access token the caller used, one renewal at a time: each one rolls the cookie,
+// so two at once would lose one. It mints nothing when the stored token is already another, good one.
+func (s *Store) Renew(ctx context.Context, used string, mint func(ctx context.Context, cookieName, cookieValue string) (Renewal, error)) error {
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
-	next := *cur
-	next.AccessToken = access
-	next.RenewedAt = time.Now()
-	if cookie != "" {
-		next.CookieValue = cookie
+	cur, err := s.latest()
+	if err != nil {
+		return err
 	}
-	if !expires.IsZero() {
-		next.Expires = expires
+	if cur.AccessToken != used && !cur.accessSpent() {
+		return nil
+	}
+
+	// A disk that takes no writes has to show now, not once the cookie has rolled.
+	if err := s.write(cur); err != nil {
+		return err
+	}
+	// Not cancellable: the cookie may have rolled already, and dropping the answer would lose it.
+	renewal, err := mint(context.WithoutCancel(ctx), cur.CookieName, cur.CookieValue)
+	if err != nil {
+		return err
+	}
+	next := *cur
+	next.AccessToken = renewal.Access
+	next.RenewedAt = time.Now()
+	if renewal.Cookie != "" {
+		next.CookieValue = renewal.Cookie
+	}
+	if !renewal.Expires.IsZero() {
+		next.Expires = renewal.Expires
 	}
 	next.fillFromClaims()
-	return s.Save(&next)
+	if err := s.write(&next); err != nil {
+		s.keepUnsaved(&next, cur.CookieValue)
+		return err
+	}
+	return nil
 }
 
 func (s *Store) SetNickname(name string) error {
-	cur := s.Current()
-	if cur == nil {
-		return ErrMissing
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	cur, err := s.latest()
+	if err != nil {
+		return err
 	}
 	if name == "" || name == cur.Nickname {
 		return nil
 	}
 	next := *cur
 	next.Nickname = name
-	return s.Save(&next)
+	return s.write(&next)
 }
 
-// An unreadable token is left to the API to judge.
 func (s *Store) AccessSpent() bool {
-	s.mu.RLock()
-	cur := s.cur
-	s.mu.RUnlock()
-	if cur == nil || cur.AccessToken == "" {
-		return true
-	}
-	left, ok := cur.TimeLeft()
-	return ok && left <= time.Minute
+	cur := s.Current()
+	return cur == nil || cur.accessSpent()
 }
 
 func (s *Store) Current() *Session {
@@ -206,6 +285,15 @@ func (s *Session) TimeLeft() (time.Duration, bool) {
 		return 0, false
 	}
 	return time.Until(exp), true
+}
+
+// An unreadable token is left to the API to judge.
+func (s *Session) accessSpent() bool {
+	if s.AccessToken == "" {
+		return true
+	}
+	left, ok := s.TimeLeft()
+	return ok && left <= time.Minute
 }
 
 func (s *Session) Renewable() (time.Duration, bool) {
