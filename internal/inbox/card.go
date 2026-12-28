@@ -1,6 +1,7 @@
 package inbox
 
 import (
+	"cmp"
 	"slices"
 	"time"
 )
@@ -30,52 +31,99 @@ func (p *pages) card(message int64) (Link, bool) {
 	return Link{}, false
 }
 
-// Replace ties a link that takes the place of an older message.
+// Replace ties a link that takes the place of an older message, and what hung from it.
 func (b *Book) Replace(old int64, link Link) error {
 	link.Chat.Messages = nil
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.note(func(p *pages) {
-		for i := range p.Links {
-			if l := &p.Links[i]; l.Message == old {
-				*l = Link{Message: old, Account: l.Account, Chat: l.Chat, Moved: link.Message}
+		if old != 0 && old != link.Message {
+			for i := range p.Links {
+				l := &p.Links[i]
+				if l.Message == old {
+					*l = Link{Message: old, Account: l.Account, Chat: l.Chat, Moved: link.Message}
+				}
+				if l.Moved == old {
+					l.Moved = link.Message
+				}
+				if l.Card == old {
+					l.Card = link.Message
+				}
+			}
+			for i := range p.Replies {
+				if r := &p.Replies[i]; r.Card == old {
+					r.Card = link.Message
+				}
 			}
 		}
 		p.tie(link)
 	})
 }
 
-// Latest answers the newest card of a conversation.
-func (b *Book) Latest(account, chat string) (latest Link, ok bool) {
-	for _, l := range b.Cards() {
-		if l.Account == account && l.Chat.ID == chat && l.Message > latest.Message {
-			latest, ok = l, true
+// Gone forgets the oldest deleted cards of the conversation of one that was just deleted.
+func (b *Book) Gone(message int64) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.note(func(p *pages) {
+		at := slices.IndexFunc(p.Links, func(l Link) bool { return l.Message == message })
+		if at < 0 {
+			return
+		}
+		p.Links[at].Gone = true
+		account, chat := p.Links[at].Account, p.Links[at].Chat.ID
+		var gone []int64
+		for _, l := range p.Links {
+			if l.Gone && l.Account == account && l.Chat.ID == chat {
+				gone = append(gone, l.Message)
+			}
+		}
+		slices.Sort(gone)
+		gone = gone[:max(0, len(gone)-goneKept)]
+		p.Links = slices.DeleteFunc(p.Links, func(l Link) bool { return slices.Contains(gone, l.Message) })
+	})
+}
+
+// Conversations answers a message of each of the latest ones, newest first.
+func (b *Book) Conversations(most int) []Link {
+	b.mu.Lock()
+	links := slices.Clone(b.Links)
+	b.mu.Unlock()
+	slices.SortFunc(links, func(a, b Link) int { return cmp.Compare(b.Message, a.Message) })
+	var out []Link
+	for _, l := range links {
+		if l.Chat.ID == "" || slices.ContainsFunc(out, func(o Link) bool { return o.Account == l.Account && o.Chat.ID == l.Chat.ID }) {
+			continue
+		}
+		if out = append(out, l); len(out) == most {
+			break
 		}
 	}
-	return latest, ok
+	return out
+}
+
+// Talks answers the cards of a conversation itself, oldest first. There is more than one only while an
+// older one has answers that do not fit in the next.
+func (b *Book) Talks(account, chat string) []Link {
+	cards := slices.DeleteFunc(b.Cards(), func(l Link) bool { return !l.Live || l.Account != account || l.Chat.ID != chat })
+	slices.SortFunc(cards, func(a, b Link) int { return cmp.Compare(a.Message, b.Message) })
+	return cards
 }
 
 // Cards answers the messages that can be written again.
 func (b *Book) Cards() []Link {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return slices.DeleteFunc(slices.Clone(b.Links), func(l Link) bool { return l.Text == "" && l.Offer == nil })
+	return slices.DeleteFunc(slices.Clone(b.Links), func(l Link) bool { return !l.Live && l.Text == "" && l.Offer == nil })
 }
 
-// Answers are the replies written to a card, oldest first.
+// Answers are the replies a card shows with their state, oldest first.
 func (b *Book) Answers(card int64) []Reply {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	var out []Reply
-	for _, r := range b.Replies {
-		if r.Card == 0 {
-			continue
-		}
-		if link, ok := b.card(r.Card); ok && link.Message == card {
-			out = append(out, r)
-		}
-	}
-	return out
+	return b.replies(func(r Reply) bool { return r.Card != 0 && r.Card == card && !r.Past })
+}
+
+// Written answers every reply of a conversation, whatever became of it.
+func (b *Book) Written(account, chat string) []Reply {
+	return b.replies(func(r Reply) bool { return r.Account == account && r.Chat.ID == chat })
 }
 
 // Mark changes where a reply is shown.

@@ -96,4 +96,19 @@ func TestThePassCountsTheOnesLeftAloneApart(t *testing.T) {
 		t.Error("they read as failures")
 	}
 	wants(t, outcome(reactivate.Result{Catalogue: 6, Expired: 1, Held: true}), "No he renovado nada")
+	wants(t, outcome(reactivate.Result{Catalogue: 6, Expired: 2, Reactivated: []string{"a"}, Held: true}), "1 de 2", "he parado")
+}
+
+func TestADeletedListingIsForgotten(t *testing.T) {
+	t.Parallel()
+	d, id := withItems(t, 2)
+	if err := d.accounts[1].LetGo.Set("item1", true); err != nil {
+		t.Fatal(err)
+	}
+	d.tap(t, id, "Thing <1>")
+	d.tap(t, id, "Borrar")
+	d.tap(t, id, "Sí")
+	if len(d.shops[1].items) != 1 || d.letGo(1)["item1"] {
+		t.Errorf("%d listings left, and it is remembered: %v", len(d.shops[1].items), d.letGo(1))
+	}
 }

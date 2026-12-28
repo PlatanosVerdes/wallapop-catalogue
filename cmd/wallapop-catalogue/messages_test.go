@@ -34,6 +34,8 @@ type fakeShop struct {
 	fail    map[string]error // by listing, or by method
 	did     []string
 	sending chan struct{}
+	// said is what was written in each conversation, oldest first.
+	said map[string][]wallapop.ChatMessage
 	// deleting holds the deletions until it is closed, and onDelete runs in each.
 	deleting chan struct{}
 	onDelete func()
@@ -67,7 +69,23 @@ func (s *fakeShop) SendMessage(_ context.Context, c wallapop.Conversation, text 
 	if s.sending != nil {
 		<-s.sending
 	}
-	return s.act("send", c.ID+": "+text)
+	if err := s.act("send", c.ID+": "+text); err != nil {
+		return err
+	}
+	s.say(c.ID, wallapop.ChatMessage{Mine: true, Kind: "text", Text: text, At: time.Now()})
+	return nil
+}
+
+// say answers what there was before.
+func (s *fakeShop) say(chat string, messages ...wallapop.ChatMessage) []wallapop.ChatMessage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.said == nil {
+		s.said = map[string][]wallapop.ChatMessage{}
+	}
+	before := slices.Clone(s.said[chat])
+	s.said[chat] = append(s.said[chat], messages...)
+	return before
 }
 
 func (s *fakeShop) Offers(context.Context, string, string) ([]wallapop.Offer, error) {
@@ -431,20 +449,20 @@ func TestLongMessagesFitTelegram(t *testing.T) {
 	chat := talkOf("c")
 	chat.With, chat.Item = strings.Repeat("😀", 500), strings.Repeat("&", 500)
 	long := inbox.Notice{Kind: inbox.Message, Chat: chat, Messages: texts(strings.Repeat("😀", 5000), "second", strings.Repeat("x", 2990), "y")}
-	total := 0
-	for len(long.Messages) > 0 {
-		told, err := d.tell(context.Background(), 0, long)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if size := telegram.Size(strings.ReplaceAll(d.phone.last(t).text, "&amp;", "&")); size > telegram.TextLimit {
-			t.Errorf("a notice of %d", size)
-		}
-		long.Messages = long.Messages[told:]
-		total++
+	for range 26 {
+		long.Messages = append(long.Messages, texts(strings.Repeat("z", 500))...)
 	}
-	if total != 2 {
-		t.Errorf("sent in %d notices, want 2", total)
+	told, err := d.tell(context.Background(), 0, long)
+	if err != nil || told != 30 || d.phone.count() != 1 {
+		t.Fatalf("told %d in %d cards: %v", told, d.phone.count(), err)
+	}
+	m := d.phone.last(t)
+	if size := visibleSize(m.text); size > telegram.TextLimit {
+		t.Errorf("a notice of %d", size)
+	}
+	wants(t, m.text, "😀…", "\nsecond\n", "x…\ny\n", "z…\n<i>Sigue en la conversación</i>")
+	if got := strings.Count(m.text, "z…"); got != 26 {
+		t.Errorf("%d of the 26 last ones", got)
 	}
 }
 
@@ -765,18 +783,15 @@ func TestRepliesCutShortByAStop(t *testing.T) {
 	d.settleUnfinished()
 	d.tellPending(context.Background())
 	d.lanes.Wait()
-	if p.count() != 2 || len(d.shops[0].done()) != 0 {
+	if p.count() != 1 || len(d.shops[0].done()) != 0 {
 		t.Fatalf("told %d, did %v", p.count(), d.shops[0].done())
 	}
-	for id := int64(1000); id < 1002; id++ {
-		m := p.message(id)
-		switch {
-		case strings.Contains(m.text, "text 1"):
-			wants(t, m.text, "no lo ha recibido")
-			d.tap(t, id, "Enviar ahora")
-		case m.has("Enviar ahora"):
-			t.Errorf("offers to repeat what may have been sent: %s", m.text)
-		}
+	m := p.last(t)
+	wants(t, m.text, "text 1\n⏳ Me he reiniciado", "no lo ha recibido", "text 2\n❓", "puede haberse enviado o no")
+	// Only what was not sent can be repeated.
+	d.tap(t, m.id, "Enviar ahora")
+	if d.phone.last(t).has("Enviar ahora") {
+		t.Error("offers to repeat what may have been sent")
 	}
 	if got := d.shops[0].done(); !slices.Equal(got, []string{"send c: text 1"}) {
 		t.Errorf("sent %v", got)

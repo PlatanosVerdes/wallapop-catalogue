@@ -119,12 +119,11 @@ func stateOf(offer wallapop.Offer) string {
 const laneOffers = "offers"
 
 // recheckOffers settles the offers of a conversation that are no longer pending, now that there is
-// something new in it.
-func (b *botState) recheckOffers(ctx context.Context, n int, chat string) {
+// something new in it, told in the given message.
+func (b *botState) recheckOffers(ctx context.Context, n int, chat string, newest int64) {
 	account := b.accounts[n].Name
-	newest, _ := b.book.Latest(account, chat)
 	for _, link := range b.book.Cards() {
-		if link.Offer == nil || link.Account != account || link.Chat.ID != chat || link.Message == newest.Message || ctx.Err() != nil {
+		if link.Offer == nil || link.Account != account || link.Chat.ID != chat || link.Message == newest || ctx.Err() != nil {
 			continue
 		}
 		call, cancel := context.WithTimeout(ctx, callLimit)
@@ -150,12 +149,10 @@ func (b *botState) expireOffers(ctx context.Context, now time.Time) {
 	}
 }
 
-// settleSeen settles an offer nobody pressed, unless that has just happened.
+// settleSeen settles an offer nobody pressed.
 func (b *botState) settleSeen(ctx context.Context, seen inbox.Link, icon, outcome string) {
-	link, ok := b.book.Card(seen.Message)
-	n, known := b.accountNamed(seen.Account)
-	if ok && known && link.Offer != nil && link.Offer.ID == seen.Offer.ID {
-		b.redraw(ctx, b.settled(n, link, icon, outcome), softly)
+	if n, ok := b.accountNamed(seen.Account); ok {
+		b.redrawOffer(ctx, seen.Message, seen.Offer.ID, softly, func(link inbox.Link) inbox.Link { return b.settled(n, link, icon, outcome) })
 	}
 }
 
@@ -170,7 +167,7 @@ func (b *botState) onOffer(ctx context.Context, n int, link inbox.Link, verb str
 		return "Esa oferta ya está resuelta", nil
 	}
 	if verb == pressOfferShow {
-		b.redraw(ctx, link, firmly)
+		b.redrawOffer(ctx, link.Message, link.Offer.ID, firmly, func(link inbox.Link) inbox.Link { return link })
 		return "", nil
 	}
 
@@ -178,6 +175,9 @@ func (b *botState) onOffer(ctx context.Context, n int, link inbox.Link, verb str
 	call, cancel := context.WithTimeout(context.WithoutCancel(ctx), callLimit)
 	defer cancel()
 	shown := *link.Offer
+	settle := func(icon, outcome string) {
+		b.redrawOffer(ctx, link.Message, shown.ID, firmly, func(link inbox.Link) inbox.Link { return b.settled(n, link, icon, outcome) })
+	}
 	shop, err := b.shop(call, n)
 	if err != nil {
 		b.log.Error("could not read an offer", "err", err)
@@ -186,32 +186,36 @@ func (b *botState) onOffer(ctx context.Context, n int, link inbox.Link, verb str
 	offer, err := shop.Offer(call, shown.ID)
 	switch {
 	case errors.Is(err, wallapop.ErrNotFound):
-		b.redraw(ctx, b.settled(n, link, "💶", "Ya no está."), firmly)
+		settle("💶", "Ya no está.")
 		return "La oferta ya no está", nil
 	case err != nil:
 		b.log.Error("could not read an offer", "err", err)
 		return "No he podido leer la oferta, prueba otra vez", nil
 	case !sameOffer(shown, offer):
-		link.Offer = nil
-		link.Text = b.offerText(n, link)
-		b.redraw(ctx, link, firmly)
+		b.redrawOffer(ctx, link.Message, shown.ID, firmly, func(link inbox.Link) inbox.Link {
+			link.Offer = nil
+			link.Text = b.offerText(n, link)
+			return link
+		})
 		return "La oferta ha cambiado, mírala en Wallapop", nil
 	case offer.Status != wallapop.OfferPending:
-		b.redraw(ctx, b.settled(n, link, "💶", stateOf(offer)), firmly)
+		settle("💶", stateOf(offer))
 		return "La oferta ya no está pendiente", nil
 	case verb == pressOfferReject:
-		b.cover(ctx, link, b.confirmReject(n, link))
+		b.coverOffer(ctx, link.Message, shown.ID, func(link inbox.Link) panel { return b.confirmReject(n, link) })
 		return "", nil
 	}
 
 	if err := shop.RejectOffer(call, offer.ID); err != nil {
 		b.log.Error("could not reject an offer", "err", err)
-		p, _, _ := b.render(link, b.book.Answers(link.Message))
-		p.text = "⚠️ <b>No me consta que se haya rechazado:</b> " + reason(err) + ".\n\n" + p.text
-		b.cover(ctx, link, p)
+		b.coverOffer(ctx, link.Message, shown.ID, func(link inbox.Link) panel {
+			p, _, _ := b.render(link, b.book.Answers(link.Message))
+			p.text = "⚠️ <b>No me consta que se haya rechazado:</b> " + reason(err) + ".\n\n" + p.text
+			return p
+		})
 		return "No me consta que se haya rechazado", nil
 	}
-	b.redraw(ctx, b.settled(n, link, "❌", "Ha quedado rechazada."), firmly)
+	settle("❌", "Ha quedado rechazada.")
 	return "Oferta rechazada", nil
 }
 

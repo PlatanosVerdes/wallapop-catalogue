@@ -322,7 +322,7 @@ func TestEveryButtonFits(t *testing.T) {
 	sel := newSelection(d.shops[1].items)
 	sel.ticked["item0"] = true
 	for name, p := range map[string]panel{
-		"home": d.homePanel(t.Context()), "talks": d.talksPanel(1, []wallapop.Conversation{chat}), "talk": d.talkPanel(1, chat, sel.at),
+		"home": d.homePanel(t.Context()), "talks": d.talksPanel(1, []wallapop.Conversation{chat}), "talk": d.talkPanel(1, chat, 0, sel.at),
 		"account": d.accountPanel(1, d.shops[1].items), "item": itemPanel(1, d.shops[1].items[0], false, nil),
 		"pick": d.pickPanel(1, *sel), "confirm": d.confirmDelete(1, *sel),
 		"card": {keys: d.cardKeys(inbox.Link{Message: 1, Chat: chat, URL: chatsURL, Offer: &wallapop.Offer{}},

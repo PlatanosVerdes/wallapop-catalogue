@@ -49,7 +49,7 @@ var passPanel = panel{text: "♻️ Reactivando lo caducado…\n<i>Con varios pu
 // fresh deletes the person's message and the old panel, and sends the panel anew at the bottom.
 func (b *botState) fresh(ctx context.Context, chat string, theirs int64, p panel) (int64, error) {
 	b.leaveMenuPrompt(ctx)
-	b.lanes.Do(laneTidy, func() { b.sweep(ctx, time.Now(), 0) })
+	b.lanes.Do(laneTidy, func() { b.sweep(ctx, time.Now()) })
 	bot := b.bot.To(chat)
 	_ = bot.Delete(ctx, theirs)
 	_ = bot.Delete(ctx, b.panelID())
@@ -90,7 +90,7 @@ func (b *botState) setPanelID(id int64) {
 }
 
 func (b *botState) onButton(ctx context.Context, press commands.Press) (string, *telegram.Keyboard, error) {
-	b.sweep(ctx, time.Now(), press.Message.MessageID)
+	b.sweep(ctx, time.Now())
 	if press.Message.MessageID == b.panelID() {
 		b.leaveMenuPrompt(ctx)
 	}
@@ -102,8 +102,13 @@ func (b *botState) onPanel(ctx context.Context, press commands.Press, view strin
 	message := press.Message.MessageID
 	show := func(p panel) error { return b.show(ctx, press.Chat, message, p) }
 
-	if fields := strings.Fields(view); len(fields) > 0 && fields[0] == viewVacation {
-		return b.onVacation(ctx, press, fields[1:])
+	if fields := strings.Fields(view); len(fields) > 0 {
+		switch fields[0] {
+		case viewVacation:
+			return b.onVacation(ctx, press, fields[1:])
+		case viewLoose:
+			return b.onLoose(ctx, press, fields[1:])
+		}
 	}
 	verb, rest := view, ""
 	if at := strings.IndexByte(view, ':'); at >= 0 {
@@ -132,14 +137,15 @@ func (b *botState) onPanel(ctx context.Context, press commands.Press, view strin
 		if verb == viewList {
 			return "", show(b.talksPanel(n, talks))
 		}
-		chat, ok := findTalk(talks, id)
+		ref, page := pageOf(id)
+		chat, ok := findTalk(talks, ref)
 		if !ok {
 			return "Esa conversación ya no está entre las últimas", show(b.talksPanel(n, talks))
 		}
 		if verb == viewWrite {
 			return "", b.ask(ctx, n, chat, 0)
 		}
-		return "", show(b.talkPanel(n, chat, time.Now()))
+		return "", show(b.talkPanel(n, chat, page, time.Now()))
 	case viewHome:
 		return "", show(b.homePanel(ctx))
 	case viewState:
@@ -255,11 +261,13 @@ func (b *botState) shop(ctx context.Context, n int) (shop, error) {
 }
 
 func (b *botState) load(ctx context.Context, n int) ([]wallapop.Item, error) {
-	shop, err := b.shop(ctx, n)
-	if err != nil {
-		return nil, err
-	}
-	items, err := shop.MyItems(ctx)
+	items, err := bounded(ctx, b, readLimit, func(ctx context.Context) ([]wallapop.Item, error) {
+		shop, err := b.shop(ctx, n)
+		if err != nil {
+			return nil, err
+		}
+		return shop.MyItems(ctx)
+	})
 	if err != nil {
 		return nil, err
 	}

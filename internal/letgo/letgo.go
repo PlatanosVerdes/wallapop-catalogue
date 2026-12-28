@@ -12,17 +12,24 @@ import (
 	"github.com/PlatanosVerdes/wallapop-catalogue/internal/atomicfile"
 )
 
-// holdFor is a little under a day, so the next daily pass is not held too.
-const holdFor = 23 * time.Hour
+const (
+	// holdFor is a little under a day, so the next daily pass is not held too.
+	holdFor = 23 * time.Hour
+	// kept is far more than an account can have. They are not dropped for missing in the catalogue: it
+	// may come short, and the listing would be renewed.
+	kept = 500
+)
 
 type List struct {
 	path string
 	mu   sync.Mutex
+	// unsaved is what the disk did not take.
+	unsaved *saved
 }
 
 type saved struct {
 	IDs []string `json:"ids"`
-	// LostAt is when the list could not be read, and Told whether the owner knows.
+	// LostAt is when the list could not be read, and later when the owner was told.
 	LostAt time.Time `json:"lost_at,omitzero"`
 	Told   bool      `json:"told,omitempty"`
 }
@@ -37,81 +44,79 @@ type State struct {
 
 func Open(dir string) *List { return &List{path: filepath.Join(dir, "let_expire.json")} }
 
-func (l *List) load() (saved, error) {
+func (l *List) load() saved {
+	if l.unsaved != nil {
+		return *l.unsaved
+	}
 	s, err := atomicfile.LoadJSON[saved](l.path)
-	if err == nil {
-		return s, nil
+	if err == nil && !l.onlyAside() {
+		return s
 	}
 	s = saved{LostAt: time.Now()}
-	if failed := atomicfile.SaveJSON(l.path, s); failed != nil {
-		// Back in its place, or the next read would take the list for empty.
-		return saved{}, errors.Join(err, failed, os.Rename(l.path+atomicfile.Unreadable, l.path))
-	}
-	return s, nil
+	_ = l.save(s, true)
+	return s
 }
 
-// State is held when it answers an error. A nil list has nothing in it.
-func (l *List) State() (State, error) {
+// onlyAside is a list moved aside by a run that stopped before noting it.
+func (l *List) onlyAside() bool {
+	_, err := os.Stat(l.path)
+	_, aside := os.Stat(l.path + atomicfile.Unreadable)
+	return errors.Is(err, os.ErrNotExist) && aside == nil
+}
+
+// save keeps in memory what has already happened when the disk does not take it.
+func (l *List) save(s saved, happened bool) error {
+	err := atomicfile.SaveJSON(l.path, s)
+	switch {
+	case err == nil:
+		l.unsaved = nil
+	case happened:
+		l.unsaved = &s
+	}
+	return err
+}
+
+// State of a nil list has nothing in it.
+func (l *List) State() State {
 	if l == nil {
-		return State{}, nil
+		return State{}
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	s, err := l.load()
-	if err != nil {
-		return State{Held: true}, err
-	}
+	s := l.load()
+	lost := !s.LostAt.IsZero()
 	state := State{
 		IDs:    map[string]bool{},
-		Held:   !s.LostAt.IsZero() && time.Since(s.LostAt) < holdFor,
-		Untold: !s.LostAt.IsZero() && !s.Told,
+		Held:   lost && (!s.Told || time.Since(s.LostAt) < holdFor),
+		Untold: lost && !s.Told,
 	}
 	for _, id := range s.IDs {
 		state.IDs[id] = true
 	}
-	return state, nil
-}
-
-func (l *List) change(edit func(*saved) bool) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	s, err := l.load()
-	if err != nil {
-		return err
-	}
-	if !edit(&s) {
-		return nil
-	}
-	return atomicfile.SaveJSON(l.path, s)
+	return state
 }
 
 // Set lets a listing expire, or has it renewed again.
 func (l *List) Set(id string, let bool) error {
-	return l.change(func(s *saved) bool {
-		if slices.Contains(s.IDs, id) == let {
-			return false
-		}
-		if let {
-			s.IDs = append(s.IDs, id)
-		} else {
-			s.IDs = slices.DeleteFunc(s.IDs, func(other string) bool { return other == id })
-		}
-		return true
-	})
-}
-
-// Forget drops the listings that no longer exist. An empty catalogue is not believed.
-func (l *List) Forget(catalogue map[string]bool) error {
-	if l == nil || len(catalogue) == 0 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s := l.load()
+	if slices.Contains(s.IDs, id) == let {
 		return nil
 	}
-	return l.change(func(s *saved) bool {
-		before := len(s.IDs)
-		s.IDs = slices.DeleteFunc(s.IDs, func(id string) bool { return !catalogue[id] })
-		return len(s.IDs) != before
-	})
+	s.IDs = slices.DeleteFunc(slices.Clone(s.IDs), func(other string) bool { return other == id })
+	if let {
+		s.IDs = append(s.IDs, id)
+		s.IDs = s.IDs[max(0, len(s.IDs)-kept):]
+	}
+	return l.save(s, false)
 }
 
+// Told starts the time the owner has to choose again.
 func (l *List) Told() error {
-	return l.change(func(s *saved) bool { s.Told = true; return true })
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s := l.load()
+	s.Told, s.LostAt = true, time.Now()
+	return l.save(s, true)
 }

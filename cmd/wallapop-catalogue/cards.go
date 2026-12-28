@@ -22,9 +22,8 @@ const (
 	pressStop   = "stop"
 	// pressAgain is followed by the reply to send, except in messages of older versions.
 	pressAgain = "again"
+	pressTalk  = "talk"
 
-	// answersShown is how many sent answers stay in a card. Those not sent always do.
-	answersShown = 3
 	// outcomeRoom is kept for how each answer under way may end.
 	outcomeRoom = 500
 )
@@ -43,11 +42,14 @@ const (
 
 var errNoRoom = errors.New("the card has no room")
 
-// contentOf is what a card says above the answers, empty when it cannot be known.
+// contentOf is what a card says above the messages, empty when it cannot be known.
 func (b *botState) contentOf(link inbox.Link) string {
-	switch n, ok := b.accountNamed(link.Account); {
-	case link.Said != "":
-		return link.Text + "\n\n" + link.Said
+	n, ok := b.accountNamed(link.Account)
+	switch {
+	case link.Live && ok:
+		return "💬 " + bold(personOf(link.Chat)) + "\n" + b.about(n, link.Chat)
+	case link.Live:
+		return "💬 " + bold(personOf(link.Chat))
 	case link.Text == "" && link.Offer != nil && ok:
 		return b.offerText(n, link)
 	}
@@ -67,25 +69,30 @@ func answerBlock(r inbox.Reply) string {
 
 // render answers also which answers the card shows, and whether it fits in a message.
 func (b *botState) render(link inbox.Link, answers []inbox.Reply) (p panel, shown []inbox.Reply, fits bool) {
-	shown = slices.DeleteFunc(slices.Clone(answers), func(r inbox.Reply) bool { return r.Apart })
-	content := b.contentOf(link)
+	content, earlier := b.contentOf(link), link.Earlier
+	entries := entriesOf(link, answers)
 	for {
-		text, room, sent := content, 0, 0
-		for _, r := range shown {
-			text += answerBlock(r)
-			if !r.State.Settled() {
-				room += outcomeRoom
+		text, room := content, 0
+		if earlier {
+			text += "\n\n<i>Hay mensajes anteriores</i>"
+		}
+		text += exchange(personOf(link.Chat), entries)
+		shown = nil
+		for _, e := range entries {
+			if e.reply == nil {
+				continue
 			}
-			if r.State == inbox.Sent {
-				sent++
+			shown = append(shown, *e.reply)
+			if !e.reply.State.Settled() {
+				room += outcomeRoom
 			}
 		}
 		fits = visibleSize(text)+room <= telegram.TextLimit
-		oldest := slices.IndexFunc(shown, func(r inbox.Reply) bool { return r.State == inbox.Sent && r.Told })
-		if (fits && sent <= answersShown) || oldest < 0 || oldest == len(shown)-1 {
+		oldest := slices.IndexFunc(entries, func(e entry) bool { return !e.must() })
+		if (fits && len(entries) <= cardMessages) || oldest < 0 || oldest == len(entries)-1 {
 			return panel{text: text, keys: b.cardKeys(link, shown)}, shown, fits
 		}
-		shown = slices.Delete(shown, oldest, oldest+1)
+		entries, earlier = slices.Delete(entries, oldest, oldest+1), true
 	}
 }
 
@@ -124,7 +131,10 @@ func (b *botState) cardKeys(link inbox.Link, answers []inbox.Reply) *telegram.Ke
 	if asking, ok := b.book.Card(b.book.OpenPrompt()); ok && asking.Message == link.Message {
 		talk = nav("✖️ Cancelar", pressStop)
 	}
-	keys.Rows = append(keys.Rows, append([]telegram.Button{talk}, openButtons(link.Chat.ItemSlug)...))
+	keys.Rows = append(keys.Rows, []telegram.Button{talk, nav("📜 Ver conversación", pressTalk)})
+	if open := openButtons(link.Chat.ItemSlug); open != nil {
+		keys.Rows = append(keys.Rows, open)
+	}
 	return keys
 }
 
@@ -177,35 +187,45 @@ func (b *botState) settleCard(ctx context.Context, id int64, link inbox.Link) {
 	bot := b.bot.To(b.cfg.TelegramChat)
 	if bot.Delete(ctx, old) != nil {
 		_ = bot.EditKeys(ctx, old, nil)
-	}
-}
-
-// redraw only logs a failure: what the card would say has already happened.
-func (b *botState) redraw(ctx context.Context, link inbox.Link, how placing) {
-	b.cards.Lock()
-	defer b.cards.Unlock()
-	b.tie(link.Message, link)
-	if _, err := b.putCard(ctx, link, b.book.Answers(link.Message), how, 0); err != nil {
-		b.log.Error("could not show how something went", "err", err)
-	}
-}
-
-// cover shows something else in a card for a moment.
-func (b *botState) cover(ctx context.Context, link inbox.Link, p panel) {
-	b.cards.Lock()
-	defer b.cards.Unlock()
-	id, err := b.place(ctx, link.Message, 0, p)
-	if err != nil {
-		b.log.Error("could not show how something went", "err", err)
 		return
 	}
-	b.settleCard(ctx, id, link)
+	if err := b.book.Gone(old); err != nil {
+		b.log.Error("could not forget a deleted card", "err", err)
+	}
 }
 
-// unanswered is the latest card of a conversation, while nobody has answered it.
-func (b *botState) unanswered(account, chat string) (inbox.Link, bool) {
-	link, ok := b.book.Latest(account, chat)
-	return link, ok && link.Said != "" && len(b.book.Answers(link.Message)) == 0
+// drawOffer draws the card of an offer as it is now: it may have moved, been answered or been settled
+// since it was read. It only logs a failure, because what the card would say has already happened.
+func (b *botState) drawOffer(ctx context.Context, message int64, offer string, draw func(inbox.Link) error) {
+	b.cards.Lock()
+	defer b.cards.Unlock()
+	link, ok := b.book.Card(message)
+	if !ok || link.Offer == nil || link.Offer.ID != offer {
+		return
+	}
+	if err := draw(link); err != nil {
+		b.log.Error("could not show how an offer went", "err", err)
+	}
+}
+
+func (b *botState) redrawOffer(ctx context.Context, message int64, offer string, how placing, change func(inbox.Link) inbox.Link) {
+	b.drawOffer(ctx, message, offer, func(link inbox.Link) error {
+		link = change(link)
+		b.tie(link.Message, link)
+		_, err := b.putCard(ctx, link, b.book.Answers(link.Message), how, 0)
+		return err
+	})
+}
+
+// coverOffer shows something else in the card for a moment.
+func (b *botState) coverOffer(ctx context.Context, message int64, offer string, with func(inbox.Link) panel) {
+	b.drawOffer(ctx, message, offer, func(link inbox.Link) error {
+		id, err := b.place(ctx, link.Message, 0, with(link))
+		if err == nil {
+			b.settleCard(ctx, id, link)
+		}
+		return err
+	})
 }
 
 // ask opens a prompt, the only one at a time. Card is 0 when it comes from the menu.
@@ -340,21 +360,23 @@ func (b *botState) tellInCard(ctx context.Context, r inbox.Reply, how placing) (
 	if card, ok := b.book.Card(r.Card); ok {
 		return b.putCard(ctx, card, b.book.Answers(card.Message), how, 0)
 	}
-	link, waiting := b.unanswered(r.Account, r.Chat.ID)
-	if !waiting {
-		link = inbox.Link{Account: r.Account, Chat: r.Chat, Text: "💬 " + bold(personOf(r.Chat))}
-		if n, ok := b.accountNamed(r.Account); ok {
-			link.Text += "\n" + b.about(n, r.Chat)
+	cards := b.book.Talks(r.Account, r.Chat.ID)
+	if len(cards) == 0 {
+		id, err := b.putCard(ctx, inbox.Link{Account: r.Account, Chat: r.Chat, Live: true}, []inbox.Reply{r}, loudly, 0)
+		if err == nil {
+			b.showIn(r.Message, id)
 		}
+		return id, err
 	}
-	id, err := b.putCard(ctx, link, []inbox.Reply{r}, loudly, 0)
-	if err != nil {
-		return 0, err
-	}
-	if err := b.book.Mark(r.Message, func(r *inbox.Reply) { r.Card = id }); err != nil {
+	card := cards[len(cards)-1]
+	b.showIn(r.Message, card.Message)
+	return b.putCard(ctx, card, b.book.Answers(card.Message), loudly, 0)
+}
+
+func (b *botState) showIn(reply, card int64) {
+	if err := b.book.Mark(reply, func(r *inbox.Reply) { r.Card = card }); err != nil {
 		b.log.Error("could not save where a reply is told", "err", err)
 	}
-	return id, nil
 }
 
 // tellApart hangs how a reply ended from what the owner wrote.
@@ -399,14 +421,14 @@ func (b *botState) tie(message int64, link inbox.Link) {
 	}
 }
 
-// litterFor is how long a hint stays when nothing else happens.
+// litterFor is how long an unknown command stays when nothing else happens.
 const litterFor = time.Minute
 
 const laneTidy = "tidy"
 
-// hint answers something that leads nowhere. Both messages go away with the next action.
-func (b *botState) hint(ctx context.Context, theirs int64, text string, keys *telegram.Keyboard) {
-	id, err := b.bot.To(b.cfg.TelegramChat).Send(context.WithoutCancel(ctx), text, keys)
+// hint answers a command that does not exist. Both messages go away with the next action.
+func (b *botState) hint(ctx context.Context, theirs int64, text string) {
+	id, err := b.bot.To(b.cfg.TelegramChat).Send(context.WithoutCancel(ctx), text, nil)
 	if err != nil {
 		b.log.Error("could not send a hint", "err", err)
 		return
@@ -416,19 +438,13 @@ func (b *botState) hint(ctx context.Context, theirs int64, text string, keys *te
 	}
 }
 
-// sweep deletes the hints from before then. One whose button was pressed becomes the menu.
-func (b *botState) sweep(ctx context.Context, before time.Time, pressed int64) {
+// sweep deletes the hints from before then.
+func (b *botState) sweep(ctx context.Context, before time.Time) {
 	litter, err := b.book.TakeLitter(before)
 	if err != nil {
 		b.log.Error("could not save what was deleted", "err", err)
 	}
-	bot := b.bot.To(b.cfg.TelegramChat)
 	for _, id := range litter {
-		if id == pressed {
-			_ = bot.Delete(ctx, b.panelID())
-			b.setPanelID(id)
-			continue
-		}
-		_ = bot.Delete(ctx, id)
+		_ = b.bot.To(b.cfg.TelegramChat).Delete(ctx, id)
 	}
 }

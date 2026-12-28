@@ -231,18 +231,12 @@ func (b *botState) reserve(ctx context.Context, n int, id string, reserved bool)
 }
 
 // letGo is what the owner lets expire in an account.
-func (b *botState) letGo(n int) map[string]bool {
-	state, err := b.accounts[n].LetGo.State()
-	if err != nil {
-		b.log.Error("could not read what to let expire", "err", err)
-	}
-	return state.IDs
-}
+func (b *botState) letGo(n int) map[string]bool { return b.accounts[n].LetGo.State().IDs }
 
 // tellLost says once that the list of what to let expire was lost.
 func (b *botState) tellLost(ctx context.Context) {
 	for _, a := range b.accounts {
-		if state, err := a.LetGo.State(); err != nil || !state.Untold {
+		if !a.LetGo.State().Untold {
 			continue
 		}
 		title := "⚠️ <b>He perdido la lista de los anuncios que dejas caducar</b>"
@@ -262,12 +256,13 @@ func (b *botState) tellLost(ctx context.Context) {
 
 // itemActions answers nil when Wallapop does not say.
 func (b *botState) itemActions(ctx context.Context, n int, id string) wallapop.Actions {
-	shop, err := b.shop(ctx, n)
-	if err != nil {
-		b.log.Error("could not read what a listing allows", "err", err)
-		return nil
-	}
-	actions, err := shop.ItemActions(ctx, id)
+	actions, err := bounded(ctx, b, menuLimit, func(ctx context.Context) (wallapop.Actions, error) {
+		shop, err := b.shop(ctx, n)
+		if err != nil {
+			return nil, err
+		}
+		return shop.ItemActions(ctx, id)
+	})
 	if err != nil {
 		b.log.Error("could not read what a listing allows", "id", id, "err", err)
 		return nil

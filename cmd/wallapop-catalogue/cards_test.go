@@ -19,7 +19,15 @@ import (
 
 func (d *desk) says(t *testing.T, chat string, list ...string) shown {
 	t.Helper()
-	return d.notice(t, 0, inbox.Notice{Kind: inbox.Message, Chat: talkOf(chat), Messages: texts(list...)})
+	return d.notice(t, 0, d.newIn(chat, list...))
+}
+
+func (d *desk) newIn(chat string, list ...string) inbox.Notice {
+	messages := texts(list...)
+	for i := range messages {
+		messages[i].At = time.Now()
+	}
+	return inbox.Notice{Kind: inbox.Message, Chat: talkOf(chat), Messages: messages, Before: d.shops[0].say(chat, messages...)}
 }
 
 // expectChat checks how many messages are left and which of the owner's were deleted.
@@ -151,10 +159,11 @@ func TestAnotherMessageMovesTheCardDown(t *testing.T) {
 	wants(t, d.phone.message(second.id).text, "three\n\n↩️ <b>Tú</b>\nhello\n✅ Enviado")
 
 	third := d.says(t, "c", "four")
-	if strings.Contains(third.text, "one") || d.phone.message(second.id).gone {
-		t.Errorf("an answered card moved: %s", third.text)
+	wants(t, third.text, "one\ntwo\nthree\n\n↩️ <b>Tú</b>\nhello\n\n💬 <b>Ana &lt;3</b>\nfour")
+	if !d.phone.message(second.id).gone || strings.Contains(third.text, "Enviado") {
+		t.Errorf("the chat is %+v", d.phone.alive())
 	}
-	d.expectChat(t, 3, 7)
+	d.expectChat(t, 2, 7)
 }
 
 func TestACardIsNotLostWhenItCannotMove(t *testing.T) {
@@ -174,21 +183,24 @@ func TestACardIsNotLostWhenItCannotMove(t *testing.T) {
 		d := newDesk(t)
 		card := d.says(t, "c", "one")
 		d.phone.set(func(p *phone) { p.status = http.StatusBadGateway })
-		if told, err := d.tell(t.Context(), 0, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("two")}); err == nil || told != 0 {
+		notice := d.newIn("c", "two")
+		if told, err := d.tell(t.Context(), 0, notice); err == nil || told != 0 {
 			t.Errorf("told %d, %v", told, err)
 		}
 		d.phone.set(func(p *phone) { p.status = 0 })
 		if d.phone.message(card.id).gone {
 			t.Error("the card was deleted")
 		}
-		wants(t, d.says(t, "c", "two").text, "one\ntwo")
+		wants(t, d.notice(t, 0, notice).text, "one\ntwo")
 	})
 	t.Run("too long", func(t *testing.T) {
 		t.Parallel()
 		d := newDesk(t)
-		d.says(t, "c", strings.Repeat("&", 2000))
-		d.says(t, "c", strings.Repeat("&", 2000))
-		d.expectChat(t, 2)
+		for range 3 {
+			d.says(t, "c", strings.Repeat("&", 2990))
+		}
+		wants(t, d.phone.last(t).text, "Hay mensajes anteriores", strings.Repeat("&amp;", 2990))
+		d.expectChat(t, 1)
 	})
 	t.Run("too old to delete", func(t *testing.T) {
 		t.Parallel()
@@ -369,9 +381,8 @@ func TestHintsGoAway(t *testing.T) {
 		dir, p := t.TempDir(), &phone{}
 		d := openDesk(t, dir, p)
 		card := d.says(t, "c", "hi")
-		d.reply(7, 0, "loose")
-		d.l.Handle(t.Context(), telegram.Update{Message: &telegram.Message{MessageID: 8, Text: "/nonsense", Chat: telegram.Chat{ID: 42}}})
-		d.lanes.Wait()
+		d.reply(7, 0, "/nonsense")
+		d.reply(8, 0, "/another@catapopbot")
 		wants(t, p.last(t).text, "No conozco ese comando")
 		d.expectChat(t, 3)
 		return d, p, dir, card
@@ -397,34 +408,124 @@ func TestHintsGoAway(t *testing.T) {
 		t.Parallel()
 		_, p, dir, _ := start(t)
 		d := openDesk(t, dir, p)
-		d.sweep(t.Context(), time.Now().Add(-litterFor), 0)
+		d.sweep(t.Context(), time.Now().Add(-litterFor))
 		d.expectChat(t, 3)
-		d.sweep(t.Context(), time.Now(), 0)
+		d.sweep(t.Context(), time.Now())
 		d.expectChat(t, 1, 7, 8)
 	})
 	t.Run("once, even if they cannot be deleted", func(t *testing.T) {
 		t.Parallel()
 		d, p, _, _ := start(t)
 		p.set(func(p *phone) { p.stuck = true })
-		d.sweep(t.Context(), time.Now(), 0)
+		d.sweep(t.Context(), time.Now())
 		p.set(func(p *phone) { p.stuck = false })
-		d.sweep(t.Context(), time.Now(), 0)
+		d.sweep(t.Context(), time.Now())
 		d.expectChat(t, 3)
 	})
-	t.Run("the pressed one becomes the menu", func(t *testing.T) {
+}
+
+func TestTheOwnersWordsAreNeverTidied(t *testing.T) {
+	t.Parallel()
+	for name, text := range map[string]string{
+		"loose": "Yes, come at five", "a photo": "", "a slash": "/ 20 euros", "a slash and a word": "/20 euros and it is yours", "a command and more": "/menu del dia",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := newDesk(t)
+			card := d.says(t, "c", "hi")
+			d.reply(7, 0, text)
+			hint := d.phone.last(t)
+			wants(t, hint.replyTo, `"message_id":7,`)
+			if hint.has("Enviar a Ana <3, Desk & lamp") == (text == "") {
+				t.Errorf("it offers %+v", hint.keys)
+			}
+			d.sweep(t.Context(), time.Now())
+			d.tap(t, card.id, "Responder")
+			d.tap(t, card.id, "Cancelar")
+			d.expectChat(t, 2)
+			d.tap(t, hint.id, "Mensajes")
+			d.expectChat(t, 2)
+			if len(d.shops[0].done()) != 0 {
+				t.Errorf("did %v", d.shops[0].done())
+			}
+		})
+	}
+	t.Run("a slash to a card", func(t *testing.T) {
 		t.Parallel()
 		d := newDesk(t)
-		old, err := d.fresh(t.Context(), "42", 0, d.homePanel(t.Context()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		d.reply(7, 0, "loose")
-		hint := d.phone.last(t)
-		wants(t, d.tap(t, hint.id, "Mensajes").text, "¿De qué cuenta?")
-		if !d.phone.message(old).gone || d.panelID() != hint.id {
-			t.Errorf("the chat is %+v", d.phone.alive())
+		card := d.says(t, "c", "hi")
+		d.reply(7, card.id, "/20 euros")
+		d.reply(8, card.id, "/20")
+		if got := d.shops[0].done(); !slices.Equal(got, []string{"send c: /20 euros", "send c: /20"}) {
+			t.Errorf("did %v", got)
 		}
 	})
+}
+
+func TestALooseTextCanBeSent(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	for _, chat := range []string{"a", "b", "c", "e"} {
+		d.says(t, chat, "from "+chat)
+	}
+	d.says(t, "a", "again")
+	const text = "Yes & <no>"
+	d.reply(7, 0, text)
+	hint := d.phone.last(t)
+	if len(hint.keys.Rows) != looseShown+1 {
+		t.Fatalf("it offers %+v", hint.keys)
+	}
+	// Telegram sends the question with the message it hangs from.
+	press := func(data string) {
+		d.l.Handle(context.Background(), telegram.Update{CallbackQuery: &telegram.CallbackQuery{ID: "q", Data: data, Message: &telegram.Message{
+			MessageID: hint.id, Chat: telegram.Chat{ID: 42}, ReplyTo: &telegram.Message{MessageID: 7, Text: text},
+		}}})
+		d.lanes.Wait()
+	}
+	first := hint.keys.Rows[0][0].Data
+	press(first)
+	ask := d.phone.message(hint.id)
+	wants(t, ask.text, "¿Enviar esto a <b>Ana &lt;3</b>?", "Cuenta: north", "Yes &amp; &lt;no&gt;")
+	press(ask.button(t, "No"))
+	if again := d.phone.message(hint.id); !again.has("Enviar a Ana") || len(d.shops[0].done()) != 0 {
+		t.Errorf("after a no it offers %+v and did %v", again.keys, d.shops[0].done())
+	}
+	press(first)
+	press(ask.button(t, "Sí"))
+	press(ask.button(t, "Sí"))
+	if got := d.shops[0].done(); !slices.Equal(got, []string{"send a: " + text}) {
+		t.Errorf("did %v", got)
+	}
+	wants(t, d.phone.toast(), "ya lo tenía")
+	wants(t, d.phone.last(t).text, "from a\nagain\n\n↩️ <b>Tú</b>\nYes &amp; &lt;no&gt;\n✅ Enviado")
+	d.expectChat(t, 4, 7)
+
+	d.reply(8, 0, "lost")
+	hint = d.phone.last(t)
+	d.press(hint.id, first)
+	d.lanes.Wait()
+	wants(t, d.phone.toast(), "Ya no encuentro tu mensaje")
+}
+
+// The offer was read before its card moved with an answer that failed.
+func TestAnOfferSettlesInTheCardItHasNow(t *testing.T) {
+	t.Parallel()
+	d, card := withOffers(t, pendingOffer())
+	stale, _ := d.book.Card(card.id)
+	d.shops[1].fail["send"] = errors.New("boom")
+	d.write(7, card.id, "my words", time.Now().Add(-3*time.Hour))
+	d.lanes.Wait()
+	moved := d.phone.last(t)
+	if moved.id == card.id {
+		t.Fatal("it did not move")
+	}
+	d.settleSeen(t.Context(), stale, "⏰", "Ha caducado.")
+	wants(t, d.phone.message(moved.id).text, "Ha caducado.", "my words\n⏳ Me ha llegado tarde")
+	// Whoever comes later finds it settled.
+	d.coverOffer(t.Context(), card.id, requestID, func(link inbox.Link) panel { return d.confirmReject(1, link) })
+	d.settleSeen(t.Context(), stale, "❌", "Ha quedado rechazada.")
+	wants(t, d.phone.message(moved.id).text, "Ha caducado.", "my words")
+	d.expectChat(t, 1, 7)
 }
 
 func TestTheBookOfTheVersionBefore(t *testing.T) {
@@ -467,4 +568,199 @@ func TestTheBookOfTheVersionBefore(t *testing.T) {
 	d.press(1002, pressOfferReject)
 	d.lanes.Wait()
 	wants(t, d.tap(t, 1002, "Sí").text, "Ha quedado rechazada")
+}
+
+func TestALongConversationIsOneCard(t *testing.T) {
+	t.Parallel()
+	dir, p := t.TempDir(), &phone{}
+	d := openDesk(t, dir, p)
+	var erased, cards []int64
+	for i := range int64(10) {
+		card := d.says(t, "c", fmt.Sprint("question ", i))
+		cards = append(cards, card.id)
+		d.expectChat(t, 1, erased...)
+		d.reply(i+1, card.id, fmt.Sprint("answer ", i))
+		erased = append(erased, i+1)
+	}
+	m := d.says(t, "c", "last")
+	wants(t, m.text, "\n\n<i>Hay mensajes anteriores</i>\n\n↩️ <b>Tú</b>\nanswer 7\n\n💬 <b>Ana &lt;3</b>\nquestion 8\n\n↩️ <b>Tú</b>\nanswer 8\n\n",
+		"question 9\n\n↩️ <b>Tú</b>\nanswer 9\n\n💬 <b>Ana &lt;3</b>\nlast")
+	if strings.Contains(m.text, "question 7") || strings.Contains(m.text, "Enviado") {
+		t.Errorf("it shows too much:\n%s", m.text)
+	}
+
+	// The owner was still answering a card that has just gone.
+	d = openDesk(t, dir, p)
+	d.reply(50, cards[9], "in time")
+	wants(t, p.message(m.id).text, "last\n\n↩️ <b>Tú</b>\nin time\n✅ Enviado")
+	for i, id := range cards {
+		if _, ok := d.book.Find(id); ok != (i >= 8) {
+			t.Errorf("card %d is remembered: %v", i, ok)
+		}
+	}
+	if left := len(d.book.Cards()); left != 1 {
+		t.Errorf("%d cards in the book", left)
+	}
+}
+
+func TestEverythingNewIsShown(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	d.says(t, "c", "old")
+	m := d.says(t, "c", "1", "2", "3", "4", "5", "6", "7", "8")
+	wants(t, m.text, "Hay mensajes anteriores", "1\n2\n3\n4\n5\n6\n7\n8")
+	if strings.Contains(m.text, "old") {
+		t.Errorf("it shows %s", m.text)
+	}
+	d.reply(1, m.id, "hello")
+	wants(t, d.phone.message(m.id).text, "1\n2\n3", "hello\n✅ Enviado")
+}
+
+func TestAnAnswerNotSentGoesAlong(t *testing.T) {
+	t.Parallel()
+	t.Run("failed", func(t *testing.T) {
+		t.Parallel()
+		d := newDesk(t)
+		card := d.says(t, "c", "one")
+		d.shops[0].fail["c: lost"] = errors.New("boom")
+		d.reply(1, card.id, "lost")
+		for i := range 8 {
+			d.says(t, "c", fmt.Sprint("more ", i))
+		}
+		m := d.phone.last(t)
+		wants(t, m.text, "lost\n⚠️ No se ha enviado", "more 7")
+		d.expectChat(t, 1, 1)
+		delete(d.shops[0].fail, "c: lost")
+		wants(t, d.tap(t, m.id, "Enviar ahora").text, "more 7\n\n↩️ <b>Tú</b>\nlost\n✅ Enviado")
+	})
+	t.Run("under way", func(t *testing.T) {
+		t.Parallel()
+		d := newDesk(t)
+		card := d.says(t, "c", "one")
+		d.shops[0].sending = make(chan struct{})
+		d.write(1, card.id, "slow", time.Now())
+		for deadline := time.Now().Add(5 * time.Second); !strings.Contains(d.phone.message(card.id).text, "⏳ Enviando"); time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("it never said that it is sending")
+			}
+		}
+		if told, err := d.tell(t.Context(), 0, d.newIn("c", "two")); told != 1 || err != nil {
+			t.Fatal(told, err)
+		}
+		moved := d.phone.last(t)
+		wants(t, moved.text, "slow\n⏳ Enviando…", "two")
+		close(d.shops[0].sending)
+		d.lanes.Wait()
+		wants(t, d.phone.message(moved.id).text, "slow\n✅ Enviado", "two")
+		d.expectChat(t, 1, 1)
+	})
+	t.Run("in doubt", func(t *testing.T) {
+		t.Parallel()
+		d := newDesk(t)
+		card := d.says(t, "c", "one")
+		d.shops[0].fail["c: maybe"] = wallapop.ErrOutcomeUnknown
+		d.reply(1, card.id, "maybe")
+		wants(t, d.says(t, "c", "two").text, "maybe\n❓", "two")
+		// Wallapop shows it, so it was sent.
+		d.shops[0].say("c", wallapop.ChatMessage{Mine: true, Kind: "text", Text: "maybe", At: time.Now()})
+		m := d.says(t, "c", "three")
+		if strings.Count(m.text, "maybe") != 1 || strings.Contains(m.text, "❓") {
+			t.Errorf("it shows %s", m.text)
+		}
+	})
+	t.Run("in doubt, and written again", func(t *testing.T) {
+		t.Parallel()
+		d := newDesk(t)
+		card := d.says(t, "c", "one")
+		d.shops[0].fail["c: ok"] = wallapop.ErrOutcomeUnknown
+		d.reply(1, card.id, "ok")
+		delete(d.shops[0].fail, "c: ok")
+		d.reply(2, card.id, "ok")
+		for range 2 {
+			wants(t, d.says(t, "c", "two").text, "ok\n❓", "ok\n\n💬")
+		}
+	})
+	t.Run("without room", func(t *testing.T) {
+		t.Parallel()
+		d := newDesk(t)
+		card := d.says(t, "c", "one")
+		lost := strings.Repeat("y", 1500)
+		d.shops[0].fail["send"] = errors.New("boom")
+		d.reply(1, card.id, lost)
+		m := d.says(t, "c", strings.Repeat("x", 2900))
+		if strings.Contains(m.text, "yyy") {
+			t.Fatal("it fits")
+		}
+		wants(t, d.phone.message(card.id).text, lost, "⚠️")
+		d.expectChat(t, 2, 1)
+		wants(t, d.says(t, "c", "short").text, lost, "⚠️", "short")
+		d.expectChat(t, 1, 1)
+	})
+}
+
+func TestOfferCardsAreApart(t *testing.T) {
+	t.Parallel()
+	d, offer := withOffers(t, pendingOffer())
+	d.notice(t, 1, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("hi")})
+	d.notice(t, 1, inbox.Notice{Kind: inbox.Message, Chat: talkOf("c"), Messages: texts("well?")})
+	if !d.phone.message(offer.id).has("Rechazar") {
+		t.Error("the offer cannot be rejected")
+	}
+	d.expectChat(t, 2)
+}
+
+func TestOpeningTheConversationOfACard(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	card := d.says(t, "c", "hi")
+	menu, err := d.fresh(t.Context(), "42", 0, d.homePanel(t.Context()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.tap(t, card.id, "Ver conversación")
+	wants(t, d.phone.toast(), "Ya no está entre las últimas")
+	d.shops[0].fail["inbox"] = errors.New("boom")
+	d.tap(t, card.id, "Ver conversación")
+	wants(t, d.phone.toast(), "No he podido leer")
+	delete(d.shops[0].fail, "inbox")
+
+	chat := talkOf("c")
+	long := strings.Repeat("q", 5000)
+	for i := range 29 {
+		chat.Messages = append(chat.Messages, wallapop.ChatMessage{ID: fmt.Sprint(i), Kind: "text", Text: fmt.Sprintf("<%d>", i), Mine: i%2 == 0, At: time.Now()})
+	}
+	chat.Messages = append(chat.Messages, wallapop.ChatMessage{ID: "x", Kind: "text", Text: long, At: time.Now()})
+	d.shops[0].talks = []wallapop.Conversation{chat}
+	d.tap(t, card.id, "Ver conversación")
+	view := d.phone.last(t)
+	if !d.phone.message(menu).gone || d.panelID() != view.id || d.phone.message(card.id).text != card.text {
+		t.Errorf("the chat is %+v", d.phone.alive())
+	}
+	if view.has("Siguientes") || view.has("Abrir en Wallapop") || !strings.HasSuffix(view.text, "&lt;0&gt;") {
+		t.Errorf("the newest page is %+v", view)
+	}
+	seen := view.text
+	for view.has("Anteriores") {
+		view = d.tap(t, view.id, "Anteriores")
+		if size := visibleSize(view.text); size > telegram.TextLimit {
+			t.Errorf("a page of %d", size)
+		}
+		seen = view.text + seen
+	}
+	if !view.has("Abrir en Wallapop") || strings.Count(seen, "q") != 5000 {
+		t.Errorf("the oldest page offers %+v, and %d of the long text were seen", view.keys, strings.Count(seen, "q"))
+	}
+	for i := range 29 {
+		if strings.Count(seen, fmt.Sprintf("&lt;%d&gt;", i)) != 1 {
+			t.Errorf("message %d is not there once", i)
+		}
+	}
+	before := view.text
+	if d.tap(t, view.id, "Siguientes"); d.phone.message(view.id).text == before {
+		t.Error("it did not go back")
+	}
+	d.tap(t, view.id, "Responder")
+	if d.phone.message(view.id).has("Anteriores") || !d.phone.last(t).asks {
+		t.Error("it does not ask")
+	}
 }

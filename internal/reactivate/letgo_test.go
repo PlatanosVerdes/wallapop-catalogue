@@ -28,9 +28,10 @@ func TestWhatIsLetGoIsNotRenewed(t *testing.T) {
 		want    Result
 		kept    []string
 	}{
-		"one":            {items: items, renewed: []string{"b"}, want: Result{Catalogue: 3, Expired: 1, LetGo: 1}, kept: []string{"a"}},
-		"during a pass":  {items: strings.ReplaceAll(items, `"c"}`, `"c","expired":{"flag":true}}`), during: "c", renewed: []string{"b"}, want: Result{Catalogue: 3, Expired: 1, LetGo: 2}, kept: []string{"a", "c"}},
+		"one":            {items: items, renewed: []string{"b"}, want: Result{Catalogue: 3, Expired: 1, LetGo: 1}, kept: []string{"a", "gone"}},
+		"during a pass":  {items: strings.ReplaceAll(items, `"c"}`, `"c","expired":{"flag":true}}`), during: "c", renewed: []string{"b"}, want: Result{Catalogue: 3, Expired: 1, LetGo: 2}, kept: []string{"a", "gone", "c"}},
 		"list lost":      {items: items, broken: true, want: Result{Catalogue: 3, Expired: 2, Held: true}},
+		"short answer":   {items: `{"data":[{"id":"c","title":"c"}]}`, want: Result{Catalogue: 1}, kept: []string{"a", "gone"}},
 		"empty answer":   {items: `{"data":[]}`, kept: []string{"a", "gone"}},
 		"failed reading": {status: 500, want: Result{Error: "x"}, kept: []string{"a", "gone"}},
 	} {
@@ -78,9 +79,9 @@ func TestWhatIsLetGoIsNotRenewed(t *testing.T) {
 				res.Held != tc.want.Held || (res.Error != "") != (tc.want.Error != "") || len(res.Failures) != 0 || !slices.Equal(renewed, tc.renewed) {
 				t.Errorf("renewed %v: %+v", renewed, res)
 			}
-			state, err := list.State()
-			if err != nil || len(state.IDs) != len(tc.kept) || slices.ContainsFunc(tc.kept, func(id string) bool { return !state.IDs[id] }) {
-				t.Errorf("keeps %v, %v, want %v", state.IDs, err, tc.kept)
+			state := list.State()
+			if len(state.IDs) != len(tc.kept) || slices.ContainsFunc(tc.kept, func(id string) bool { return !state.IDs[id] }) {
+				t.Errorf("keeps %v, want %v", state.IDs, tc.kept)
 			}
 		})
 	}

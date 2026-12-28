@@ -127,6 +127,9 @@ func (b *botState) deleteAll(ctx context.Context, n int, d inbox.Deletion, confi
 			b.log.Info("listing deleted", "id", item.ID)
 			entry.State = inbox.Gone
 			_ = save()
+			if err := b.accounts[n].LetGo.Set(item.ID, false); err != nil {
+				b.log.Error("could not forget a deleted listing", "err", err)
+			}
 			continue
 		}
 		b.log.Error("could not delete a listing", "id", item.ID, "err", err)

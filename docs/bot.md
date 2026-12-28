@@ -14,9 +14,9 @@ of a bot nobody started. They wait, and go out right after.
 The menu is a single message that changes in place, like wallabot's. A command deletes itself and the
 old menu, and shows the menu again at the bottom.
 
-The rest of the chat tidies itself too. Text for nobody and unknown commands get a hint, and both go
-away with the next command or button, or after a minute or two. Telegram only lets a bot delete for 48
-hours: what it can no longer delete stays, without its buttons if it was a card.
+An unknown command and its answer go away with the next command or button, or after a minute or two.
+What you write is never deleted unless it is in a card. Telegram only lets a bot delete for 48 hours:
+what it can no longer delete stays, without its buttons if it was a card.
 
 ## Messages
 
@@ -24,9 +24,15 @@ Each account's inbox is read about every two minutes. The first read of an accou
 is: the old conversations are not told. After that every message somebody else writes is told once,
 whether it was already read in the app or not. Several in a row from one person come in one notice.
 
-Each notice is a card, a message that changes as things happen. If the same person writes again before
-getting an answer, a new card comes with everything they said and the old one goes away: a changed
-message does not ring. A card already answered stays as it is, and the new message gets its own.
+Each conversation has one card, which changes as things happen. When the person writes again, answered
+or not, a new card rings at the bottom and the old one is deleted once Telegram has taken the new one.
+It shows the last 6 messages of both, also those you wrote in the app, and always every new one. "Hay
+mensajes anteriores" says that there are more, and a text too long is cut with "…". 📜 Ver conversación
+opens it in the menu, page by page, up to the 30 messages Wallapop gives; older ones are in the app.
+
+An answer under way, not sent or in doubt goes along to the new card. If it has no room there, the old
+card stays with it. One in doubt that Wallapop already shows counts as sent. Offers, sales and warnings
+have cards of their own, which a message does not touch.
 
 A message counts as told only when Telegram takes it. If Telegram or Wallapop fail, the next rounds try
 again, waiting longer each time, up to `WALLA_RETRY_EVERY`. If the service stops in the instant between
@@ -53,13 +59,16 @@ delete the account's `inbox.json` first to start from now.
 ## Answering
 
 Reply to a notice, or press ✏️ Responder. The text goes to that person, from the account they wrote to.
-Text that is not a reply goes to nobody, and the bot says so. Only text can be sent. ✏️ asks for the
-text in a message of its own, one at a time, and ✖️ Cancelar takes it away.
+✏️ asks for the text in a message of its own, one at a time, and ✖️ Cancelar takes it away. Only text can
+be sent.
 
-What you wrote appears in the card, below what they said, with its state. The question goes away at
-once, and your message only when Telegram has taken the card that has it. A card keeps the last 3 answers sent and all those
-not sent. If there is no room for an answer, or Telegram refuses the card, the outcome hangs from your
-message instead, which stays. An answer written from the menu gets a card too.
+Text that is not a reply goes to nobody. The bot says so, offers the last 3 conversations, and sends it
+to one only after a yes. It stays in the chat meanwhile.
+
+What you wrote appears in the card with its state. The question goes away at once, and your message only
+when Telegram has taken the card that has it. If there is no room for an answer, or Telegram refuses
+the card, the outcome hangs from your message instead, which stays. An answer written from the menu goes
+to the card of its conversation, or gets a new one.
 
 - ⏳: on its way.
 - ✅: sent.
@@ -109,9 +118,10 @@ A 💤 listing is counted apart, and has one of two reasons:
 Wallapop does not let a private account hide a listing, but it hides the expired ones by itself, some
 two months after they were renewed. ⏳ Dejar caducar leaves a listing out of the passes, the daily one
 and `/reactivar`, so it stays visible until then. ♻️ Volver a renovar undoes it, and reactivates it right
-then if it had expired. The choice is in the account's `let_expire.json` and is forgotten when the
-listing no longer exists. If that file cannot be read it is moved aside, the bot says so, and nothing is
-renewed for a day, not to show what was meant to be hidden.
+then if it had expired. The choice is in the account's `let_expire.json`, up to 500 listings, and is
+forgotten when the listing is deleted from the bot. If that file cannot be read it is moved aside, and
+nothing is renewed until the bot has said so and for a day after, not to show what was meant to be
+hidden.
 
 🗑 Borrar varios ticks up to 25 listings and then shows their titles to confirm. Only those are
 deleted, one by one, and any that changed meanwhile is left out. A list older than 10 minutes, from

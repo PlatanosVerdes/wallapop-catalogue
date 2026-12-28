@@ -43,7 +43,7 @@ type Result struct {
 	Inactive  int           `json:"inactive,omitempty"`
 	// LetGo counts the expired listings left alone because the owner asked. They are not in Expired.
 	LetGo int `json:"let_go,omitempty"`
-	// Held means nothing was renewed because the list of those to let expire was lost.
+	// Held means it stopped renewing because the list of those to let expire was lost.
 	Held        bool      `json:"held,omitempty"`
 	Skipped     int       `json:"skipped,omitempty"`
 	Reactivated []string  `json:"reactivated,omitempty"`
@@ -63,7 +63,7 @@ func (r Result) Summary() string {
 	if r.Error != "" {
 		return who + ": la pasada ha fallado: " + r.Error
 	}
-	if r.Held {
+	if r.Held && len(r.Reactivated) == 0 {
 		return who + ": no se ha renovado nada, se ha perdido la lista de los que se dejan caducar"
 	}
 	if r.Expired == 0 {
@@ -95,15 +95,10 @@ func Run(ctx context.Context, client *wallapop.Client, opt Options, log *slog.Lo
 	}
 	res.Catalogue = len(items)
 
-	letGo, err := opt.LetGo.State()
-	if err != nil {
-		log.Error("could not read what to let expire", "err", err)
-	}
+	letGo := opt.LetGo.State()
 	res.Held = letGo.Held
-	catalogue := map[string]bool{}
 	var pending []wallapop.Item
 	for _, item := range items {
-		catalogue[item.ID] = true
 		if item.Inactive() {
 			res.Inactive++
 			continue
@@ -119,11 +114,6 @@ func Run(ctx context.Context, client *wallapop.Client, opt Options, log *slog.Lo
 		}
 	}
 	res.Expired = len(pending)
-	if !opt.DryRun {
-		if err := opt.LetGo.Forget(catalogue); err != nil {
-			log.Error("could not forget the listings that are gone", "err", err)
-		}
-	}
 	if res.Held {
 		log.Error("the list of what to let expire was lost, so nothing is renewed")
 		return res
@@ -149,7 +139,7 @@ func Run(ctx context.Context, client *wallapop.Client, opt Options, log *slog.Lo
 		}
 
 		// The owner may have asked during the pauses.
-		if now, err := opt.LetGo.State(); err != nil || now.Held {
+		if now := opt.LetGo.State(); now.Held {
 			res.Held = true
 			return res
 		} else if now.IDs[item.ID] {

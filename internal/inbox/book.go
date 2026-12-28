@@ -1,6 +1,9 @@
 package inbox
 
 import (
+	"bytes"
+	"cmp"
+	"encoding/json"
 	"errors"
 	"maps"
 	"path/filepath"
@@ -13,8 +16,13 @@ import (
 )
 
 const (
-	linksKept   = 500
+	linksKept = 500
+	// goneKept is how many deleted cards of a conversation can still be answered: the owner may have been
+	// writing to one.
+	goneKept    = 2
 	repliesKept = 200
+	// textsKept is how many cards keep what they say. To answer an older one still works.
+	textsKept = 100
 )
 
 // Link says which conversation a Telegram message is about.
@@ -30,16 +38,32 @@ type Link struct {
 	Offer *wallapop.Offer `json:"offer,omitempty"`
 	// Reply is the unsent reply the message offers to send.
 	Reply int64 `json:"reply,omitempty"`
-	// Text is what the message says, in HTML, and Said what the person wrote, below it. Messages of
-	// older versions have neither, so they cannot be written again.
+	// Text is what the message says, in HTML. Messages of older versions have none, so they cannot be
+	// written again.
 	Text string `json:"text,omitempty"`
-	Said string `json:"said,omitempty"`
+	// Live is the card of the conversation itself, and not of an offer, a sale or a warning. It has no
+	// text. Talk is what it shows, oldest first, and Earlier that there is more before.
+	Live    bool   `json:"live,omitempty"`
+	Talk    []Line `json:"talk,omitempty"`
+	Earlier bool   `json:"earlier,omitempty"`
 	// Card is, in a prompt, the message its answer belongs to.
 	Card int64 `json:"card,omitempty"`
 	// Vacation is, in a prompt for a date, whose holidays it is for.
 	Vacation string `json:"vacation,omitempty"`
 	// Moved is the message that took the place of this one.
 	Moved int64 `json:"moved,omitempty"`
+	// Gone is a moved message no longer in the chat.
+	Gone bool `json:"gone,omitempty"`
+}
+
+// Line is a message of a conversation as a card shows it.
+type Line struct {
+	Mine bool      `json:"mine,omitempty"`
+	Text string    `json:"text"`
+	At   time.Time `json:"at,omitzero"`
+	// New is one that the card was sent to tell, and Cut one that goes on.
+	New bool `json:"new,omitempty"`
+	Cut bool `json:"cut,omitempty"`
 }
 
 type ReplyState string
@@ -63,6 +87,8 @@ type Reply struct {
 	Chat    wallapop.Conversation `json:"chat"`
 	Text    string                `json:"text,omitempty"`
 	State   ReplyState            `json:"state"`
+	// At is when it was written, or sent if it already was.
+	At time.Time `json:"at,omitzero"`
 	// Outcome is what the owner has to know, in HTML, and Told whether Telegram took it.
 	Outcome string `json:"outcome,omitempty"`
 	Told    bool   `json:"told,omitempty"`
@@ -75,6 +101,8 @@ type Reply struct {
 	Apart bool `json:"apart,omitempty"`
 	// Cleared is set once the owner's message was deleted, so the card has the only copy.
 	Cleared bool `json:"cleared,omitempty"`
+	// Past is a sent reply that its card shows as Wallapop has it.
+	Past bool `json:"past,omitempty"`
 }
 
 // Litter is a message with nothing worth keeping.
@@ -88,6 +116,8 @@ type Book struct {
 	path string
 	mu   sync.Mutex
 	pages
+	// written is what the file has.
+	written []byte
 }
 
 type pages struct {
@@ -129,8 +159,40 @@ func (b *Book) note(edit func(*pages)) error {
 	edit(&next)
 	next.Links = lastOf(next.Links, linksKept)
 	next.Replies = lastOf(next.Replies, repliesKept)
+	next.dropTexts()
 	b.pages = next
-	return atomicfile.SaveJSON(b.path, next)
+	raw, err := json.Marshal(next)
+	if err != nil || bytes.Equal(raw, b.written) {
+		return err
+	}
+	if err := atomicfile.Write(b.path, raw); err != nil {
+		b.written = nil
+		return err
+	}
+	b.written = raw
+	return nil
+}
+
+// dropTexts forgets what the oldest cards say, unless they have an answer that was not sent.
+func (p *pages) dropTexts() {
+	var cards []int
+	for i, l := range p.Links {
+		if l.Text != "" || len(l.Talk) > 0 {
+			cards = append(cards, i)
+		}
+	}
+	if len(cards) <= textsKept {
+		return
+	}
+	slices.SortFunc(cards, func(a, b int) int { return cmp.Compare(p.Links[a].Message, p.Links[b].Message) })
+	for _, i := range cards[:len(cards)-textsKept] {
+		l := &p.Links[i]
+		if slices.ContainsFunc(p.Replies, func(r Reply) bool { return r.Card == l.Message && r.State != Sent }) {
+			continue
+		}
+		l.Earlier = l.Earlier || len(l.Talk) > 0
+		l.Text, l.Talk, l.Notice = "", nil, ""
+	}
 }
 
 func lastOf[T any](list []T, kept int) []T { return list[max(0, len(list)-kept):] }
@@ -144,7 +206,10 @@ func (b *Book) Tie(link Link) error {
 }
 
 func (p *pages) tie(link Link) {
-	p.Links = slices.DeleteFunc(p.Links, func(l Link) bool { return l.Message == link.Message })
+	if at := slices.IndexFunc(p.Links, func(l Link) bool { return l.Message == link.Message }); at >= 0 {
+		p.Links[at] = link
+		return
+	}
 	p.Links = append(p.Links, link)
 }
 
@@ -198,7 +263,12 @@ func (b *Book) Move(message int64, from, to ReplyState) error {
 	if at < 0 || b.Replies[at].State != from {
 		return ErrNotThere
 	}
-	return b.change(func(p *pages) { p.Replies[at].State = to })
+	return b.change(func(p *pages) {
+		p.Replies[at].State = to
+		if to == Sending {
+			p.Replies[at].At = time.Now()
+		}
+	})
 }
 
 // Settle records how a reply ended, which is still to be told.

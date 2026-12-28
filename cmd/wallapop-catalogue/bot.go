@@ -86,7 +86,7 @@ func newBotState(cfg config.Config, accounts []*account.Account, listener *comma
 	listener.Commands = b.commands()
 	listener.OnText = b.onText
 	listener.OnUnknown = func(ctx context.Context, req commands.Request) {
-		b.hint(ctx, req.MessageID, "No conozco ese comando.", nil)
+		b.hint(ctx, req.MessageID, "No conozco ese comando.")
 	}
 	listener.OnButton = b.onButton
 	return b
@@ -100,7 +100,7 @@ func (b *botState) commands() []commands.Command {
 		}
 	}
 	return []commands.Command{
-		{Name: "start", Hidden: true, Run: func(ctx context.Context, req commands.Request) (commands.Reply, error) {
+		{Name: "start", Hidden: true, Words: true, Run: func(ctx context.Context, req commands.Request) (commands.Reply, error) {
 			b.wake()
 			return open(b.homePanel)(ctx, req)
 		}},
@@ -154,7 +154,7 @@ func outcome(res reactivate.Result) string {
 	switch {
 	case res.Error != "":
 		return "⚠️ " + telegram.Escape(res.Error)
-	case res.Held:
+	case res.Held && len(res.Reactivated) == 0:
 		return "⚠️ No he renovado nada, porque he perdido la lista de los que dejas caducar"
 	case res.Expired == 0:
 		if res.LetGo > 0 {
@@ -165,6 +165,9 @@ func outcome(res reactivate.Result) string {
 	line := fmt.Sprintf("%d de %s", len(res.Reactivated), count(res.Expired, "caducado reactivado", "caducados reactivados"))
 	if len(res.Failures) > 0 {
 		line += fmt.Sprintf(", ⚠️ %s", count(len(res.Failures), "fallido", "fallidos"))
+	}
+	if res.Held {
+		line += ", ⚠️ y he parado porque he perdido la lista de los que dejas caducar"
 	}
 	return line + letGoLine(res)
 }

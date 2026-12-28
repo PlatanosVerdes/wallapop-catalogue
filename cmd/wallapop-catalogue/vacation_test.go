@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -149,4 +150,35 @@ func TestVacationButtonsFit(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A renewal of the session does not listen to its context.
+func TestTheMenuDoesNotWaitForASlowRenewal(t *testing.T) {
+	t.Parallel()
+	d, _ := openMenu(t)
+	release, ended := make(chan struct{}), make(chan error, 1)
+	open := d.open
+	d.open = func(ctx context.Context, n int) (shop, error) {
+		if n == 1 {
+			<-release
+			ended <- ctx.Err()
+		}
+		return open(ctx, n)
+	}
+	d.shops[0].vacation = wallapop.Vacation{On: true}
+	start := time.Now()
+	reads := d.readVacations(t.Context(), d.everyone(), 50*time.Millisecond)
+	if took := time.Since(start); took > 3*time.Second || !reads[0].now.On || !errors.Is(reads[1].err, context.DeadlineExceeded) {
+		t.Errorf("read %+v in %s", reads, took)
+	}
+	stopped := make(chan struct{})
+	go func() { d.lanes.Wait(); close(stopped) }()
+	select {
+	case <-stopped:
+		t.Error("a stop would cut the renewal")
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(release)
+	<-ended
+	<-stopped
 }

@@ -2,6 +2,7 @@ package letgo
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -13,9 +14,9 @@ import (
 
 func check(t *testing.T, l *List, want State) {
 	t.Helper()
-	got, err := l.State()
-	if err != nil || !maps.Equal(got.IDs, want.IDs) || got.Held != want.Held || got.Untold != want.Untold {
-		t.Errorf("got %+v, %v, want %+v", got, err, want)
+	got := l.State()
+	if !maps.Equal(got.IDs, want.IDs) || got.Held != want.Held || got.Untold != want.Untold {
+		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
 
@@ -34,14 +35,16 @@ func TestTheChoiceIsKept(t *testing.T) {
 	}
 	both := State{IDs: map[string]bool{"a": true, "b": true}}
 	check(t, Open(dir), both)
-	if err := l.Forget(nil); err != nil {
+	full := saved{}
+	for i := range kept {
+		full.IDs = append(full.IDs, fmt.Sprint(i))
+	}
+	if err := errors.Join(atomicfile.SaveJSON(l.path, full), l.Set("new", true)); err != nil {
 		t.Fatal(err)
 	}
-	check(t, l, both)
-	if err := l.Forget(map[string]bool{"b": true, "z": true}); err != nil {
-		t.Fatal(err)
+	if got := Open(dir).State().IDs; len(got) != kept || got["0"] || !got["1"] || !got["new"] {
+		t.Errorf("kept %d", len(got))
 	}
-	check(t, Open(dir), State{IDs: map[string]bool{"b": true}})
 	check(t, nil, State{})
 }
 
@@ -69,23 +72,56 @@ func TestALostListHoldsEverything(t *testing.T) {
 	check(t, l, State{IDs: map[string]bool{"b": true}})
 }
 
-func TestALossThatCannotBeSavedIsFoundAgain(t *testing.T) {
+func TestAStopWhileNotingTheLoss(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "let_expire.json"+atomicfile.Unreadable), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check(t, Open(dir), State{Held: true, Untold: true})
+	check(t, Open(dir), State{Held: true, Untold: true})
+}
+
+func TestItIsHeldUntilTold(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := atomicfile.SaveJSON(filepath.Join(dir, "let_expire.json"), saved{LostAt: time.Now().Add(-48 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	l := Open(dir)
+	check(t, l, State{Held: true, Untold: true})
+	if err := l.Told(); err != nil {
+		t.Fatal(err)
+	}
+	check(t, l, State{Held: true})
+}
+
+func TestADiskThatTakesNothing(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "let_expire.json")
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// Saving needs the temporary name, taken by a folder.
-	if err := os.Mkdir(path+".tmp", 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(path+".tmp", "x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(path+".tmp", "x"), nil, 0o600); err != nil {
+	l := Open(dir)
+	check(t, l, State{Held: true, Untold: true})
+	if l.Told() == nil {
+		t.Fatal("it was saved")
+	}
+	check(t, l, State{Held: true})
+	if l.Set("a", true) == nil {
+		t.Error("a choice was taken without being saved")
+	}
+	check(t, l, State{Held: true})
+	if err := os.RemoveAll(path + ".tmp"); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		if state, err := Open(dir).State(); err == nil || !state.Held {
-			t.Fatalf("got %+v, %v", state, err)
-		}
+	if err := l.Set("a", true); err != nil {
+		t.Fatal(err)
 	}
+	check(t, Open(dir), State{IDs: map[string]bool{"a": true}, Held: true})
 }

@@ -38,13 +38,11 @@ type vacationRead struct {
 
 // readVacations asks Wallapop every time: it can be changed there too.
 func (b *botState) readVacations(ctx context.Context, accounts []int, limit time.Duration) []vacationRead {
-	ctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
 	reads := make([]vacationRead, len(accounts))
 	var wg sync.WaitGroup
 	for i, n := range accounts {
 		wg.Go(func() {
-			now, err := b.readVacation(ctx, n)
+			now, err := bounded(ctx, b, limit, func(ctx context.Context) (wallapop.Vacation, error) { return b.readVacation(ctx, n) })
 			reads[i] = vacationRead{n: n, now: now, err: err}
 		})
 	}
@@ -143,7 +141,7 @@ func (b *botState) onVacation(ctx context.Context, press commands.Press, args []
 	show := func(p panel) error { return b.show(ctx, press.Chat, press.Message.MessageID, p) }
 	if len(args) == 0 {
 		if len(b.accounts) > 1 {
-			return "", show(b.vacationHome(b.readVacations(ctx, b.everyone(), callLimit)))
+			return "", show(b.vacationHome(b.readVacations(ctx, b.everyone(), readLimit)))
 		}
 		args = []string{"0"}
 	}
@@ -185,7 +183,7 @@ func (b *botState) vacationHome(reads []vacationRead) panel {
 }
 
 func (b *botState) vacationDates(ctx context.Context, who string, accounts []int, note string) panel {
-	reads := b.readVacations(ctx, accounts, callLimit)
+	reads := b.readVacations(ctx, accounts, readLimit)
 	text := vacationTitle + b.vacationLines(reads) + "\n\n¿Hasta cuándo?"
 	if note != "" {
 		text += "\n\n⚠️ " + note
@@ -217,7 +215,7 @@ func vacationKeys(who string, on, asking bool, now time.Time) *telegram.Keyboard
 
 // confirmVacation shows the site's own conditions, or it would look as if the listings were hidden.
 func (b *botState) confirmVacation(ctx context.Context, who string, accounts []int, until time.Time) panel {
-	reads := b.readVacations(ctx, accounts, callLimit)
+	reads := b.readVacations(ctx, accounts, readLimit)
 	var names, conditions []string
 	var unread []vacationRead
 	for _, r := range reads {
