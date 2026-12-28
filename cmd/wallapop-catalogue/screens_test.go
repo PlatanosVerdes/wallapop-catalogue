@@ -492,7 +492,12 @@ func filmBuying(t *testing.T, f *film) {
 	d.reply(4, d.phone.last(t).id, "7")
 	f.shot("Pasted listing, question", d.phone.message(m.id))
 	f.shot("Pasted listing, offer made", d.tap(t, m.id, "Sí"))
-	d.shops[0].terms, d.shops[1].terms = nil, nil
+	d.shops[0].terms = nil
+	d.shops[1].terms = map[string]wallapop.Terms{"bike": {Price: inEuros(10), HasOffer: true}}
+	d.write(7, 0, bikeLink, time.Now())
+	d.lanes.Wait()
+	f.shot("Pasted listing with an open offer", d.phone.last(t))
+	d.shops[1].terms = nil
 	d.write(5, 0, bikeLink, time.Now())
 	d.lanes.Wait()
 	f.shot("Pasted listing without offers", d.phone.last(t))

@@ -214,7 +214,8 @@ It costs nothing: if the seller accepts, you have 24 hours to buy in Wallapop, w
 are two ways to make one:
 
 - Hacer oferta, in a conversation where the other person sells. Whether Wallapop allows it is read when it is
-  pressed, not for every message, so the button can answer `Este anuncio no admite ofertas`.
+  pressed, not for every message, so the button can answer `Este anuncio no admite ofertas`,
+  or `Ya tienes una oferta por este anuncio`: Wallapop takes one at a time.
 - The link of a listing written to the bot, also inside the text the app shares. The bot shows its title and
   price, with a button for each account that can make an offer. The one that sells it never can, nor one whose
   listings cannot be read to know. The bot only opens es.wallapop.com, with the name of the listing in the

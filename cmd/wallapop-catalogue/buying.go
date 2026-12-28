@@ -32,6 +32,7 @@ var bidPresses = map[string]bool{pressBid: true, pressBidYes: true, pressBidBack
 const (
 	makeBid     = "Hacer oferta"
 	noOffers    = "Este anuncio no admite ofertas"
+	hasOffer    = "Ya tienes una oferta por este anuncio"
 	noListing   = "Ese anuncio ya no está en Wallapop"
 	unreadTerms = "No he podido leer el anuncio, prueba otra vez"
 	newPrice    = "El precio ha cambiado, míralo"
@@ -128,11 +129,17 @@ func (b *botState) listingPanel(ctx context.Context, slug string) (panel, wallap
 	wg.Wait()
 
 	var from []telegram.Button
-	trouble := ""
+	trouble, standing := "", ""
 	for i, a := range accounts {
 		switch {
 		case failed[i] != nil:
 			trouble += "\n⚠️ " + named(b.label(a), reason(failed[i]))
+		case terms[i].HasOffer:
+			line := hasOffer
+			if b.label(a) != "" {
+				line = named(b.label(a), "ya tiene una oferta por este anuncio")
+			}
+			standing += "\n" + line
 		case terms[i].CanOffer:
 			item.Price = terms[i].Price
 			label := makeBid
@@ -143,8 +150,8 @@ func (b *botState) listingPanel(ctx context.Context, slug string) (panel, wallap
 		}
 	}
 	chat := wallapop.Conversation{ItemID: item.ID, Item: item.Title, ItemSlug: slug, Price: item.Price, WithID: item.SellerID}
-	text := listingTitle(chat) + trouble
-	if len(from) == 0 && trouble == "" {
+	text := listingTitle(chat) + standing + trouble
+	if len(from) == 0 && standing+trouble == "" {
 		text += "\n" + noOffers
 	}
 	return panel{text: text, keys: keyboard(append(inPairs(from), open)...)}, chat
@@ -222,7 +229,7 @@ func (b *botState) standingBid(ctx context.Context, a *account.Account, item str
 		case err != nil && deal.New:
 			return "No sé si ha llegado la anterior, compruébalo en Wallapop"
 		case err != nil || !offer.Closed():
-			return "Ya tienes una oferta por este anuncio"
+			return hasOffer
 		}
 	}
 	return ""
@@ -240,6 +247,8 @@ func (b *botState) checkBid(ctx context.Context, a *account.Account, chat wallap
 	case err != nil:
 		b.log.Error("could not read whether a listing takes offers", "err", err)
 		return terms, unreadTerms
+	case terms.HasOffer:
+		return terms, hasOffer
 	case !terms.CanOffer:
 		return terms, noOffers
 	}

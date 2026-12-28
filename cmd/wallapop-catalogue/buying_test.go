@@ -168,8 +168,11 @@ func TestAListingIsReadAgainBeforeAnOffer(t *testing.T) {
 		"now too low":        {func(d *desk) { d.sells(20) }, newPrice, "8 € es menos del mínimo, 14 €"},
 		"now less than it":   {func(d *desk) { d.sells(8) }, newPrice, "8 € no es menos de lo que pide, 8 €"},
 		"no offers any more": {func(d *desk) { d.shops[1].terms = nil }, noOffers, "¿Ofrecer"},
-		"gone":               {func(d *desk) { d.shops[1].fail["terms"] = wallapop.ErrNotFound }, noListing, "¿Ofrecer"},
-		"a failure":          {func(d *desk) { d.shops[1].fail["terms"] = errors.New("answered 500") }, unreadTerms, "¿Ofrecer"},
+		"one is open": {func(d *desk) {
+			d.shops[1].terms = map[string]wallapop.Terms{"bike": {Price: inEuros(10), HasOffer: true}}
+		}, hasOffer, "¿Ofrecer"},
+		"gone":      {func(d *desk) { d.shops[1].fail["terms"] = wallapop.ErrNotFound }, noListing, "¿Ofrecer"},
+		"a failure": {func(d *desk) { d.shops[1].fail["terms"] = errors.New("answered 500") }, unreadTerms, "¿Ofrecer"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -393,7 +396,10 @@ func TestWhoCanOfferForAPastedListing(t *testing.T) {
 		"one of them sells":        {func(d *desk) { d.shops[0].items = append(d.shops[0].items, wallapop.Item{ID: "bike"}) }, "10 €", []string{"Con south"}, []string{"Con north"}},
 		"its owner cannot be told": {func(d *desk) { d.shops[0].fail["items"] = errors.New("answered 502") }, "⚠️ <b>north</b>", []string{"Con south"}, []string{"Con north"}},
 		"no offers":                {func(d *desk) { d.shops[0].terms, d.shops[1].terms = nil, nil }, noOffers, nil, []string{"Con north", "Con south"}},
-		"a deleted one":            {func(d *desk) { d.shops[0].listing, d.shops[1].listing = nil, nil }, noListing, nil, []string{"Con north", "Con south"}},
+		"one is open": {func(d *desk) {
+			d.shops[1].terms = map[string]wallapop.Terms{"bike": {Price: inEuros(10), HasOffer: true}}
+		}, "<b>south</b> ya tiene una oferta por este anuncio", []string{"Con north"}, []string{"Con south"}},
+		"a deleted one": {func(d *desk) { d.shops[0].listing, d.shops[1].listing = nil, nil }, noListing, nil, []string{"Con north", "Con south"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
